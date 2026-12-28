@@ -1,36 +1,66 @@
 # 发布安装、冒烟与证据边界
 
-本文记录 `lc` 的公开发布验证方式，以及某次流水线实际证明了什么、没有证明
-什么。执行环境始终是 GitHub Actions 的一次性 Linux runner，不在维护者本机
-构建或运行目标二进制。定义见 [.github/workflows/ci.yml](../.github/workflows/ci.yml)，
+本文记录 `lc` 的交付验证方式，以及某次流水线实际证明了什么、没有证明什么。
+执行环境始终是 GitHub Actions 的一次性 Linux runner，不在维护者本机构建或
+运行目标二进制。定义见 [Test](../.github/workflows/test.yml)、
+[Build](../.github/workflows/build.yml) 与
+[Acceptance and Release](../.github/workflows/acceptance.yml)；
 安装器与服务化设计见 [DEPLOYMENT.md](DEPLOYMENT.md)。
 
 ## 1. 每次提交/标签先过哪些门
 
-- `webui`：Node 22、锁定依赖 `npm ci`、TypeScript 类型检查与 Vite 构建，上传内嵌资源。
-- `test-native`：Ubuntu Linux amd64、Go 1.24.x；`go vet ./...` 与完整单元/回环集成测试。
-- `race-and-format`：`gofmt`、`go test -race`、`sh -n` 安装/部署/打包脚本、
-  `bash -n scripts/verify-release-deploy.sh`，以及记录层微基准观测。
-- `deploy-smoke`：在一次性 Ubuntu runner 上运行仓库当前 `scripts/deploy.sh`，
-  安装当时公开的 `latest` Release 到隔离服务名、路径与端口，验证首次安装与
-  第二次部署，然后清理 unit、用户/组、目录与 systemd 状态。标签构建在发布新
-  Release 之前运行此作业，因此它验证的是部署脚本对当时 `latest` 的行为，
-  **不能独自证明新标签的二进制经过 systemd 验证**。
-- `compile-matrix`：17 个组合只交叉编译 `lc`、`lcd` 与测试二进制，不执行产物。
+- **Test** 独立于构建和发布：Node 22 按 `package-lock.json` 执行 `npm ci`、
+  TypeScript 类型检查和 Vite 构建；Ubuntu amd64 上用 Go 1.24.x 运行
+  `go vet ./...` 与完整单元/回环集成测试；另一作业运行 `gofmt`、`go test -race`、
+  脚本语法、Playwright 测试文件的 `node --check` 和记录层微基准。Test 的失败
+  不会被构建或发布掩盖。
+- **Build** 在 push 到 `main`、推送标签或手动触发时构建控制台，并只交叉编译
+  17 个组合的 `lc` 与 `lcd`，每个组合上传一个 `release-<goos>-<goarch>` artifact。
   13 个 Linux 目标 `CGO_ENABLED=0`；Android 使用 Ubuntu runner 的 NDK clang、
-  API 24、`CGO_ENABLED=1` 外部链接，四个 ABI 为 `arm64/arm/amd64/386`。
+  API 24、`CGO_ENABLED=1` 外部链接，四个 ABI 为 `arm64/arm/amd64/386`。矩阵不
+  执行目标二进制；Android 的静态检查留给后续安装验证。
+- **Acceptance and Release** 由成功完成的 Build 运行触发，并锁定其
+  `head_sha`。`stage` 只在该 Build 为 push、提交的 Test 已成功时继续；它下载
+  该 Build 的 34 个二进制，运行当前提交的 `scripts/package-release.sh` 生成
+  暂存归档与校验清单。PR 或失败的 Build 不会进入发布链。
 
 ## 2. 标签的打包与发布
 
-只有推送 `v*` 标签时 `publish` 才运行，并依赖原生测试、竞态/格式/脚本检查与
-全部编译矩阵成功。它打包 17 个 `lc-<os>-<arch>.tar.gz`、17 个同名独立
-`.sha256` 和一个汇总 `SHA256SUMS`，共 35 个资产。归档包含 `lc`、`lcd`、
-`README.md`、`LICENSE` 与 `docs/*.md`；脚本不进入归档，安装器从仓库获取。
-含连字符后缀（如 `-rc.1`）的标签按 prerelease 发布，正式标签更新 `latest`。
+打包阶段产生 17 个 `lc-<os>-<arch>.tar.gz`、17 个同名独立 `.sha256` 和一个汇总
+`SHA256SUMS`，共 35 个受校验文件；自带 `lc`、`lcd`、`README.md`、`LICENSE`
+与 `docs/*.md` 的归档不包含安装脚本。暂存目录另放一份未经 `SHA256SUMS` 覆盖的
+`scripts/install.sh`，供浏览器验收的本地 HTTP 服务模拟自包含 Release 下载。
 
-`release-verify` 在发布后运行，使用公开资产而不是构建目录里的暂存文件：
+`browser-e2e` 同时是标签发布前的门槛。它下载该标签的 staging artifact，以
+Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
 
-1. 把该标签安装到临时目录。Linux 执行 `lc version` / `lcd -version` 与标签比对。
+1. 通过 staging 的安装器执行 `scripts/deploy.sh`，**只传版本与本地下载地址**，
+   服务名、二进制/环境/数据/unit 路径、主机端口全部使用默认值。
+2. 断言 `/usr/local/bin/lc`、`/usr/local/bin/lcd`、`/etc/lc/lc.env`、
+   `/etc/systemd/system/lc.service` 与 `LC_RELAY_LISTEN=:443`、
+   `LC_PANEL_LISTEN=127.0.0.1:2095`；systemd 服务应为 active，版本精确匹配标签，
+   `/api/health` 正常，未登录 `/api/overview` 在 401 边界内。
+3. Chromium 从 `http://127.0.0.1:2095` 打开管理面，验证短密码/不匹配密码、
+   初始化、刷新仍保持登录、错误密码与正常登录；概览与安全响应头展示；创建
+   `E2E laptop` 与 `E2E phone`，暂停/启用/轮换/搜索/标签筛选/永久撤销；拦截下载
+   的 bundle `.zip`，用 Python `zipfile` 核对成员恰为
+   `README.txt`、`ca.pem`、`client.json`、`client.key`，且不是空包或损坏文件。
+4. 在面板切换到 gRPC 载体、Firefox 指纹和有限整形参数，验证 API 成功提示、
+   刷新后的值仍一致；复制连接命令并读回系统剪贴板；最后退出并再次登录。
+   测试监测 `pageerror`、控制台异常和意外的 5xx 响应，并在失败时保留
+   Playwright 截图/trace 报告；trap 与“总是运行”的上传步骤负责清理默认
+   systemd 服务、`lc` 账户、unit、环境、数据与临时二进制。
+
+该浏览器测试证明的是所测 Chromium 下的默认安装和管理 UX；不代替真实客户端
+连通性、不同浏览器的渲染兼容性、移动端布局或审计。测试的固定密码只存在于
+一次性 runner。只有 staging 与本作业成功，且标签匹配 `v*` 的 `publish` 才运行：
+校验归档后创建/更新 GitHub Release，上传上述 35 个受校验文件和安装器源码附件。
+含连字符后缀的标签按 prerelease 发布；正式标签更新 `latest`。
+
+`published-install` 在发布后运行，使用公开资产而不是构建目录里的暂存文件：
+
+1. 等到该标签的 Release 出现 `SHA256SUMS` 后，把公开归档安装到临时目录。
+   Linux 执行 `lc version` / `lcd -version` 与标签比对。
 2. Android 只核对两个二进制的归档内容、`go version -m` 的
    `GOOS=android`、`GOARCH`、`CGO_ENABLED=1`，并以字符串核对嵌入的版本/提交；
    NDK 外部链接不保留 `-ldflags` 的常规 Go 构建信息。**不启动** Android 文件。

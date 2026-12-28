@@ -24,7 +24,7 @@ const FINGERPRINTS: { id: TransportFingerprint; label: string }[] = [
   { id: "ios", label: "iOS" }
 ];
 
-const MODE_LABELS: Record<TransportMode, string> = {
+export const MODE_LABELS: Record<TransportMode, string> = {
   https: "HTTPS",
   grpc: "gRPC",
   ws: "WebSocket",

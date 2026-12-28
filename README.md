@@ -1,6 +1,8 @@
 # lc — LC-1 加密中继与本地 Web 控制台
 
-[![CI](https://github.com/LegspCpd/lc/actions/workflows/ci.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/ci.yml)
+[![Test](https://github.com/LegspCpd/lc/actions/workflows/test.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/test.yml)
+[![Build](https://github.com/LegspCpd/lc/actions/workflows/build.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/build.yml)
+[![Acceptance and Release](https://github.com/LegspCpd/lc/actions/workflows/acceptance.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/acceptance.yml)
 
 `lc` 是一个 Go 编写的实验性中继套件：客户端在本地提供 SOCKS5，经由 TLS 1.3
 上的 HTTPS/HTTP/2、gRPC 兼容分帧、WebSocket 或 HTTP/1.1 Upgrade 到达中继，
@@ -44,19 +46,27 @@ Upgrade），以及 `golang`、`chrome`、`firefox`、`safari`、`edge`、`ios`
 区别见 [docs/PROTOCOL.md](docs/PROTOCOL.md) 与
 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
+`v2.5.0` 不改变 LC-1 线协议，重点是交付验证：Test、Build、Acceptance and Release
+拆为三条独立工作流。标签构建先产出暂存归档，再在一次性 Ubuntu 24.04 runner
+上用**真实 Chromium（Playwright）**对通过安装器部署的默认 systemd 服务完成首次
+管理员初始化、创建/暂停/轮换/筛选/删除客户端、校验证书 bundle 的 ZIP 成员、
+切换传输参数并验证刷新持久化、复制连接命令、退出与错误密码提示，同时监测页面
+异常和意外的 5xx。浏览器验收通过后才发布；随后从公网 Release 再下载、校验并
+安装。完整流程与证据边界见 [docs/DEPLOYMENT_SMOKE.md](docs/DEPLOYMENT_SMOKE.md)。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.4.0）
+## Web 控制台（v2.5.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（固定 `v2.4.0`，或在确认 `latest` 已指向该版后省略版本）：
+先安装包含 Web 控制台的版本（固定 `v2.5.0`，或省略版本以获取最新正式版）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.4.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.5.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -141,8 +151,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.4.0 或 2.4.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.4.0 sh
+# 固定版本；版本号可以写 v2.5.0 或 2.5.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.5.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -199,8 +209,9 @@ journalctl -u lc.service -f
 `LC_SERVICE_NAME` 等路径/名称，后续升级请传入相同覆盖值。脚本支持 `apt-get`、
 `dnf`、`yum`、`apk`、`pacman`、`zypper` 补齐缺失的下载/校验工具；非 systemd
 系统、Android/Termux 会明确退出而不伪装成已启动服务，Android 请使用下面的
-Termux 二进制安装方式。CI 的 `deploy-smoke` 在 Ubuntu runner 上真实执行首次安装、
-systemd 启动、健康检查、未登录 API 拒绝、二次升级与持久化校验。
+Termux 二进制安装方式。验收流水线的浏览器与发布安装作业在 GitHub 托管的
+Ubuntu 24.04 runner 上真实执行首次安装、systemd 启动、健康检查、未登录 API
+拒绝、二次升级与持久化校验，并在结束后清理临时服务和测试状态。
 
 卸载服务和默认安装（不会留下用户或数据）：
 
@@ -228,7 +239,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.4.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.5.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -380,40 +391,44 @@ go test -race -count=1 -timeout=300s ./...
 go build -trimpath -o lc ./cmd/lc
 ```
 
-本仓库的日常验证由 GitHub Actions 完成：
+本仓库的日常验证由三条 GitHub Actions 工作流完成：
 
-1. Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试。
-2. Ubuntu 另外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 上的全部四种
-   载体、六种指纹适用组合、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显；另有
-   分帧边界、错误掩码与关闭竞态测试。记录层测试覆盖空、分桶边界和最大负载的
-   原地加密往返、随机追加填充的尺寸界与旧读取端兼容、静默 CHAFF 和非法帧拒绝；
-   四种载体还以 `chrome` 指纹启用两项整形跑端到端回显，面板测试覆盖新字段校验、
-   持久化、bundle 导出与重启。CI 另运行 `BenchmarkRecordWriteFrame` /
-   `BenchmarkRecordReadFrame` 作为回归观测（输出分配数据，不设未经测量的性能门槛）。
-3. 独立的 `deploy-smoke` 作业在 Ubuntu runner 上对当时公开的 `latest` Release 真正运行
-   `scripts/deploy.sh`，验证 systemd 启动、健康检查、未登录 `/api/overview` 返回
-   401，以及第二次部署不覆盖环境文件和持久证书/身份；并在结束时清理服务、账户
-   和临时目录。
-4. 17 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制：
-   13 个 Linux 目标（`amd64`、`arm64`、`386`、`arm`、`loong64`、`mips`、`mipsle`、
-   `mips64`、`mips64le`、`ppc64`、`ppc64le`、`riscv64`、`s390x`）和 4 个 Android
-   目标（`arm64`、`arm`、`amd64`、`386`）。Linux 使用 `CGO_ENABLED=0`；Android
-   使用 NDK clang 交叉编译器、`CGO_ENABLED=1` 与 API 24 生成 PIE 可执行文件。
-   Go 入口带 `linux || android` 构建约束，不生成 Windows 或 macOS 可执行文件。
-5. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 17 个 `.tar.gz` 归档并创建/
-   更新 GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
-6. 发布后 `release-verify` 在 Ubuntu amd64 runner 上把该 Release 安装到临时目录：
-   Linux 归档执行 `lc version` / `lcd -version` 核对标签版本；Android 归档只验证
-   安装、归档内容及 `go version -m` 中的 `GOOS=android`、`GOARCH`、`CGO_ENABLED=1`，
-   并核对二进制中已嵌入标签版本与提交（NDK 外部链接不会在构建元数据中保留
-   `-ldflags`），**不运行** Android 二进制。Linux 还会以固定标签运行
-   `scripts/verify-release-deploy.sh`，经 `deploy.sh` 安装刚发布的精确版本，
-   检查 systemd 启动、版本、认证边界、健康、幂等重部署与清理。检查后删除临时
-   安装目录；其余架构也只编译和打包，不执行目标程序。
+1. **Test**（`test.yml`）：构建内嵌 Web 控制台并执行 TypeScript 类型检查与 Vite
+   构建；Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试；另一作业执行
+   gofmt、`-race`、安装/部署/打包脚本的 shell 语法检查以及 Playwright 测试文件的
+   `node --check`。测试覆盖真实 TLS 1.3 上的四种载体、六种指纹、SOCKS5 TCP/UDP、
+   记录加长与 CHAFF、面板持久化和传输设置。记录层微基准仅作回归观测，不是吞吐
+   或抗审查证明。
+2. **Build**（`build.yml`）：在 push 到 `main`、推送标签或手动触发时，逐一交叉编译
+   17 个 GOOS/GOARCH 组合并上传 `release-<goos>-<goarch>` 构建产物。13 个 Linux
+   目标（`amd64`、`arm64`、`386`、`arm`、`loong64`、`mips`、`mipsle`、`mips64`、
+   `mips64le`、`ppc64`、`ppc64le`、`riscv64`、`s390x`）使用 `CGO_ENABLED=0`；
+   4 个 Android 目标（`arm64`、`arm`、`amd64`、`386`）使用 NDK clang、
+   `CGO_ENABLED=1` 与 API 24 生成 PIE。Android 只编译及做静态产物校验，**不运行**
+   交叉二进制；源码也不生成 Windows 或 macOS 版本。普通分支构建的版本为
+   `v0.0.0-edge.<run_number>`，不会发布 Release。
+3. **Acceptance and Release**（`acceptance.yml`）：由成功完成的 Build 运行触发，
+   锁定同一提交；同时等待该提交的独立 Test 成功。staging 作业校验 Build 的
+   34 个二进制并打包为 17 个 `.tar.gz`、17 个独立 `.sha256` 和 `SHA256SUMS`。
+   `browser-e2e` 在 Ubuntu 24.04 上通过安装器部署**默认** `/etc/lc`、`/etc/systemd/system/lc.service`
+   和 `127.0.0.1:2095`，用真实 Chromium 验收管理员初始化、客户端生命周期、
+   ZIP bundle、安全头、传输设置持久化、退出/错误密码及前端异常监控；测试后
+   清理服务、账户、unit 与数据。该作业只验证默认端口的本机浏览器流程，不把
+   浏览器当成分组密码或数据面正确性的测试器。
+4. 只有 `v*` 标签且 staging、浏览器验收均成功，`publish` 才创建或更新 Release，
+   发布 17 个归档、17 个独立校验文件和 `SHA256SUMS`，并提供 `install.sh` 源码
+   附件（不混入用户的校验清单）。随后 `published-install` 从公网 Release 下载
+   指定标签的正式资产，经 `deploy.sh` 安装到隔离临时服务；验证版本、认证边界、
+   健康与幂等重部署后清理。这个作业在 Ubuntu 24.04 runner 上真实运行 Linux
+   amd64；其余 Linux 架构与 Android 只编译、归档和静态校验。
+
+构建时向 `lc` 与 `lcd` 注入版本、提交与构建时间。Android 的安装器只解压并核对
+内嵌版本和 ELF/Go 构建信息，不执行 ARM/MIPS 等目标程序；实际的 Android 运行
+验证仍需在对应设备或 Termux 环境完成。
 
 ```sh
-git tag v2.4.0
-git push origin v2.4.0
+git tag v2.5.0
+git push origin v2.5.0
 ```
 
 ## 许可证

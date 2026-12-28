@@ -9,7 +9,7 @@ import {
   IconRefresh, IconServer, IconShield, IconUsers, LogoMark
 } from "./icons";
 import { ClientsPage } from "./Clients";
-import { TransportPanel } from "./TransportPanel";
+import { MODE_LABELS, TransportPanel } from "./TransportPanel";
 
 export type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
 type View = "overview" | "clients" | "guide";
@@ -161,7 +161,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
         <section className="card endpoint-card">
           <div className="card-head">
             <div><div className="card-kicker"><IconGlobe size={16} />{t("endpointTitle")}</div><p>{t("endpointDesc")}</p></div>
-            <span className="soft-badge">{data.transport.mode.toUpperCase()} / TLS 1.3</span>
+            <span className="soft-badge">{MODE_LABELS[data.transport.mode]} / TLS 1.3</span>
           </div>
           <div className="endpoint-list">
             <CopyRow label={t("publicHost")} value={data.host} t={t} />
