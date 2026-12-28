@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -191,14 +192,20 @@ func runServer(args []string) error {
 		return fmt.Errorf("start relay QUIC listener: %w", err)
 	}
 	errCh := make(chan error, 2)
+	var servers sync.WaitGroup
+	servers.Add(2)
 	go func() {
+		defer servers.Done()
 		serveErr := srv.ListenAndServeTLS("", "")
 		if errors.Is(serveErr, http.ErrServerClosed) {
 			serveErr = nil
 		}
 		errCh <- serveErr
 	}()
-	go func() { errCh <- quicServer.Serve(ctx) }()
+	go func() {
+		defer servers.Done()
+		errCh <- quicServer.Serve(ctx)
+	}()
 	log.Printf("relay listening on %s (TLS 1.3 TCP and UDP/QUIC %s, stream path %s)", addr, lc.QUICALPN, lc.StreamPath)
 	var runErr error
 	select {
@@ -212,9 +219,12 @@ func runServer(args []string) error {
 	_ = srv.Close()
 	cancel()
 	_ = quicServer.Close()
-	// Each serving goroutine owns exactly one send on the buffered channel.
-	for i := 0; i < 2; i++ {
-		if serveErr := <-errCh; runErr == nil && serveErr != nil {
+	// A fatal error read by the select is no longer buffered. Wait for both
+	// goroutines to finish and consume whatever remains on the closed channel.
+	servers.Wait()
+	close(errCh)
+	for serveErr := range errCh {
+		if runErr == nil && serveErr != nil {
 			runErr = serveErr
 		}
 	}

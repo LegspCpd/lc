@@ -4,12 +4,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -77,12 +79,29 @@ func main() {
 		log.Fatalf("lcd: relay QUIC startup failed: %v", err)
 	}
 	errCh := make(chan error, 3)
+	var servers sync.WaitGroup
+	servers.Add(3)
 	go func() {
+		defer servers.Done()
 		// Certificates are already installed in TLSConfig.
-		errCh <- relayServer.ListenAndServeTLS("", "")
+		serveErr := relayServer.ListenAndServeTLS("", "")
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+		errCh <- serveErr
 	}()
-	go func() { errCh <- panelServer.ListenAndServe() }()
-	go func() { errCh <- quicServer.Serve(ctx) }()
+	go func() {
+		defer servers.Done()
+		serveErr := panelServer.ListenAndServe()
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+		errCh <- serveErr
+	}()
+	go func() {
+		defer servers.Done()
+		errCh <- quicServer.Serve(ctx)
+	}()
 	log.Printf("lc relay %s listening on %s (TLS TCP and UDP/QUIC %s); dashboard http://%s", version, app.RelayListen(), lc.QUICALPN, *panelListen)
 	var runErr error
 	select {
@@ -95,11 +114,15 @@ func main() {
 	_ = relayServer.Shutdown(shutdownCtx)
 	_ = panelServer.Shutdown(shutdownCtx)
 	_ = quicServer.Close()
-	// relayServer and panelServer each send once; the first error may already
-	// have been received by the select above. Drain all serving goroutines so
-	// listener and session cleanup completes before the process exits.
-	for i := 0; i < 3; i++ {
-		if serveErr := <-errCh; runErr == nil && serveErr != nil {
+	// If the select above received a server error, it already consumed one
+	// channel send. Wait for all three goroutines and range over the closed
+	// channel instead of assuming a fixed number of sends remain buffered;
+	// otherwise a fatal first error deadlocks shutdown and the service looks
+	// alive while its panel is already gone.
+	servers.Wait()
+	close(errCh)
+	for serveErr := range errCh {
+		if runErr == nil && serveErr != nil {
 			runErr = serveErr
 		}
 	}
