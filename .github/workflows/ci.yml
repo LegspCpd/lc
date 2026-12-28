@@ -256,9 +256,13 @@ jobs:
               metadata=$(go version -m "$install_dir/$name")
               grep -F "GOOS=android" <<<"$metadata"
               grep -F "GOARCH=$LC_ARCH" <<<"$metadata"
-              grep -F -- "-X main.version=${GITHUB_REF_NAME}" <<<"$metadata"
+              grep -F "CGO_ENABLED=1" <<<"$metadata"
+              # External (NDK) linking does not retain -ldflags in Go's
+              # build-info blob, so check the strings actually linked in.
+              strings "$install_dir/$name" | grep -F -- "$GITHUB_REF_NAME" >/dev/null
+              strings "$install_dir/$name" | grep -F -- "$GITHUB_SHA" >/dev/null
             done
-            echo "Verified android/$LC_ARCH archive contents, build metadata, and version injection without executing."
+            echo "Verified android/$LC_ARCH archive contents, NDK/cgo build metadata, and embedded version/revision without executing."
           else
             test "$("$install_dir/lc" version)" != ""
             "$install_dir/lc" version | grep -F "lc $GITHUB_REF_NAME"

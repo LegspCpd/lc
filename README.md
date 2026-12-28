@@ -286,8 +286,9 @@ go build -trimpath -o lc ./cmd/lc
    更新 GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
 5. 发布后 `release-verify` 在 Ubuntu amd64 runner 上把该 Release 安装到临时目录：
    Linux 归档执行 `lc version` / `lcd -version` 核对标签版本；Android 归档只验证
-   安装、归档内容及 `go version -m` 中的 `GOOS=android`、`GOARCH` 和版本注入，
-   **不运行** Android 二进制。检查后删除临时安装目录；其余架构也只编译和打包，
+   安装、归档内容及 `go version -m` 中的 `GOOS=android`、`GOARCH`、`CGO_ENABLED=1`，
+   并核对二进制中已嵌入标签版本与提交（NDK 外部链接不会在构建元数据中保留
+   `-ldflags`），**不运行** Android 二进制。检查后删除临时安装目录；其余架构也只编译和打包，
    不执行目标程序。
 
 ```sh
