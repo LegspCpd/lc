@@ -1,18 +1,20 @@
 #!/bin/sh
-# Install a published Linux binary. Overrides: LC_REPO, LC_VERSION, LC_ARCH, LC_INSTALL_DIR.
+# Install published Linux or Android binaries.
+# Overrides: LC_REPO, LC_VERSION, LC_ARCH, LC_OS, LC_INSTALL_DIR.
 set -eu
 
 REPO="${LC_REPO:-LegspCpd/lc}"
 INSTALL_DIR="${LC_INSTALL_DIR:-${HOME}/.local/bin}"
 arch="${LC_ARCH:-}"
+os="${LC_OS:-}"
 
 if [ -z "$arch" ]; then
-  machine=$(uname -m)
+  machine="${TERMUX_ARCH:-$(uname -m)}"
   case "$machine" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
     i386|i486|i586|i686) arch=386 ;;
-    armv7l|armv7*) arch=arm ;;
+    arm|armv7l|armv7*|armv8l) arch=arm ;;
     loongarch64|loong64) arch=loong64 ;;
     mips) arch=mips ;;
     mipsel|mipsle) arch=mipsle ;;
@@ -29,9 +31,33 @@ if [ -z "$arch" ]; then
   esac
 fi
 
-case "$arch" in
-  amd64|arm64|386|arm|loong64|mips|mipsle|mips64|mips64le|ppc64|ppc64le|riscv64|s390x) ;;
-  *) echo "Unsupported architecture '$arch'." >&2; exit 1 ;;
+if [ -z "$os" ]; then
+  kernel=$(uname -s 2>/dev/null || true)
+  case "$kernel" in
+    Linux|Android) ;;
+    *)
+      echo "Unsupported operating system '$kernel'; only Linux and Android are supported." >&2
+      exit 1
+      ;;
+  esac
+  os=linux
+  if [ "$kernel" = "Android" ] || [ -n "${TERMUX_VERSION:-}" ] ||
+     [ -n "${ANDROID_ROOT:-}" ] || [ -n "${ANDROID_DATA:-}" ]; then
+    os=android
+  fi
+fi
+
+case "$os:$arch" in
+  linux:amd64|linux:arm64|linux:386|linux:arm|linux:loong64|linux:mips|linux:mipsle|linux:mips64|linux:mips64le|linux:ppc64|linux:ppc64le|linux:riscv64|linux:s390x) ;;
+  android:amd64|android:arm64|android:386|android:arm) ;;
+  android:*)
+    echo "Unsupported Android architecture '$arch'; use amd64, arm64, 386, or arm." >&2
+    exit 1
+    ;;
+  *)
+    echo "Unsupported platform '$os/$arch'." >&2
+    exit 1
+    ;;
 esac
 
 tag="${LC_VERSION:-latest}"
@@ -42,7 +68,7 @@ else
   base="https://github.com/${REPO}/releases/download/${tag}"
 fi
 
-archive="lc-linux-${arch}.tar.gz"
+archive="lc-${os}-${arch}.tar.gz"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lc-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
@@ -57,7 +83,7 @@ download() {
   fi
 }
 
-echo "Downloading ${tag} for linux/${arch}..."
+echo "Downloading ${tag} for ${os}/${arch}..."
 download "${base}/${archive}" "${tmp}/${archive}"
 download "${base}/${archive}.sha256" "${tmp}/${archive}.sha256"
 
@@ -73,7 +99,7 @@ fi
 tar -xzf "${tmp}/${archive}" -C "$tmp"
 mkdir -p "$INSTALL_DIR"
 for name in lc lcd; do
-  binary="${tmp}/lc-linux-${arch}/${name}"
+  binary="${tmp}/lc-${os}-${arch}/${name}"
   if [ ! -f "$binary" ]; then
     echo "Archive is missing ${name}." >&2
     exit 1

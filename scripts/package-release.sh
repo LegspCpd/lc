@@ -1,5 +1,6 @@
 #!/bin/sh
-# Package CI cross-build outputs. This only archives files; it never executes a target binary.
+# Package Linux and Android CI cross-build outputs as tar.gz archives.
+# This only archives files; it never executes a target binary.
 set -eu
 
 VERSION="${1:?usage: package-release.sh VERSION STAGING_DIR DIST_DIR}"
@@ -33,28 +34,19 @@ linux/ppc64
 linux/ppc64le
 linux/riscv64
 linux/s390x
-windows/amd64
-windows/arm64
-windows/386
+android/amd64
+android/arm64
+android/386
+android/arm
 '
 
 for target in $targets; do
   os=${target%/*}
   arch=${target#*/}
   stem="lc-${os}-${arch}"
-  if [ "$os" = windows ]; then
-    source_file="$STAGING/$stem.exe"
-    server_file="$STAGING/lcd-${os}-${arch}.exe"
-    binary=lc.exe
-    server_binary=lcd.exe
-    archive="$stem.zip"
-  else
-    source_file="$STAGING/$stem"
-    server_file="$STAGING/lcd-${os}-${arch}"
-    binary=lc
-    server_binary=lcd
-    archive="$stem.tar.gz"
-  fi
+  source_file="$STAGING/$stem"
+  server_file="$STAGING/lcd-${os}-${arch}"
+  archive="$stem.tar.gz"
   for compiled in "$source_file" "$server_file"; do
     if [ ! -f "$compiled" ]; then
       echo "missing compiled binary: $compiled" >&2
@@ -64,22 +56,17 @@ for target in $targets; do
 
   pkg="$WORK/$stem"
   mkdir -p "$pkg/docs"
-  cp "$source_file" "$pkg/$binary"
-  cp "$server_file" "$pkg/$server_binary"
-  chmod 0755 "$pkg/$binary"
-  chmod 0755 "$pkg/$server_binary"
+  cp "$source_file" "$pkg/lc"
+  cp "$server_file" "$pkg/lcd"
+  chmod 0755 "$pkg/lc" "$pkg/lcd"
   cp "$ROOT/LICENSE" "$ROOT/README.md" "$pkg/"
   for doc in "$ROOT"/docs/*.md; do
     [ -f "$doc" ] && cp "$doc" "$pkg/docs/"
   done
 
-  if [ "$os" = windows ]; then
-    (cd "$WORK" && zip -q -r "$DIST/$archive" "$stem")
-  else
-    tar -C "$WORK" -czf "$DIST/$archive" "$stem"
-  fi
+  tar -C "$WORK" -czf "$DIST/$archive" "$stem"
   (cd "$DIST" && sha256sum "$archive" > "$archive.sha256")
 done
 
-(cd "$DIST" && sha256sum *.tar.gz *.zip > SHA256SUMS)
+(cd "$DIST" && sha256sum *.tar.gz > SHA256SUMS)
 printf 'Packaged %s: %s\n' "$VERSION" "$(find "$DIST" -type f | wc -l)"

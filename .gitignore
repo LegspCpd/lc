@@ -2,7 +2,5 @@
 /out/
 /.tmp/
 /.tooling/
-*.exe
 *.test
 *.out
-.DS_Store

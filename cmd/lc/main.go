@@ -1,3 +1,5 @@
+//go:build linux || android
+
 // Command lc is the client, server, and configuration tool for the LC-1
 // encrypted relay protocol.
 package main

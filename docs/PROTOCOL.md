@@ -206,5 +206,5 @@ u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | pa
 
 本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE，未实现多路
 径调度、0-RTT、拥塞控制实验或抗主动探测的伪装策略。CI 对不同架构只做编译测试，
-原生回环测试运行在 GitHub 提供的 amd64 Linux/Windows runner 上；其它架构的
-真实硬件运行兼容性应在部署前自行验证。
+原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构
+只做交叉编译与归档检查，真实硬件运行兼容性应在部署前自行验证。

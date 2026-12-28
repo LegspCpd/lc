@@ -6,24 +6,24 @@
 HTTP/2 到达中继，再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。
 Go 中继与 `lc` 命令行没有第三方依赖；控制台使用内嵌的 React 前端。
 
-从 `v2.1.0-rc.3` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
+从 `v2.1.0` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
 **`lcd`**（内置 Web 控制台的主机守护进程）。`lcd` 提供首次启动初始化、登录、
 概览、客户端创建/停用/轮换/删除、流量统计和可下载客户端 bundle。它是 **LC-1
-预览版控制台**，不是 Xray-core 面板，不能导入或管理 VLESS/VMess/Trojan/
+实验性控制台**，不是 Xray-core 面板，不能导入或管理 VLESS/VMess/Trojan/
 Shadowsocks/REALITY/Hysteria 节点。
 
 > 当前为参考实现，尚未经过第三方安全审计，也没有性能基准结论或抗封锁有效性
 > 证明。发布状态和测试结果以 [GitHub Actions](https://github.com/LegspCpd/lc/actions)
 > 和 [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台预览（v2.1.0-rc.3）
+## Web 控制台（v2.1.0）
 
 ### 启动
 
-Linux 可先固定预发布版本安装（Windows 见下文的 `-Version` 参数）：
+先安装包含 Web 控制台的版本（`latest` 已指向 `v2.1.0`，也可以显式固定）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0-rc.3 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -65,7 +65,7 @@ lc client --config ./client.json
 `client.json`、`client.key` 与 `ca.pem`。如果你在防火墙/云安全组后，需要自行
 放行公网 TLS 端口；`400`/`502` 等运行错误请查看 `lcd` 日志。
 
-### 预览版边界
+### 控制台边界
 
 - “停用”或“轮换”会立即撤销旧身份**新建会话**的资格；已经建立并正在传输的
   会话不会被强制断开，直到其结束或服务重启。立即驱逐应重启 `lcd`，并先确认
@@ -81,11 +81,11 @@ lc client --config ./client.json
 
 ## 安装
 
-Release 资产是**免安装的可执行档**：v2.1.0-rc.3 起的归档包含 `lc` 与 `lcd`（Windows
-为 `.exe`）、许可证和文档，不包含安装器或运行时依赖。发布由推送 `v*` 标签自动
-触发，只有前端类型检查/构建、原生测试、竞态测试、格式检查和全部交叉编译均成功
-后才创建 Release。带 `-rc` 等预发布后缀的标签会创建 prerelease，不会覆盖稳定版
-的 `latest`。
+Release 资产是**免安装的 Linux 与 Android 可执行档**：`v2.1.0` 起的 `.tar.gz`
+归档包含 `lc` 与 `lcd`、许可证和文档，不包含安装器或运行时依赖。本项目不再提供
+Windows 或 macOS 构建。发布由推送 `v*` 标签自动触发，只有前端类型检查/构建、Linux
+原生测试、竞态测试、格式检查和全部 Linux/Android 交叉编译均成功后才创建 Release。
+带 `-rc` 等预发布后缀的标签会创建 prerelease，不会覆盖稳定版的 `latest`。
 
 ### Linux
 
@@ -101,8 +101,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v0.1.0 或 0.1.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v0.1.0 sh
+# 固定版本；版本号可以写 v2.1.0 或 2.1.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -115,35 +115,32 @@ export PATH="$HOME/.local/bin:$PATH"
 lc version
 ```
 
-### Windows
+### Android（Termux）
 
-默认安装到 `%LOCALAPPDATA%\lc\bin\lc.exe` 与 `lcd.exe`。下面的 PowerShell 命令传入
-`-AddToPath`，把该目录追加到**当前用户**的 `PATH`（不需要管理员权限）：
+Android 支持的是在 [Termux](https://termux.dev/) 中运行的 `lc` / `lcd` 命令行
+二进制，不是 APK，也不包含 Android VPNService 或系统前台服务。安装脚本通过
+Termux 环境识别 `android` 目标，接受 `arm64`、`arm`（ARMv7）、`amd64` 和 `386`：
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -AddToPath
+```sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_INSTALL_DIR="$PREFIX/bin" sh
+lc version
+lcd -version
 ```
 
-固定版本或选择架构：
+固定版本或显式选择 ABI：
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Version v0.1.0 -AddToPath
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Arch arm64 -AddToPath
-
-# 安装带 Web 控制台的预发布预览版
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Version v2.1.0-rc.3 -AddToPath
+```sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
-重开终端后检查 `lc version` 和 `lcd -version`。如需先保存脚本再执行：
+也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
+Android 对后台进程的回收比桌面 Linux 更激进；长时间运行请自行使用 Termux 的会话
+保活方式，并避免绑定无权限的低端口。Android 四 ABI 在 CI 中只交叉编译和检查
+归档/构建元数据，不在真实 Android 设备或模拟器上执行。
 
-```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1 -OutFile "$env:TEMP\install-lc.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install-lc.ps1" -Version v0.1.0 -AddToPath
-```
-
-Windows 安装器只接受已发布的 `amd64`、`arm64`、`386`。Linux 安装器失败时给出非零
-退出状态；发布脚本不执行任何目标架构的程序。校验和只能发现下载损坏，资产与校验
-和位于同一 Release，不能替代发布渠道的信任或代码签名。
+安装器只接受上述 Linux/Android 平台和架构；不匹配时给出非零退出状态。发布脚本不
+执行任何目标架构的程序。校验和只能发现下载损坏，资产与校验和位于同一 Release，
+不能替代发布渠道的信任或代码签名。
 
 ### 手动下载与校验
 
@@ -159,7 +156,9 @@ Windows 安装器只接受已发布的 `amd64`、`arm64`、`386`。Linux 安装�
 | Linux MIPS / MIPS LE | `lc-linux-mips.tar.gz` / `lc-linux-mipsle.tar.gz` |
 | Linux MIPS64 / MIPS64 LE | `lc-linux-mips64.tar.gz` / `lc-linux-mips64le.tar.gz` |
 | Linux ppc64 / ppc64le / riscv64 / s390x | 对应的 `lc-linux-<arch>.tar.gz` |
-| Windows x64 / ARM64 / x86 | `lc-windows-amd64.zip` / `lc-windows-arm64.zip` / `lc-windows-386.zip` |
+| Android ARM64（Termux） | `lc-android-arm64.tar.gz` |
+| Android ARMv7（Termux，`GOARM=7`） | `lc-android-arm.tar.gz` |
+| Android x86-64 / x86（Termux） | `lc-android-amd64.tar.gz` / `lc-android-386.tar.gz` |
 
 每个归档旁有 `.sha256`，另有汇总 `SHA256SUMS`。Linux 示例：
 
@@ -272,20 +271,25 @@ go build -trimpath -o lc ./cmd/lc
 
 本仓库的日常验证由 GitHub Actions 完成：
 
-1. Ubuntu 与 Windows 原生运行 `go vet` 和全部单元/回环集成测试。
-2. Ubuntu 额外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 + HTTP/2
+1. Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试。
+2. Ubuntu 另外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 + HTTP/2
    `httptest`、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显。
-3. 16 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制；
-   测试运行只发生在对应的原生 amd64 runner 上。
-4. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 16 个归档并创建/更新
-   GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
-5. 发布后 `release-verify` 在 Ubuntu amd64 与 Windows amd64 runner 上运行仓库的
-   安装脚本，把该 Release 安装到临时目录，执行 `lc version` / `lcd -version`
-   核对标签版本，然后删除临时安装目录。其余架构只编译归档，不在本机执行。
+3. 17 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制：
+   13 个 Linux 目标（`amd64`、`arm64`、`386`、`arm`、`loong64`、`mips`、`mipsle`、
+   `mips64`、`mips64le`、`ppc64`、`ppc64le`、`riscv64`、`s390x`）和 4 个 Android
+   目标（`arm64`、`arm`、`amd64`、`386`，均 `CGO_ENABLED=0`）。Go 入口带
+   `linux || android` 构建约束，不生成 Windows 或 macOS 可执行文件。
+4. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 17 个 `.tar.gz` 归档并创建/
+   更新 GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
+5. 发布后 `release-verify` 在 Ubuntu amd64 runner 上把该 Release 安装到临时目录：
+   Linux 归档执行 `lc version` / `lcd -version` 核对标签版本；Android 归档只验证
+   安装、归档内容及 `go version -m` 中的 `GOOS=android`、`GOARCH` 和版本注入，
+   **不运行** Android 二进制。检查后删除临时安装目录；其余架构也只编译和打包，
+   不执行目标程序。
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v2.2.0
+git push origin v2.2.0
 ```
 
 ## 许可证
