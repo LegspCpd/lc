@@ -98,7 +98,7 @@ jobs:
       - name: Install, enable, restart and health-check with deploy.sh
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           service=lc-deploy-smoke
           service_user=lcdeploysmoke
           service_group=lcdeploysmoke
