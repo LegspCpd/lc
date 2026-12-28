@@ -61,7 +61,7 @@ if [ -n "${TERMUX_VERSION:-}" ] || [ -n "${ANDROID_ROOT:-}" ] || [ -n "${ANDROID
 fi
 
 case "$REPO" in
-  ''|*[!A-Za-z0-9._/-]*|*/*/*|/*|*/|*[!/]*) die "LC_REPO must look like owner/repository" ;;
+  ''|/*|*/|*[!A-Za-z0-9._/-]*|*/*/*) die "LC_REPO must look like owner/repository" ;;
 esac
 case "$REPO" in */*) ;; *) die "LC_REPO must look like owner/repository" ;; esac
 case "$VERSION" in ''|*[!A-Za-z0-9._-]*|.*) die "invalid LC_VERSION" ;; esac

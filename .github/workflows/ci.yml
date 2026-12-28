@@ -108,15 +108,14 @@ jobs:
           env_file=/etc/lc-deploy-smoke/lc.env
           unit=/etc/systemd/system/$service.service
           remove_install() {
-            set +e
-            sudo systemctl disable --now "$service.service" >/dev/null 2>&1
-            sudo rm -f "$unit" "$env_file"
-            sudo rm -rf /opt/lc-deploy-smoke "$work"
-            sudo userdel "$service_user" >/dev/null 2>&1
-            sudo groupdel "$service_group" >/dev/null 2>&1
-            sudo groupdel "$admin_group" >/dev/null 2>&1
-            sudo systemctl daemon-reload >/dev/null 2>&1
-            sudo systemctl reset-failed "$service.service" >/dev/null 2>&1
+            sudo systemctl disable --now "$service.service" >/dev/null 2>&1 || true
+            sudo rm -f "$unit" "$env_file" || true
+            sudo rm -rf /opt/lc-deploy-smoke "$work" || true
+            sudo userdel "$service_user" >/dev/null 2>&1 || true
+            sudo groupdel "$service_group" >/dev/null 2>&1 || true
+            sudo groupdel "$admin_group" >/dev/null 2>&1 || true
+            sudo systemctl daemon-reload >/dev/null 2>&1 || true
+            sudo systemctl reset-failed "$service.service" >/dev/null 2>&1 || true
             return 0
           }
           finish() {
