@@ -115,9 +115,6 @@ func Run(ctx context.Context, opts Options) (result Result, err error) {
 	if opts.CheckOnly || (!result.Available && !opts.Force) {
 		return result, nil
 	}
-	if cmpErr == nil && cmp < 0 && !opts.Force {
-		return result, fmt.Errorf("installed version %s is newer than %s; use -force to downgrade", opts.CurrentVersion, rel.TagName)
-	}
 	if opts.BinDir == "" {
 		return result, errors.New("installation directory is empty")
 	}
@@ -177,7 +174,6 @@ func Run(ctx context.Context, opts Options) (result Result, err error) {
 	if err != nil {
 		return result, err
 	}
-	_ = backups
 	rolledBack, err := installBinaries(opts.BinDir, candidates, backups, modes, opts.replace)
 	result.RolledBack = rolledBack
 	if err != nil {
@@ -479,7 +475,9 @@ func installBinaries(binDir string, candidates, backups map[string]string, modes
 			modes[name] = mode
 		}
 		if err := os.Chmod(candidates[name], modes[name]); err != nil {
-			return rollback(names[:i], binDir, backups, modes, replace, fmt.Errorf("prepare %s permissions: %w", name, err))
+			// No installed binary has been renamed yet; stage cleanup removes
+			// the candidates and installed files remain untouched.
+			return false, fmt.Errorf("prepare %s permissions: %w", name, err)
 		}
 	}
 	for i, name := range names {
