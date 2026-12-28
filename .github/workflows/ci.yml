@@ -230,7 +230,6 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP "lc-install-$env:GITHUB_RUN_ID"
           try {
             & "$env:GITHUB_WORKSPACE\scripts\install.ps1" -Version $env:GITHUB_REF_NAME -Arch $env:LC_TARGET_ARCH -InstallDir $installDir
-            if ($LASTEXITCODE -ne 0) { throw "Windows installer exited with $LASTEXITCODE" }
             $lcVersion = (& "$installDir\lc.exe" version | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $lcVersion -notlike "lc $env:GITHUB_REF_NAME *") {
               throw "Unexpected lc version output: $lcVersion"

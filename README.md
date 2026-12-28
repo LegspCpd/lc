@@ -6,7 +6,7 @@
 HTTP/2 到达中继，再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。
 Go 中继与 `lc` 命令行没有第三方依赖；控制台使用内嵌的 React 前端。
 
-从 `v2.1.0-rc.2` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
+从 `v2.1.0-rc.3` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
 **`lcd`**（内置 Web 控制台的主机守护进程）。`lcd` 提供首次启动初始化、登录、
 概览、客户端创建/停用/轮换/删除、流量统计和可下载客户端 bundle。它是 **LC-1
 预览版控制台**，不是 Xray-core 面板，不能导入或管理 VLESS/VMess/Trojan/
@@ -16,14 +16,14 @@ Shadowsocks/REALITY/Hysteria 节点。
 > 证明。发布状态和测试结果以 [GitHub Actions](https://github.com/LegspCpd/lc/actions)
 > 和 [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台预览（v2.1.0-rc.2）
+## Web 控制台预览（v2.1.0-rc.3）
 
 ### 启动
 
 Linux 可先固定预发布版本安装（Windows 见下文的 `-Version` 参数）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0-rc.2 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0-rc.3 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -81,7 +81,7 @@ lc client --config ./client.json
 
 ## 安装
 
-Release 资产是**免安装的可执行档**：v2.1.0-rc.2 起的归档包含 `lc` 与 `lcd`（Windows
+Release 资产是**免安装的可执行档**：v2.1.0-rc.3 起的归档包含 `lc` 与 `lcd`（Windows
 为 `.exe`）、许可证和文档，不包含安装器或运行时依赖。发布由推送 `v*` 标签自动
 触发，只有前端类型检查/构建、原生测试、竞态测试、格式检查和全部交叉编译均成功
 后才创建 Release。带 `-rc` 等预发布后缀的标签会创建 prerelease，不会覆盖稳定版
@@ -131,7 +131,7 @@ lc version
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Arch arm64 -AddToPath
 
 # 安装带 Web 控制台的预发布预览版
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Version v2.1.0-rc.2 -AddToPath
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Version v2.1.0-rc.3 -AddToPath
 ```
 
 重开终端后检查 `lc version` 和 `lcd -version`。如需先保存脚本再执行：
