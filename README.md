@@ -135,7 +135,9 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
 Android 对后台进程的回收比桌面 Linux 更激进；长时间运行请自行使用 Termux 的会话
-保活方式，并避免绑定无权限的低端口。Android 四 ABI 在 CI 中只交叉编译和检查
+保活方式，并避免绑定无权限的低端口。Android 是独立于 Linux 的 `GOOS=android`
+目标；Go 的 Android 端口要求外部 cgo 链接，因此 CI 使用 Ubuntu runner 预装的
+Android NDK clang，以 API 24（Android 7.0+）交叉编译四个 ABI。CI 只编译和检查
 归档/构建元数据，不在真实 Android 设备或模拟器上执行。
 
 安装器只接受上述 Linux/Android 平台和架构；不匹配时给出非零退出状态。发布脚本不
@@ -277,8 +279,9 @@ go build -trimpath -o lc ./cmd/lc
 3. 17 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制：
    13 个 Linux 目标（`amd64`、`arm64`、`386`、`arm`、`loong64`、`mips`、`mipsle`、
    `mips64`、`mips64le`、`ppc64`、`ppc64le`、`riscv64`、`s390x`）和 4 个 Android
-   目标（`arm64`、`arm`、`amd64`、`386`，均 `CGO_ENABLED=0`）。Go 入口带
-   `linux || android` 构建约束，不生成 Windows 或 macOS 可执行文件。
+   目标（`arm64`、`arm`、`amd64`、`386`）。Linux 使用 `CGO_ENABLED=0`；Android
+   使用 NDK clang 交叉编译器、`CGO_ENABLED=1` 与 API 24 生成 PIE 可执行文件。
+   Go 入口带 `linux || android` 构建约束，不生成 Windows 或 macOS 可执行文件。
 4. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 17 个 `.tar.gz` 归档并创建/
    更新 GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
 5. 发布后 `release-verify` 在 Ubuntu amd64 runner 上把该 Release 安装到临时目录：

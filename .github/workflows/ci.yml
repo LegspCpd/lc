@@ -126,11 +126,46 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
+      - name: Prepare Android NDK compiler
+        if: matrix.goos == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            ndk=""
+            for candidate in "$sdk"/ndk/*; do
+              if [ -d "$candidate/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then ndk="$candidate"; fi
+            done
+          fi
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            echo "Android NDK not found; the ubuntu-latest image is expected to provide it." >&2
+            exit 1
+          fi
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          api=24
+          case "$GOARCH" in
+            arm64) cc="$toolchain/aarch64-linux-android${api}-clang" ;;
+            arm) cc="$toolchain/armv7a-linux-androideabi${api}-clang" ;;
+            amd64) cc="$toolchain/x86_64-linux-android${api}-clang" ;;
+            386) cc="$toolchain/i686-linux-android${api}-clang" ;;
+            *) echo "Unsupported Android architecture: $GOARCH" >&2; exit 1 ;;
+          esac
+          test -x "$cc"
+          echo "ANDROID_CC=$cc" >> "$GITHUB_ENV"
+          echo "Using $cc for GOOS=android GOARCH=$GOARCH (API $api)."
       - name: Cross-compile CLI and test binary without executing
         shell: bash
         run: |
           set -euo pipefail
           if [ "$GOARCH" = "arm" ]; then export GOARM=7; fi
+          if [ "$GOOS" = "android" ]; then
+            # Go's Android port requires external (cgo) linking. The NDK compiler
+            # supplies the bionic target headers and linker; nothing is executed.
+            export CGO_ENABLED=1
+            export CC="$ANDROID_CC"
+          fi
           version="dev"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="$GITHUB_REF_NAME"; fi
           build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
