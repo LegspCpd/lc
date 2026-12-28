@@ -105,6 +105,47 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.9.0
+
+- 带说明的标签对象为 `c9a4b9998204068f69c66c0dfca4ae5981e5b91d`，指向提交
+  `23e48ab7622567032ecf1a0be962f4904088ea57`。
+- [v2.8.0](https://github.com/LegspCpd/lc/releases/tag/v2.8.0) 之后的公开
+  [v2.9.0](https://github.com/LegspCpd/lc/releases/tag/v2.9.0) 于
+  `2026-12-28T21:24:45Z`（Asia/Shanghai 为 2026-12-29 05:24:45）发布。
+  GitHub API 核验它是仓库 `latest`，非 draft、非 prerelease，36 个资产全部为
+  `uploaded`：13 个 Linux 与 4 个 Android 归档、17 个独立摘要、`SHA256SUMS`
+  和安装器源码 `install.sh`。公开下载的 `SHA256SUMS` 有 17 行，逐项与
+  GitHub 为该归档记录的 SHA-256 一致。
+- 标签流水线：[Test 52387996412](https://github.com/LegspCpd/lc/actions/runs/52387996412)
+  3/3 成功，覆盖 Dashboard 类型检查与 Vite 构建、Linux amd64 单元/回环集成与
+  vet、竞态检查及格式/脚本校验；[Build 52387996674](https://github.com/LegspCpd/lc/actions/runs/52387996674)
+  18/18 成功，即 Web 构建和 13 个 Linux + 4 个 Android 目标。
+- [Acceptance and Release 52388201684](https://github.com/LegspCpd/lc/actions/runs/52388201684)
+  4/4 成功：从该次 Build 暂存的产物打包，真实 Chromium 对默认 systemd 安装的
+  管理面验收通过后，才发布公开资产，最后由 `published-install` 从公开 Release
+  重新下载并完成 Linux amd64 冒烟。
+- 真实浏览器日志先记录安装 `v2.9.0`、归档校验 `lc-linux-amd64.tar.gz: OK`，
+  `lcd` / `lc` 的版本提交均为 `23e48ab7622567032ecf1a0be962f4904088ea57`；
+  随后 Playwright 单场景报告 `1 passed (13.2s)`。同一场景覆盖面板登录、
+  安全响应头、客户端配置导出、传输选择保存与刷新、生命周期通知表单边界。
+- 发布后冒烟日志记录公开 Linux amd64 归档两次 systemd 安装，健康响应
+  `{"product":"lc","status":"ok","version":"v2.9.0"}`，检查更新得到
+  `lc is up to date (v2.9.0; checked v2.9.0)`；随后从公开的旧版种子自更新到
+  本次发布，得到 `updated lc and lcd to v2.9.0`，最终报告
+  `Verified published v2.9.0: pinned binaries, first install, systemd startup,
+  loopback auth boundary, health, idempotent redeploy and public-release self-update.`
+- 首次标签尝试 `b8d49c1` 的 Test 与 Build 成功，但验收运行 `52386097134`
+  的默认安装／浏览器作业在健康检查处失败，发布作业被跳过，没有生成不完整的
+  Release。修复提交 `23e48ab` 让每个本地 HTTP 服务把 `http.ErrServerClosed`
+  归一为正常退出，以 `sync.WaitGroup` 等待所有服务，并在关闭错误通道后读取
+  剩余结果，避免首个致命错误已被 `select` 取走时固定次数排空永久阻塞。
+  未修复的标签已撤回并重新指向该修复提交；其 `main` 上 Test `52387276207`
+  3/3、Build `52387276115` 18/18、验收 `52387470933` 的暂存与浏览器作业均成功。
+- 证据边界：QUIC 载体由 Test 中的真实 UDP/QUIC 回环集成测试验证握手、认证、
+  流控与传输计数；没有用原生 Hysteria2/Salamander 客户端互操作，也没有测得
+  公网吞吐、延迟、抗丢包或抗封锁结论。真实安装运行仍仅 Linux amd64；其余
+  Linux 目标及 Android 四 ABI 仍只编译和静态校验，不启动 Android 二进制。
+
 ### v2.8.0
 
 - 带说明的标签对象为 `2acdc5a300931653ca73a16dd67e6210e6914a93`，指向提交
