@@ -1,0 +1,162 @@
+// Command lc is the client, server, and configuration tool for the LC-1
+// encrypted relay protocol.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/LegspCpd/lc/internal/lc"
+)
+
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildDate = "unknown"
+)
+
+func main() {
+	log.SetFlags(log.Ldate | log.Ltime | log.LUTC | log.Lmsgprefix)
+	log.SetPrefix("lc: ")
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "init":
+		err = runInit(os.Args[2:])
+	case "server":
+		err = runServer(os.Args[2:])
+	case "client":
+		err = runClient(os.Args[2:])
+	case "version", "--version", "-version":
+		fmt.Printf("lc %s (%s, built %s, %s)\n", version, commit, buildDate, runtime.Version())
+	case "help", "--help", "-h":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		log.Printf("error: %v", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `lc — encrypted HTTP/2 relay with a local SOCKS5 front end
+
+Usage:
+  lc init    -dir DIR -host HOST [-url HTTPS_URL] [-listen :443] [-local 127.0.0.1:1080]
+  lc server  -config server.json
+  lc client  -config client.json
+  lc version
+
+The client exposes SOCKS5 with no authentication on the configured loopback
+address. Keep that listener private. Configuration files are strict JSON.
+`)
+}
+
+func runInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	dir := fs.String("dir", ".", "state directory to create or populate")
+	host := fs.String("host", "", "certificate DNS name (also the TLS SNI and pinned server name)")
+	rawURL := fs.String("url", "", "outer HTTPS URL (default https://HOST/lc/v1/stream)")
+	listen := fs.String("listen", ":443", "server listen address")
+	local := fs.String("local", "127.0.0.1:1080", "client loopback SOCKS5 address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	res, err := lc.InitState(*dir, *host, *rawURL, *listen, *local)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Created LC-1 identities and templates:\n  server config: %s\n  client config: %s\n  server key:    %s (mode 0600)\n  client key:    %s (mode 0600)\n  client id:     %s\n\nNext: place fullchain.pem and privkey.pem beside server.json.\nBoth machines need a working, reasonably accurate clock for outer tickets.\n", res.ServerConfig, res.ClientConfig, res.ServerKey, res.ClientKey, res.ClientID)
+	return nil
+}
+
+func runServer(args []string) error {
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	configPath := fs.String("config", "server.json", "path to server configuration")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := lc.LoadServerConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	relay, err := lc.NewServer(cfg)
+	if err != nil {
+		return err
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+	if err != nil {
+		return fmt.Errorf("load TLS certificate/key: %w", err)
+	}
+	tlsConfig := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	addr := cfg.Listen
+	if addr == "" {
+		addr = ":443"
+	}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           relay.Handler(),
+		TLSConfig:         tlsConfig,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		// No ReadTimeout/WriteTimeout: relay DATA streams are deliberately long-lived.
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+		_ = srv.Close()
+	}()
+	log.Printf("relay listening on %s (TLS 1.3, HTTP/2, stream path %s)", addr, lc.StreamPath)
+	err = srv.ListenAndServeTLS("", "")
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func runClient(args []string) error {
+	fs := flag.NewFlagSet("client", flag.ContinueOnError)
+	configPath := fs.String("config", "client.json", "path to client configuration")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := lc.LoadClientConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	client, err := lc.NewClient(cfg)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log.Printf("SOCKS5 proxy listening on %s -> %s", cfg.Listen, cfg.ServerURL)
+	return client.ListenAndServe(ctx, cfg.Listen)
+}

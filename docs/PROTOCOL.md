@@ -1,0 +1,210 @@
+# LC-1 线协议（实现版本 1）
+
+本文描述本仓库 `lcVersion=1`、`lcSuite=1` 的实际线上格式。多字节整数均为大端。
+这是一个便于审计与实验的参考规范，不是 IETF 标准。
+
+## 1. 角色与分层
+
+```text
+本地应用 ──SOCKS5(TCP/UDP)── lc client
+                                  │
+                            HTTPS / TLS 1.3 / HTTP/2
+                            POST /lc/v1/stream  (单条双向流)
+                                  │
+                               lc server ──TCP/UDP── 目标
+```
+
+- 外网传输：Go `crypto/tls` + `net/http`；TLS 最低 1.3，客户端只接受 HTTP/2。
+- 外网认证：定时 Ed25519 票据在 HTTP `Authorization` 头中，经 TLS 保护。
+- 内层握手：在 HTTP/2 请求/响应正文上交换固定长度握手消息；X25519 临时密钥
+  协商共享秘密，双方 Ed25519 身份签名、HMAC 密钥确认。
+- 内层记录：两个方向各自 AES-256-GCM 加密；记录载荷是带流控制的 LC-1 帧。
+- 一条 HTTP/2 双向 POST 只承载一条 LC-1 会话；客户端按需建立、会话死亡后重建。
+
+## 2. HTTP 外观与票据
+
+客户端请求：
+
+```http
+POST /lc/v1/stream HTTP/2
+Authorization: LC1 <id>.<issued>.<nonce>.<signature>
+Content-Type: application/octet-stream
+Accept: application/octet-stream
+User-Agent: lc/1
+```
+
+- `id`：客户端 Ed25519 公钥的 SHA-256 摘要前 16 字节，小写十六进制（32 字符）。
+- `issued`：无符号十进制 Unix 秒，实际上按 `int64` 解析。
+- `nonce`：16 随机字节，无填充 base64url。
+- `signature`：64 字节 Ed25519 签名，无填充 base64url。
+- 被签名消息：`"LC1 outer ticket\x00" || SHA256(server_name) || u64be(issued) || nonce`。
+- 服务器按 `(client_id, nonce)` 在进程内缓存已接受票据；有效时钟偏差为 ±90 秒。
+  票据每次都重新生成，不复用。服务器先验允许列表、时间、签名，再消费 nonce。
+
+只有方法为 POST、路径为 `/lc/v1/stream` 且票据有效才进入会话。其余请求交给
+cover handler；默认只返回占位首页/404，`cover_upstream` 可配置反向代理。反代前
+会移除以 `LC1 ` 开头的 Authorization 头。有效票据的会话立即返回 `200 OK` 并
+Flush，随后在正文中做内层握手；因此“收到 HTTP 200”不等于内层认证成功。
+
+票据是短期持有者证明，不是会话密钥。内层身份仍由固定公钥和签名验证。
+
+## 3. 内层握手
+
+握手消息固定 169 字节，ClientHello 与 ServerHello 共用布局：
+
+| 偏移 | 长度 | 字段 |
+| ---: | ---: | --- |
+| 0 | 4 | magic：两个方向都是 ASCII `LC1H` |
+| 4 | 1 | kind：ClientHello=1，ServerHello=2 |
+| 5 | 2 | 版本=1 |
+| 7 | 2 | 密码套件=1 |
+| 9 | 32 | 发起方随机 nonce |
+| 41 | 32 | 发起方临时 X25519 公钥 |
+| 73 | 32 | 发起方长期 Ed25519 公钥 |
+| 105 | 64 | 对前 105 字节相关上下文的签名 |
+
+ClientHello 前 105 字节记作 `CH`：
+
+1. 客户端先发送 `CH || client_signature`。
+2. 服务器检查版本/套件，要求长期客户端公钥在允许列表中，然后验证
+   `Ed25519.Verify(client_pub, "LC1 client signature\x00" || nameHash || CH, sig)`。
+3. 服务器生成临时 X25519 密钥与随机 nonce，构造 ServerHello 前 105 字节 `SH`。
+4. 服务器签名消息为
+   `"LC1 server signature\x00" || nameHash || CH || SH`，包括完整带签名的
+   ClientHello，因此客户端签名也被服务器签名覆盖。
+5. 客户端验证服务器长期公钥等于固定值、ServerHello 签名有效，然后双方用
+   X25519 临时私钥与对方临时公钥计算 32 字节共享秘密。
+
+其中 `nameHash = SHA256("LC1 server name\x00" || server_name)`；服务器名使用配置
+原始字符串，不做大小写或尾点规范化，所以两端必须逐字一致。
+
+### 3.1 密钥派生
+
+- `transcriptHash = SHA256(ClientHello || ServerHello)`，这里每条 Hello 都包含签名，
+  共 338 字节。
+- `salt = SHA256(transcriptHash || nameHash)`。
+- `PRK = HMAC-SHA256(salt, X25519_shared_secret)`（HKDF-Extract）。
+- HKDF-Expand 使用 RFC 5869 的 `T(i)=HMAC(PRK,T(i-1)||info||i)`，SHA-256：
+  - 客户端→服务器 AES-256-GCM key：info=`"LC1 c2s aes-256-gcm key"`；
+  - 服务器→客户端 AES-256-GCM key：info=`"LC1 s2c aes-256-gcm key"`；
+  - 客户端确认 key：info=`"LC1 client finished"`；
+  - 服务器确认 key：info=`"LC1 server finished"`。
+- 确认标签：客户端 `HMAC(client_finished_key, transcriptHash)`；服务器同理。
+
+握手最后一步的 Finished 为 37 字节：ASCII `LC1F`、1 字节角色标记、32 字节 HMAC。
+服务器角色标记为 4，客户端为 3。服务器发送 `ServerHello || server Finished`；
+客户端先验证服务器 Finished，再发送自己的 Finished；服务器验证后双方进入记录层。
+
+### 3.2 安全属性与注意点
+
+- 两把长期 Ed25519 身份密钥只用于签名；临时 X25519 提供前向保密；每条会话和
+  方向使用独立流量密钥；Finished 确认双方确实派生出相同密钥。
+- 客户端依赖外网 TLS 证书校验（系统根或 `ca_file`）并额外固定内层服务器公钥；
+  服务器同时检查票据与内层客户端签名。重放票据由短期时间窗与内存 nonce 表限制。
+- 服务器名 hash 同时进入签名与派生盐。当前没有协议降级或密文套件协商：版本或
+  套件不是 1 即拒绝。
+- 这是自定义组合协议，没有正式密码学安全性证明；不能把“使用标准原语”理解为
+  “已经过审计”。
+
+## 4. 记录层
+
+完成握手后，每个方向是有序记录序列。每条记录格式：
+
+```text
+u32be sealed_len | AES-256-GCM ciphertext_and_16_byte_tag
+```
+
+加密前的明文是一个或多个 256 字节桶中的**单帧**：
+
+```text
+u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | payload | zero padding
+```
+
+- 每帧明文长度是 256 的正整数倍；`payload_len <= 65536`。
+- `type` 为 1..8；`reserved` 必须为 0；当前 `flags` 发送方写 0，接收方不据其
+  改变语义。载荷后的填充全为 0，接收时检查；载荷中任意字节值均允许。
+- 12 字节 GCM nonce：前 4 字节为 0，后 8 字节为从 0 开始、每条记录递增 1 的
+  方向独立序号。`uint64` 耗尽前拒绝继续使用，避免回绕复用 nonce。
+- AAD = 方向标签 `"LC1 record c2s\x00"` 或 `"LC1 record s2c\x00"`，接在 4 字节
+  `sealed_len` 前缀之后。前缀以明文传输并受认证。
+- GCM 标签 16 字节；`sealed_len = padded_plain_len + 16`。协议允许的最大
+  `padded_plain_len` 为 65,792 字节（`16 + 65,536` 向上取整到 256 的倍数）。
+- 每个方向只有一条记录写路径（互斥串行化）；一个读循环按序认证。认证失败、
+  长度非法、版式非法或序号耗尽都会终止整条会话，而不是跳过坏记录。
+
+256 字节分桶只让密文长度落在固定桶；不隐藏包的方向、时序、数量或长期流量模式。
+
+## 5. 流复用与帧
+
+流 ID 是正整数。客户端发起流时从 1 开始每次加 2；服务器不能发起代理流。一条流
+被 REMOVE/RESET 后其 ID 不复用。TCP 流与 UDP 关联共用此 ID 空间。
+
+| type | 名称 | 方向 | 载荷与语义 |
+| ---: | --- | --- | --- |
+| 1 | `OPEN` | C→S | SOCKS5 风格目标地址；请求连接 TCP |
+| 2 | `DATA` | 双向 | TCP 字节，受每流信用窗口约束 |
+| 3 | `FIN` | 双向 | 发送方向字节流结束，可半关闭 |
+| 4 | `RESET` | 双向 | 异常终止原因，字符串发送时截断到 256 字节 |
+| 5 | `WINDOW_UPDATE` | 双向 | 恰好 4 字节无符号增量，归还接收信用 |
+| 6 | `UDP` | 双向 | 见 §5.4 |
+| 7 | `OPENED` | S→C | 上游就绪，确认对应流可以开始传输 |
+| 8 | `OPEN_UDP` | C→S | 建立 UDP 关联，无载荷 |
+
+### 5.1 打开与关闭
+
+1. 客户端登记新流并发送 `OPEN` 目标（或 `OPEN_UDP`）。
+2. 服务器 `OPEN` 解析目标、拨号 TCP；`OPEN_UDP` 绑定本地 UDP 套接字。仅成功后
+   才发 `OPENED`；失败发 `RESET`（例如 `connect failed` / `udp bind failed`）。
+3. 客户端 `OPEN`/`OPEN_UDP` 等待 `OPENED` 后才报告 SOCKS 成功；本地打开超时
+   会 `RESET`。迟到的 `OPENED` 不会复活已终止流。
+4. `DATA` 仅允许 TCP 流，累计未归还数据不得超过 256 KiB 初始信用。接收方交付
+   n 字节给上层后，发送增量 n 的 `WINDOW_UPDATE`；信用超过初始窗口视为协议错误。
+   发送方按对方信用切片，单次 `Write` 最多发 16 KiB 的 DATA。
+5. `FIN` 只结束该方向。接收方必须按序交付此前 DATA，再让读取返回 EOF；重复 FIN
+   或 FIN 后 DATA 在活动流上是协议错误。TCP 实现将 FIN 对应到上游/本地套接字的
+   `CloseWrite`，所以可以半关闭后继续接收对向数据。
+6. `RESET` 立即唤醒读写等待者并释放流；本地未正常双向结束就 `Close` 也会发送
+   RESET。终止后的流数据被忽略；终止状态不能重新打开。
+
+未知流 ID 上除 `OPEN`/`OPEN_UDP` 外的迟到帧被忽略；服务器收到角色不允许的帧、
+重复活动流 ID、错误类型的数据（如 UDP 帧落在 TCP 流）等会终止整个会话。
+
+### 5.2 地址编码
+
+`OPEN`、UDP 目标/来源复用 SOCKS5 地址格式：
+
+- ATYP=1：4 字节 IPv4；ATYP=4：16 字节 IPv6；ATYP=3：1 字节域名长度（1..255）
+  后跟域名。末尾都是 2 字节端口。
+- `OPEN` 端口不得为 0，载荷必须恰好是一个地址，不允许多余字节。
+- 域名不在这里做 DNS 解析；由服务器拨号/解析。TCP 目标来自本地 SOCKS 请求。
+
+### 5.3 信用与终止
+
+初始发送/接收信用均为 262,144 字节。窗口更新由实际读取触发，不由收到 DATA
+自动触发，因此本地应用不读时背压会传回发送方。信用不是拥塞窗口：没有 RTT
+采样、丢包恢复或带宽估计；可靠传输与拥塞控制依赖外层 HTTP/2/TCP。任何记录
+写入失败通常使整条会话失败，相关流被唤醒并终止。
+
+### 5.4 UDP 关联
+
+- 客户端等待 `OPENED` 后，本地 UDP 套接字只接受来自 SOCKS 控制连接对端 IP
+  的报文；首个合法数据报锁定其 IP 和端口，其它来源被丢弃。
+- 客户端接收的 SOCKS5 UDP 数据报必须以 `00 00 00`（RSV、RSV、FRAG=0）开头。
+  FRAG 非 0 不支持且丢弃；随后是目标地址和数据。
+- C→S 的 `UDP` 帧载荷为“目标地址 || 数据”。服务器按每帧目标解析并发送到该
+  目的；S→C 的 `UDP` 帧载荷为“服务器观察到的来源地址 || 数据”。客户端验证
+  来源地址编码后再加上三个零字节 RSV/FRAG；这里按实现直接转发服务器给出的
+  来源地址，由本地 SOCKS 应用解析，目标为已锁定的本地对端。
+- UDP 流不应用 TCP 的信用/重传状态机，发送走无可靠保证的 `UDP` 帧。服务器
+  向客户端交付时使用有界队列（256 条），满时丢弃；极端大包加地址头后超过帧
+  载荷上限也会被丢弃。
+- 关联是尽力而为：不保证顺序、到达、去重或保活；控制 TCP 关闭、会话关闭或流
+  RESET 都会结束关联。SOCKS5 用户名密码、UDP FRAG 分片、绑定到指定客户端地址
+  的强制约束不在当前实现中。
+
+## 6. 实现状态
+
+本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE，未实现多路
+径调度、0-RTT、拥塞控制实验或抗主动探测的伪装策略。CI 对不同架构只做编译测试，
+原生回环测试运行在 GitHub 提供的 amd64 Linux/Windows runner 上；其它架构的
+真实硬件运行兼容性应在部署前自行验证。

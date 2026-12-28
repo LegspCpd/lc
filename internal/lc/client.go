@@ -1,0 +1,247 @@
+package lc
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"sync"
+	"time"
+)
+
+// Client owns a reusable HTTP/2 transport and lazily maintains one multiplexed
+// LC-1 session. Any local TCP connection or UDP association shares that session.
+type Client struct {
+	cfg        ClientConfig
+	serverPub  ed25519.PublicKey
+	clientPriv ed25519.PrivateKey
+	transport  *http.Transport
+	mu         sync.Mutex
+	sess       *Session
+	closed     bool
+}
+
+// NewClient validates cfg, loads identity material, and configures a genuine
+// HTTPS/HTTP2 outer transport. No network I/O occurs until the first proxy use.
+func NewClient(cfg ClientConfig) (*Client, error) {
+	u, err := url.Parse(cfg.ServerURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("lc: server_url must be an absolute https URL")
+	}
+	if cfg.ServerName == "" {
+		return nil, errors.New("lc: server_name is required")
+	}
+	serverPub, err := decodePublicKey(cfg.ServerPublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("lc: server public key: %w", err)
+	}
+	clientPriv, err := decodeKeyFile(cfg.ClientPrivateKeyFile, nil)
+	if err != nil {
+		return nil, fmt.Errorf("lc: client private key: %w", err)
+	}
+	derivedID := ClientID(clientPriv.Public().(ed25519.PublicKey))
+	if cfg.ClientID == "" || cfg.ClientID != derivedID {
+		return nil, errors.New("lc: client_id does not match the client private key")
+	}
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ServerName: cfg.ServerName,
+		// RootCAs stays nil (system roots) unless a private CA bundle is given.
+	}
+	if cfg.CAFile != "" {
+		pem, readErr := os.ReadFile(cfg.CAFile)
+		if readErr != nil {
+			return nil, fmt.Errorf("lc: read ca_file: %w", readErr)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("lc: ca_file contains no PEM certificates")
+		}
+		tlsCfg.RootCAs = pool
+	}
+	transport := &http.Transport{
+		Proxy:                 nil, // explicit: never route the relay through an ambient proxy
+		ForceAttemptHTTP2:     true,
+		TLSClientConfig:       tlsCfg,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		DisableCompression:    true,
+	}
+	return &Client{
+		cfg:        cfg,
+		serverPub:  serverPub,
+		clientPriv: clientPriv,
+		transport:  transport,
+	}, nil
+}
+
+type roundTripResult struct {
+	resp *http.Response
+	err  error
+}
+
+// outerH2Stream adapts one full-duplex HTTP/2 request/response exchange to
+// io.ReadWriteCloser. Writes become request-body DATA; reads consume response DATA.
+type outerH2Stream struct {
+	pw       *io.PipeWriter
+	cancel   context.CancelFunc
+	respCh   chan roundTripResult
+	respOnce sync.Once
+	resp     *http.Response
+	respErr  error
+	mu       sync.Mutex
+	closed   bool
+}
+
+func (s *outerH2Stream) awaitResponse() error {
+	s.respOnce.Do(func() {
+		res := <-s.respCh
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if res.err != nil {
+			s.respErr = res.err
+			return
+		}
+		if s.closed {
+			_ = res.resp.Body.Close()
+			s.respErr = net.ErrClosed
+			return
+		}
+		if res.resp.ProtoMajor != 2 {
+			_ = res.resp.Body.Close()
+			s.respErr = errors.New("lc: outer transport did not negotiate HTTP/2")
+			return
+		}
+		s.resp = res.resp
+	})
+	return s.respErr
+}
+
+func (s *outerH2Stream) Read(p []byte) (int, error) {
+	if err := s.awaitResponse(); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	resp := s.resp
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || resp == nil {
+		return 0, net.ErrClosed
+	}
+	return resp.Body.Read(p)
+}
+
+func (s *outerH2Stream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return 0, net.ErrClosed
+	}
+	return s.pw.Write(p)
+}
+
+func (s *outerH2Stream) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	resp := s.resp
+	s.mu.Unlock()
+	_ = s.pw.Close()
+	s.cancel()
+	if resp != nil {
+		return resp.Body.Close()
+	}
+	return nil
+}
+
+func (c *Client) dialSession() (*Session, error) {
+	ticket, err := makeTicket(c.clientPriv, c.cfg.ClientID, c.cfg.ServerName, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	pr, pw := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.ServerURL, pr)
+	if err != nil {
+		cancel()
+		_ = pw.Close()
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("User-Agent", UserAgent)
+	req.Header.Set("Authorization", ticket)
+	stream := &outerH2Stream{pw: pw, cancel: cancel, respCh: make(chan roundTripResult, 1)}
+	go func() {
+		resp, roundErr := c.transport.RoundTrip(req)
+		if roundErr != nil {
+			_ = pw.CloseWithError(roundErr)
+		}
+		stream.respCh <- roundTripResult{resp: resp, err: roundErr}
+	}()
+	conn, err := clientHandshake(stream, ClientHandshakeConfig{
+		ServerName:    c.cfg.ServerName,
+		ServerPublic:  c.serverPub,
+		ClientPrivate: c.clientPriv,
+	})
+	if err != nil {
+		_ = stream.Close()
+		return nil, err
+	}
+	sess := newSession(conn, true, sessionHooks{})
+	sess.start()
+	return sess, nil
+}
+
+func (c *Client) acquire() (*Session, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, net.ErrClosed
+	}
+	if c.sess != nil {
+		select {
+		case <-c.sess.Closed():
+			c.sess = nil
+		default:
+			return c.sess, nil
+		}
+	}
+	sess, err := c.dialSession()
+	if err != nil {
+		return nil, err
+	}
+	c.sess = sess
+	return sess, nil
+}
+
+// Close shuts down the active session, any pending stream, idle HTTP/2
+// connections, and prevents new local proxy operations.
+func (c *Client) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	sess := c.sess
+	c.sess = nil
+	c.mu.Unlock()
+	if sess != nil {
+		_ = sess.Close()
+	}
+	c.transport.CloseIdleConnections()
+	return nil
+}
