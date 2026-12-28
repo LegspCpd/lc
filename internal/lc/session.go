@@ -53,6 +53,7 @@ type Session struct {
 	closeErr   error
 	closedCh   chan struct{}
 	closeOnce  sync.Once
+	wg         sync.WaitGroup // record reader and server-side stream handlers
 }
 
 func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {
@@ -67,8 +68,17 @@ func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {
 }
 
 func (s *Session) start() {
-	go s.readLoop()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.readLoop()
+	}()
 }
+
+// wait blocks until the record reader and every stream hook have returned.
+// Callers that own the outer transport use it to keep that transport alive
+// until no handler can still write to it. It must only be called after Closed.
+func (s *Session) wait() { s.wg.Wait() }
 
 // Closed is closed when the session terminates.
 func (s *Session) Closed() <-chan struct{} { return s.closedCh }
@@ -115,9 +125,15 @@ func (s *Session) handleFrame(f Frame) error {
 		st := newStream(s, f.StreamID, streamTCP)
 		s.streams[f.StreamID] = st
 		hook := s.hooks.onOpen
+		// Register while holding s.mu: fail marks the session closed under the
+		// same lock, so no Add can race with wait after Closed is observed.
+		s.wg.Add(1)
 		s.mu.Unlock()
 		payload := append([]byte(nil), f.Payload...)
-		go hook(st, payload)
+		go func() {
+			defer s.wg.Done()
+			hook(st, payload)
+		}()
 	case FrameOpenUDP:
 		if s.roleClient || s.hooks.onOpenUDP == nil {
 			return errors.New("lc: unexpected OPEN_UDP frame")
@@ -137,8 +153,12 @@ func (s *Session) handleFrame(f Frame) error {
 		st := newStream(s, f.StreamID, streamUDP)
 		s.streams[f.StreamID] = st
 		hook := s.hooks.onOpenUDP
+		s.wg.Add(1)
 		s.mu.Unlock()
-		go hook(st)
+		go func() {
+			defer s.wg.Done()
+			hook(st)
+		}()
 	case FrameOpened:
 		if !s.roleClient {
 			return errors.New("lc: unexpected OPENED frame")

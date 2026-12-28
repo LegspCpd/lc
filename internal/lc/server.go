@@ -197,6 +197,10 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request) {
 	sess := newSession(conn, false, hooks)
 	sess.start()
 	<-sess.Closed()
+	// net/http response writers are only valid while the handler is running.
+	// Keep this handler alive until the record reader and all stream relays,
+	// including their nested UDP reader goroutines, have fully returned.
+	sess.wait()
 }
 
 func (s *Server) handleOpen(st *Stream, payload []byte) {
@@ -230,9 +234,10 @@ func (s *Server) handleOpenUDP(st *Stream) {
 		_ = st.Close()
 		return
 	}
-	defer udp.Close()
-	defer st.Close()
+	var readerWG sync.WaitGroup
+	readerWG.Add(1)
 	go func() {
+		defer readerWG.Done()
 		buf := make([]byte, 65535)
 		for {
 			n, src, readErr := udp.ReadFromUDP(buf)
@@ -251,6 +256,10 @@ func (s *Server) handleOpenUDP(st *Stream) {
 			}
 		}
 	}()
+	// Defers run in reverse: stop the relay, unblock the UDP reader, join it.
+	defer readerWG.Wait()
+	defer udp.Close()
+	defer st.Close()
 	for {
 		select {
 		case payload := <-st.udpIn:
