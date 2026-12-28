@@ -413,6 +413,7 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, clientID, mode string)
 		AllowedClients: allowedKeys,
 	})
 	if err != nil {
+		fmt.Printf("LC_DEBUG server handshake (%s): %v\n", mode, err)
 		return
 	}
 	hooks := sessionHooks{onOpen: s.handleOpen, onOpenUDP: s.handleOpenUDP}

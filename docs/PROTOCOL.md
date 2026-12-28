@@ -1,27 +1,33 @@
 # LC-1 线协议（实现版本 1）
 
-本文描述本仓库 `lcVersion=1`、`lcSuite=1` 的实际线上格式。多字节整数均为大端。
-这是一个便于审计与实验的参考规范，不是 IETF 标准。
+本文描述本仓库 `lcVersion=1`、`lcSuite=1` 的实际内层线上格式，以及默认
+HTTPS/HTTP2 载体的外观。`v2.3.0` 的其它载体只改变 TLS 之上的分帧/请求形状，
+不改变本文定义的 LC 握手、记录与流帧；四种载体见第 6 节和
+[TRANSPORTS.md](TRANSPORTS.md)。多字节整数均为大端。这是一个便于审计与实验的
+参考规范，不是 IETF 标准。
 
 ## 1. 角色与分层
 
 ```text
 本地应用 ──SOCKS5(TCP/UDP)── lc client
                                   │
-                            HTTPS / TLS 1.3 / HTTP/2
-                            POST /lc/v1/stream  (单条双向流)
+                 默认：HTTPS / TLS 1.3 / HTTP/2
+                 POST /lc/v1/stream  (单条双向流)
                                   │
                                lc server ──TCP/UDP── 目标
 ```
 
-- 外网传输：Go `crypto/tls` + `net/http`；TLS 最低 1.3，客户端只接受 HTTP/2。
+- 外网传输：默认是 Go `crypto/tls` + `net/http`；TLS 最低 1.3，客户端只接受
+  HTTP/2。可选载体为 HTTP/2 上的 HTTPS 或 gRPC 风格分帧，以及 H1 上的
+  WebSocket 或 `httpupgrade`；uTLS 档仅改变 ClientHello，不改变下列记录。
 - 外网认证：定时 Ed25519 票据在 HTTP `Authorization` 头中，经 TLS 保护。
-- 内层握手：在 HTTP/2 请求/响应正文上交换固定长度握手消息；X25519 临时密钥
+- 内层握手：在外层载体提供的双向字节流上交换固定长度握手消息；X25519 临时密钥
   协商共享秘密，双方 Ed25519 身份签名、HMAC 密钥确认。
 - 内层记录：两个方向各自 AES-256-GCM 加密；记录载荷是带流控制的 LC-1 帧。
-- 一条 HTTP/2 双向 POST 只承载一条 LC-1 会话；客户端按需建立、会话死亡后重建。
+- 每条外层连接只承载一条 LC-1 会话；客户端按需建立、会话死亡后重建。下面
+  第 2 至第 5 节是默认 HTTPS/HTTP2 的外观与共同内层格式，不表示只有这一种载体。
 
-## 2. HTTP 外观与票据
+## 2. 默认 HTTPS 外观与票据
 
 客户端请求：
 
@@ -216,9 +222,42 @@ u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | pa
   RESET 都会结束关联。SOCKS5 用户名密码、UDP FRAG 分片、绑定到指定客户端地址
   的强制约束不在当前实现中。
 
-## 6. 实现状态
+## 6. v2.3.0 外层载体
 
-本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE，未实现多路
-径调度、0-RTT、拥塞控制实验或抗主动探测的伪装策略。CI 对不同架构只做编译测试，
+`transport` 在 `server.json` 和 `client.json` 中由 `mode`、`path`、
+`fingerprint` 组成；省略时归一化为 `https`、旧 `stream_path`、`golang`。
+服务端只为当前选定的一个载体路由，客户端 `server_url` 跟随 `path`。
+
+| mode | ALPN | 初始请求 | 之后在线上的字节 |
+| --- | --- | --- | --- |
+| `https` | `h2` | H2 `POST path`，octet-stream | H2 DATA：LC 握手与记录 |
+| `grpc` | `h2` | H2 `POST path`，`application/grpc` | 每个消息为 `00 || u32be(len) || payload`，payload 串接成 LC 字节流 |
+| `ws` | `http/1.1` | H1 `GET path` + `Upgrade: websocket` | RFC 6455 二进制帧，掩码规则见下 |
+| `httpupgrade` | `http/1.1` | H1 `GET path` + `Upgrade: httpupgrade` | 101 后原始 LC 字节流 |
+
+所有模式都使用第 2 节的短期 Ed25519 票据；`Authorization` 由服务器统一解析，
+接受 `Bearer LC1 …` 和旧版裸 `LC1 …`。默认 `https+golang` 为兼容旧中继继续
+发送裸凭证；其它组合发送 Bearer。票据、路径、方法、内容类型、HTTP 版本与
+Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入 LC-1 握手。
+
+- gRPC 风格分帧：发送端一条消息的载荷不超过 32 KiB；接收端拒绝压缩标志非零或
+  载荷超过 4 MiB 的消息。没有 protobuf、压缩或 gRPC status trailer。外层流量
+  计数按解出的载荷字节统计，不含 5 字节头；内层 LC 记录格式不变。
+- WebSocket：客户端到服务器的二进制帧必须掩码，反向不得掩码；发送每帧最多
+  32 KiB，接收单帧上限 16 MiB。仅 FIN=1 二进制消息、Ping/Pong/Close；不支持
+  分片、文本或扩展。Ping 自动回 Pong，Close 结束字节流。计数针对 WebSocket
+  解帧后的字节（不含掩码与帧头）。
+- HTTP Upgrade：无额外帧，101 响应后的 TLS 字节直接进入 LC。三种新载体均使用
+  TLS 1.3；H1 模式仅提供 ALPN `http/1.1`，不协商 h2。
+
+这些是可观察的传输外形，不是新的 LC 密码套件，也不是 REALITY、QUIC、多级
+混淆或通用 gRPC/WebSocket 服务。详细参数、六种 TLS ClientHello 档和热切换限制
+见 [TRANSPORTS.md](TRANSPORTS.md)。
+
+## 7. 实现状态
+
+本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE，以及第 6 节
+的四种外层载体和六种客户端 TLS 指纹。未实现多路径调度、0-RTT、拥塞控制实验、
+REALITY 式借用站点或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
 原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构
 只做交叉编译与归档检查，真实硬件运行兼容性应在部署前自行验证。

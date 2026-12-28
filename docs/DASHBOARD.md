@@ -8,13 +8,18 @@ Docker、Node、数据库或面板代理，也不是第三方代理内核的管�
 
 | 监听 | 默认值 | 用途 | 暴露面 |
 | --- | --- | --- | --- |
-| Public relay | `:443` | TLS 1.3 + HTTP/2 LC-1 中继与 cover | 公网，需要客户端可达 |
+| Public relay | `:443` | TLS 1.3 + 当前 `transport.mode` 的 LC-1 中继与 cover | 公网，需要客户端可达 |
 | Admin panel | `127.0.0.1:2095` | 明文 HTTP 管理页面和 `/api/*` | 仅本机；远程用 SSH 本地转发 |
 
 两个服务由同一个 `lcd` 进程管理；任一监听异常退出，进程进入关闭流程并返回非零。
 `SIGINT`/`SIGTERM` 有 10 秒优雅关闭窗口。面板不是公网 HTTPS 服务，部署者不得
 把 `-panel-listen` 改成 `0.0.0.0` 后直接暴露；需要反向代理时由可信网关终止 TLS
 并把管理面置于认证/访问控制之后。预览版不附带该反向代理配置。
+
+`v2.3.0` 起公网中继默认仍是 HTTPS/HTTP2，也可由管理员在面板切换为 gRPC 风格
+分帧、WebSocket 或 HTTP Upgrade。模式、路径与客户端 TLS 指纹一起保存在
+`server.json`；这是传输外形选择，不是新增 LC 密码套件。详见
+[TRANSPORTS.md](TRANSPORTS.md)。
 
 `v2.2.0` 起根用户可以运行 `scripts/deploy.sh`（通常经 `curl … | sudo env
 LC_HOST=relay.example.com sh`）完成 systemd 主机部署。它把发布版二进制装到
@@ -93,7 +98,7 @@ lcd -data-dir /var/lib/lc -host relay.example.com \
 
 | 文件 | 内容 |
 | --- | --- |
-| `client.json` | 监听 `127.0.0.1:1080`、服务器 URL、SNI、服务器 Ed25519 公钥、客户端 ID、相对密钥与 CA 路径 |
+| `client.json` | 监听 `127.0.0.1:1080`、服务器 URL、SNI、服务器 Ed25519 公钥、客户端 ID、相对密钥与 CA 路径，以及 `transport.mode`、`transport.path`、`transport.fingerprint` |
 | `client.key` | 当前客户端 Ed25519 私钥种子（0600 目标权限） |
 | `ca.pem` | 服务器当前 TLS 证书（默认自签情况下是信任锚） |
 | `README.txt` | 最小客户端启动提示 |
@@ -102,6 +107,10 @@ zip 是普通容器，不提供加密保护；bundle 是一组长期凭据。应
 客户端侧限制文件访问权限；bundle 的 `ca.pem` 对使用公信证书或私有 CA 链的
 部署可能需要调整 `ca_file` 或替换信任锚。修改服务器证书不会自动重新生成已下载
 bundle，证书续期后请重新下载或在客户端更新 CA 配置。
+
+切换传输模式或路径后，服务器公钥和客户端身份不变，但旧 bundle 的
+`client.json` 仍指向旧模式/路径，必须重新下载并替换客户端配置后重启客户端。
+切换不会主动中断已经建立的旧会话；新会话必须使用新配置。
 
 LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为无客户端，面板会将
 启用记录通过 `ReloadClients` 注入内存；手动修改 `server.json` 的 `clients` 不是
@@ -121,6 +130,11 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 地址、DNS、URL、载荷或每连接历史。在线数表示控制会话数，不是设备数；同一客户端
 可以建立多条会话。读取列表时提交的字节才进入累计关闭统计。
 
+传输层另有独立进程累计计数 `transport_usage`，按 `https`、`grpc`、`ws`、
+`httpupgrade` 显示 `active` 与 `accepted`（不是按客户端或按 TLS 指纹）。它是
+外层载体的连接观察值，不是 LC 记录层流量；统计口径为解出的 LC 载荷字节，不含
+各载体的外层分帧。两套计数都不持久化，重启归零。
+
 ## API 摘要
 
 所有 JSON 响应使用 `application/json`；未知字段和多个 JSON 值会被拒绝，请求体
@@ -139,6 +153,7 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 | `DELETE /api/clients/{id}` | 删除记录并撤销新会话资格 |
 | `POST /api/clients/{id}/rotate` | 轮换；响应包含新 DTO 与新种子 |
 | `GET /api/clients/{id}/bundle` | 下载当前身份 zip |
+| `PUT /api/transport` | 原子校验并切换 `{"transport":{"mode":"…","path":"…","fingerprint":"…"}}`；保存到 `server.json` 并热切换路由，失败恢复原配置 |
 
 `GET` 类查询不会改变状态。删除返回 204；创建返回 201。API 错误统一为
 `{"error":"..."}` 并使用适当 4xx/5xx。预览版没有 OpenAPI 描述、分页、审计日志
@@ -146,11 +161,17 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 
 ## 中继边界与抗审查定位
 
-控制台管理的是原创实验协议 LC-1：外层真实 HTTPS/HTTP2，外层票据认证；内层为
-X25519 + 双方 Ed25519 签名握手、AES-GCM 记录、多路 TCP 与尽力而为 UDP。默认
-cover 只有简单占位页和 404，可配置反向上游。它没有伪装成通用 Xray 面板，也
-没有实现 REALITY 借用目标站点、uTLS/浏览器 TLS 指纹伪装、全链路流量整形或
-抗主动探测证明。
+控制台管理的是原创实验协议 LC-1：外层使用 TLS 1.3 和当前选择的传输载体，再以
+短期票据认证；内层为 X25519 + 双方 Ed25519 签名握手、AES-GCM 记录、多路 TCP
+与尽力而为 UDP。`v2.3.0` 提供 HTTPS/HTTP2、gRPC 风格分帧、WebSocket 和 HTTP
+Upgrade 四种载体，以及 Go、Chrome、Firefox、Safari、Edge、iOS 六种客户端
+ClientHello 档；uTLS 只影响客户端 TLS 握手外形，六档不是六个真实浏览器版本，
+也没有 Android 指纹档。默认 cover 只有简单占位页和 404，可配置反向上游。
+
+它没有伪装成通用 Xray 面板，没有实现 REALITY 借用目标站点、Hysteria/Salamander
+混淆、QUIC、多级混淆、全链路流量整形或经证明的抗主动探测。服务端选择当前
+唯一的模式与路径，不能在同一路径同时复用多种协议；TLS 指纹由客户端选择，服务端
+不能强制或验证某一指纹，也不会因指纹改变而中断已有会话。
 
 因此该版本提升的是**自托管可操作性与身份管理**，不能把“有 TLS、有随机路径、
 有自签证书、有假回落页”当作“GFW 无法识别或封锁”的证据。若目标是现实网络中的
@@ -165,4 +186,8 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
 - 撤销仅限新会话；管理员会话重启丢失；密码没有找回/修改 UI 或锁定策略。
 - TLS 证书默认自签 10 年；bundle 中 CA 适配私有/公共 CA 需要人工核对。
 - 客户端不随 `lcd` 自动更新；轮换后需分发新 bundle 并重启旧客户端。
+- 传输模式或路径更改后需分发新 bundle；已有会话保留原载体直到关闭。TLS 指纹只
+  改变 ClientHello，不隐藏流量时序、包长或提供原生浏览器一致性保证。
+- gRPC 风格载体只有长度前缀分帧，不是完整 gRPC；WebSocket 只支持二进制帧；
+  HTTP Upgrade 之后没有额外应用层子协议，均不等同于相应标准生态的通用服务。
 - 全量自动化由 GitHub Actions 执行；公开 Release 代表通过了当次流水线，不等同于第三方安全审计或生产适用性认证。

@@ -3,6 +3,7 @@ package lc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -161,6 +162,7 @@ func (c *Client) handleSOCKS5(ctx context.Context, conn net.Conn) {
 func (c *Client) handleCONNECT(ctx context.Context, conn net.Conn, target string) {
 	sess, err := c.acquire()
 	if err != nil {
+		fmt.Printf("LC_DEBUG acquire: %v\n", err)
 		writeSOCKSFailure(conn, 0x01)
 		return
 	}
