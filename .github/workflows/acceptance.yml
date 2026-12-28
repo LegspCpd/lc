@@ -250,7 +250,7 @@ jobs:
 
   published-install:
     name: Download published Linux release and smoke-test install
-    needs: [publish]
+    needs: [stage, publish]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
