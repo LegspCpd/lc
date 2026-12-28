@@ -142,7 +142,7 @@ jobs:
           test "$(systemctl is-active "$service.service")" = active
           grep -F "ExecStart=$bin/lcd" "$unit"
           grep -F "AmbientCapabilities=CAP_NET_BIND_SERVICE" "$unit"
-          grep -F '^LC_HOST=localhost$' "$env_file"
+          grep -Fx 'LC_HOST=localhost' "$env_file"
           # A second run must upgrade binaries without replacing admin state,
           # the environment file, or the generated certificate/identity files.
           state_hash() {
@@ -156,7 +156,7 @@ jobs:
             LC_UNIT_FILE="$unit" LC_SERVICE_NAME="$service" \
             LC_SERVICE_USER="$service_user" LC_SERVICE_GROUP="$admin_group" \
             sh scripts/deploy.sh
-          grep -F '^LC_HOST=localhost$' "$env_file"
+          grep -Fx 'LC_HOST=localhost' "$env_file"
           test "$(curl -fsS http://127.0.0.1:22095/api/health | grep -c '"status":"ok"')" = 1
           test "$(systemctl is-active "$service.service")" = active
           test "$(state_hash)" = "$state_before"
