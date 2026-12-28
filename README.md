@@ -14,11 +14,12 @@ Shadowsocks/REALITY/Hysteria 节点。
 
 `v2.2.0` 增加了面向 systemd 发行版的 `scripts/deploy.sh` 一键部署，以及 LC-1
 记录层的原地加解密与发送缓冲复用；线协议仍为 LC-1 v1，与 `v2.1.0` 客户端/中继
-保持兼容。这些是工程实现优化，不代表经过测量的“百倍性能”或抗审查能力结论。
+保持兼容。这些是记录层的工程实现优化，不代表端到端“百倍性能”或抗审查结论。
 
-> 当前为参考实现，尚未经过第三方安全审计，也没有性能基准结论或抗封锁有效性
-> 证明。发布状态和测试结果以 [GitHub Actions](https://github.com/LegspCpd/lc/actions)
-> 和 [Releases](https://github.com/LegspCpd/lc/releases) 为准。
+> 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
+> 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
+> [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
+> [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
 ## Web 控制台（v2.2.0）
 

@@ -141,7 +141,12 @@ u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | pa
 密文/明文复用缓冲，并在同一缓冲上原地认证解密；调用方仍然拥有该载荷直到不再使用。
 两端的原地操作都依赖 Go `cipher.AEAD` 对 `dst == plaintext[:0]` /
 `dst == ciphertext[:0]` 的别名保证。单元测试覆盖空载荷、分桶边界、最大载荷以及
-多条记录连续往返；基准测试仅作 CI 观测，不足以推导端到端吞吐或抗封锁结论。
+多条记录连续往返。发送方把 AEAD 的 nonce/AAD 暂存区也放在连接内，避免每次
+调用因接口参数逃逸而分配。一次 Linux amd64 / Go 1.24 GitHub runner 的
+`-benchmem -benchtime=300ms` 观测为：16 KiB 发送 `3132 ns/op`、
+`5230.71 MB/s`、`0 B/op`、`0 allocs/op`；接收 `5192 ns/op`、`3155.58 MB/s`、
+`18436 B/op`、`2 allocs/op`（接收返回的载荷仍拥有自己的缓冲）。这些数字是
+隔离的记录层微基准，会随硬件与调度变化，不是端到端吞吐、延迟或抗封锁结论。
 
 ## 5. 流复用与帧
 
