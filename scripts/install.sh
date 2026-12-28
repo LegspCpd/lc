@@ -1,12 +1,75 @@
 #!/bin/sh
 # Install published Linux or Android binaries.
-# Overrides: LC_REPO, LC_VERSION, LC_ARCH, LC_OS, LC_INSTALL_DIR.
+# Overrides: LC_REPO, LC_VERSION, LC_ARCH, LC_OS, LC_INSTALL_DIR,
+# LC_SKIP_DEPS. LC_INSTALL_BASE_URL is an internal/CI and mirror hook for
+# staging artifacts that have not been published to GitHub Releases yet.
 set -eu
 
 REPO="${LC_REPO:-LegspCpd/lc}"
 INSTALL_DIR="${LC_INSTALL_DIR:-${HOME}/.local/bin}"
+SKIP_DEPS="${LC_SKIP_DEPS:-0}"
 arch="${LC_ARCH:-}"
 os="${LC_OS:-}"
+
+case "$SKIP_DEPS" in 0|1) ;; *) echo "LC_SKIP_DEPS must be 0 or 1." >&2; exit 1 ;; esac
+
+have_downloader() {
+  command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1
+}
+
+have_sha256() {
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1
+}
+
+as_root() {
+  if [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    return 1
+  fi
+}
+
+# Binary installation only needs a downloader, tar and a SHA-256 tool. Install
+# those prerequisites rather than failing halfway through an otherwise
+# supported Linux/Android system. LC_SKIP_DEPS=1 keeps this strictly offline.
+if [ "$SKIP_DEPS" != 1 ] && { ! have_downloader || ! command -v tar >/dev/null 2>&1 || ! have_sha256; }; then
+  packages=""
+  have_downloader || packages="$packages curl"
+  command -v tar >/dev/null 2>&1 || packages="$packages tar"
+  have_sha256 || packages="$packages coreutils"
+  if [ -n "${TERMUX_VERSION:-}" ] && command -v pkg >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with Termux pkg:$packages"
+    pkg install -y $packages ca-certificates
+  elif command -v apt-get >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with apt-get:$packages ca-certificates"
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $packages ca-certificates
+  elif command -v dnf >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with dnf:$packages ca-certificates"
+    as_root dnf install -y -q $packages ca-certificates
+  elif command -v yum >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with yum:$packages ca-certificates"
+    as_root yum install -y -q $packages ca-certificates
+  elif command -v apk >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with apk:$packages ca-certificates"
+    as_root apk add --no-cache $packages ca-certificates
+  elif command -v pacman >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with pacman:$packages ca-certificates"
+    as_root pacman -Sy --noconfirm --needed $packages ca-certificates
+  elif command -v zypper >/dev/null 2>&1; then
+    echo "Installing bootstrap dependencies with zypper:$packages ca-certificates"
+    as_root zypper --non-interactive --quiet install $packages ca-certificates
+  else
+    echo "Missing downloader/tar/SHA-256 tooling and no supported package manager is usable. Install curl, tar and coreutils, or set LC_SKIP_DEPS=1 after installing them." >&2
+    exit 1
+  fi
+fi
+
+have_downloader || { echo "curl or wget is required." >&2; exit 1; }
+command -v tar >/dev/null 2>&1 || { echo "tar is required." >&2; exit 1; }
+have_sha256 || { echo "A SHA-256 tool (sha256sum or shasum) is required." >&2; exit 1; }
 
 if [ -z "$arch" ]; then
   machine="${TERMUX_ARCH:-$(uname -m)}"
@@ -61,7 +124,11 @@ case "$os:$arch" in
 esac
 
 tag="${LC_VERSION:-latest}"
-if [ "$tag" = latest ]; then
+if [ -n "${LC_INSTALL_BASE_URL:-}" ]; then
+  # Staging-only hook: workflows serve checksum-verified archives here before
+  # a tag is published. Normal installs always use the GitHub Release below.
+  base="${LC_INSTALL_BASE_URL%/}"
+elif [ "$tag" = latest ]; then
   base="https://github.com/${REPO}/releases/latest/download"
 else
   case "$tag" in v*) ;; *) tag="v${tag}" ;; esac

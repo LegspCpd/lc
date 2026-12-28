@@ -1,0 +1,278 @@
+name: Acceptance and Release
+
+# Build is intentionally triggered only by repository pushes/manual runs (not
+# pull_request). This workflow receives a write token, so it verifies the
+# triggering event and checks out the exact already-tested revision.
+on:
+  workflow_run:
+    workflows: ["Build"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: acceptance-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: "1.24.x"
+
+jobs:
+  stage:
+    name: Verify tests and stage artifacts
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_release: ${{ steps.meta.outputs.is_release }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Resolve revision and expected version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="${{ github.event.workflow_run.head_branch }}"
+          if [[ "$branch" == v* ]]; then
+            version="$branch"
+            release=1
+          else
+            version="v0.0.0-edge.${{ github.event.workflow_run.run_number }}"
+            release=0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is_release=$release" >> "$GITHUB_OUTPUT"
+          echo "Acceptance target: $branch @ ${{ github.event.workflow_run.head_sha }} -> $version"
+      - name: Download binaries from the triggering Build run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: staging
+          merge-multiple: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Check every published Linux/Android target is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets="linux/amd64 linux/arm64 linux/386 linux/arm linux/loong64 linux/mips linux/mipsle linux/mips64 linux/mips64le linux/ppc64 linux/ppc64le linux/riscv64 linux/s390x android/amd64 android/arm64 android/386 android/arm"
+          count=0
+          for target in $targets; do
+            os=${target%/*}; arch=${target#*/}
+            test -s "staging/lc-${os}-${arch}"
+            test -s "staging/lcd-${os}-${arch}"
+            count=$((count + 2))
+          done
+          actual=$(find staging -maxdepth 1 -type f | wc -l)
+          test "$actual" -eq "$count"
+          echo "Found $actual binaries for 17 Linux/Android targets."
+      - name: Wait for the separate Test workflow on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 60); do
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --commit "$SHA" --event push --limit 20 --json databaseId,headSha,status,conclusion,event)
+            id=$(jq -r --arg sha "$SHA" '[.[] | select(.headSha == $sha and .event == "push")][0].databaseId // empty' <<<"$runs")
+            if [ -n "$id" ]; then
+              state=$(gh run view "$id" --repo "$GITHUB_REPOSITORY" --json status,conclusion)
+              status=$(jq -r '.status' <<<"$state")
+              conclusion=$(jq -r '.conclusion // ""' <<<"$state")
+              echo "Test run $id for $SHA: $status/$conclusion (poll $attempt)"
+              if [ "$status" = "completed" ]; then
+                if [ "$conclusion" = "success" ]; then
+                  echo "Exact-commit Test workflow passed."
+                  exit 0
+                fi
+                echo "Test workflow did not pass ($conclusion); refusing to stage or publish." >&2
+                exit 1
+              fi
+            fi
+            sleep 10
+          done
+          echo "Timed out waiting for the exact-commit Test workflow." >&2
+          exit 1
+      - name: Create archives, checksums and staged installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/package-release.sh "${{ steps.meta.outputs.version }}" staging dist
+          test -s dist/install.sh
+          test -x dist/install.sh
+          (cd dist && sha256sum -c SHA256SUMS)
+          test "$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 17
+          test "$(find dist -maxdepth 1 -name '*.tar.gz.sha256' | wc -l)" -eq 17
+          ls -lh dist | head -n 45
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-release
+          path: dist
+          if-no-files-found: error
+          retention-days: 3
+
+  browser-e2e:
+    name: Default install + real Chromium acceptance
+    needs: stage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-release
+          path: dist
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Install Playwright and real Chromium with OS dependencies
+        working-directory: e2e
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Install with defaults, exercise actual dashboard, then remove it
+        shell: bash
+        env:
+          STAGED_VERSION: ${{ needs.stage.outputs.version }}
+          CHROMIUM_PATH: /usr/bin/google-chrome
+        run: |
+          set -euo pipefail
+          password="E2E-correct-horse-battery-staple-2026"
+          http_pid=""
+          finish() {
+            rc=$?
+            trap - EXIT HUP INT TERM
+            if [ "$rc" -ne 0 ]; then
+              echo "::group::journal (lc.service)"
+              sudo journalctl -u lc.service -n 120 --no-pager || true
+              echo "::endgroup::"
+              sudo systemctl status lc.service --no-pager || true
+            fi
+            sudo systemctl disable --now lc.service >/dev/null 2>&1 || true
+            sudo rm -f /etc/systemd/system/lc.service /etc/lc/lc.env || true
+            sudo rm -rf /var/lib/lc /etc/lc || true
+            sudo rm -f /usr/local/bin/lc /usr/local/bin/lcd || true
+            sudo userdel lc >/dev/null 2>&1 || true
+            sudo groupdel lc >/dev/null 2>&1 || true
+            sudo systemctl daemon-reload >/dev/null 2>&1 || true
+            sudo systemctl reset-failed lc.service >/dev/null 2>&1 || true
+            if [ -n "$http_pid" ]; then kill "$http_pid" >/dev/null 2>&1 || true; fi
+            exit "$rc"
+          }
+          trap finish EXIT HUP INT TERM
+          # The public artifact feed is a loopback HTTP server inside this
+          # disposable VM. No HOST/PORT/service/account override is passed.
+          python3 -m http.server 18080 --bind 127.0.0.1 --directory "$PWD/dist" >"$RUNNER_TEMP/lc-artifact-http.log" 2>&1 &
+          http_pid=$!
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/SHA256SUMS >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/SHA256SUMS | grep -F 'lc-linux-amd64.tar.gz'
+          sudo --preserve-env=STAGED_VERSION,CI \
+            env LC_VERSION="$STAGED_VERSION" \
+                LC_INSTALL_BASE_URL=http://127.0.0.1:18080 \
+                LC_INSTALLER_URL=http://127.0.0.1:18080/install.sh \
+            sh scripts/deploy.sh
+          # Default paths, default service identity, generated host and ports.
+          test -x /usr/local/bin/lc
+          test -x /usr/local/bin/lcd
+          test -s /etc/lc/lc.env
+          test -s /etc/systemd/system/lc.service
+          test "$(systemctl is-active lc.service)" = active
+          /usr/local/bin/lc version | grep -F "lc $STAGED_VERSION ("
+          /usr/local/bin/lcd -version | grep -F "lcd $STAGED_VERSION "
+          grep -Eq '^LC_HOST=[A-Za-z0-9.:-]+$' /etc/lc/lc.env
+          grep -Fx 'LC_RELAY_LISTEN=:443' /etc/lc/lc.env
+          grep -Fx 'LC_PANEL_LISTEN=127.0.0.1:2095' /etc/lc/lc.env
+          curl -fsS http://127.0.0.1:2095/api/health | grep -F '"status":"ok"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:2095/api/overview)" = 401
+          (
+            cd e2e
+            E2E_BASE_URL=http://127.0.0.1:2095 \
+            E2E_EXPECTED_VERSION="$STAGED_VERSION" \
+            E2E_ADMIN_PASSWORD="$password" \
+              npx playwright test --reporter=line,html
+          )
+          echo "Real-browser acceptance passed; removing the temporary default installation."
+      - name: Upload browser report and failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-e2e-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish tagged release assets
+    needs: [stage, browser-e2e]
+    if: needs.stage.outputs.is_release == '1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-release
+          path: dist
+      - name: Publish archives and checksums from the accepted staging set
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.stage.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          flags=(--latest)
+          if [[ "$TAG" == *-* ]]; then flags=(--prerelease); fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* \
+              --title "lc $TAG" \
+              --generate-notes \
+              "${flags[@]}" \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+
+  published-install:
+    name: Download published Linux release and smoke-test install
+    needs: [publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Install the actual GitHub Release with systemd and clean up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LC_VERSION: ${{ needs.stage.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The publish job has completed, but allow GitHub's asset CDN a short
+          # propagation window before the public download/checksum path is used.
+          for attempt in $(seq 1 12); do
+            if gh release view "$LC_VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fx 'SHA256SUMS' >/dev/null; then break; fi
+            sleep 5
+          done
+          sudo --preserve-env=LC_VERSION,GH_TOKEN bash scripts/verify-release-deploy.sh
+          test ! -e /etc/systemd/system/lc-release-smoke.service
+          test ! -e /var/lib/lc-release-smoke

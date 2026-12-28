@@ -1,0 +1,150 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.24.x"
+
+jobs:
+  dashboard:
+    name: Build dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - name: Install locked frontend dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: webui
+      - name: Build embedded dashboard
+        run: npx tsc --noEmit && npx vite build
+        working-directory: webui
+      - name: Verify entry
+        shell: bash
+        run: test -s webui/dist/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-dashboard
+          path: webui/dist
+          if-no-files-found: error
+          retention-days: 2
+
+  compile:
+    name: Build / ${{ matrix.goos }} / ${{ matrix.goarch }}
+    needs: dashboard
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: linux, goarch: "386" }
+          - { goos: linux, goarch: arm }
+          - { goos: linux, goarch: loong64 }
+          - { goos: linux, goarch: mips }
+          - { goos: linux, goarch: mipsle }
+          - { goos: linux, goarch: mips64 }
+          - { goos: linux, goarch: mips64le }
+          - { goos: linux, goarch: ppc64 }
+          - { goos: linux, goarch: ppc64le }
+          - { goos: linux, goarch: riscv64 }
+          - { goos: linux, goarch: s390x }
+          - { goos: android, goarch: amd64 }
+          - { goos: android, goarch: arm64 }
+          - { goos: android, goarch: "386" }
+          - { goos: android, goarch: arm }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-dashboard
+          path: webui/dist
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Resolve binary version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            value="$GITHUB_REF_NAME"
+          else
+            value="v0.0.0-edge.${{ github.run_number }}"
+          fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+      - name: Prepare Android NDK compiler only for cross-builds
+        if: matrix.goos == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            ndk=""
+            for candidate in "$sdk"/ndk/*; do
+              if [ -d "$candidate/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then ndk="$candidate"; fi
+            done
+          fi
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            echo "Android NDK not found on the Ubuntu runner." >&2
+            exit 1
+          fi
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          api=24
+          case "$GOARCH" in
+            arm64) cc="$toolchain/aarch64-linux-android${api}-clang" ;;
+            arm) cc="$toolchain/armv7a-linux-androideabi${api}-clang" ;;
+            amd64) cc="$toolchain/x86_64-linux-android${api}-clang" ;;
+            386) cc="$toolchain/i686-linux-android${api}-clang" ;;
+            *) echo "Unsupported Android architecture: $GOARCH" >&2; exit 1 ;;
+          esac
+          test -x "$cc"
+          echo "ANDROID_CC=$cc" >> "$GITHUB_ENV"
+          echo "Using $cc for GOOS=android GOARCH=$GOARCH API=$api."
+      - name: Cross-compile CLI and daemon without running the target binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GOARCH" = "arm" ]; then export GOARM=7; fi
+          if [ "$GOOS" = "android" ]; then
+            # Go's Android port needs external NDK linking; the artifact is
+            # inspected and never executed on this x86_64 Ubuntu builder.
+            export CGO_ENABLED=1
+            export CC="$ANDROID_CC"
+          fi
+          version="${{ steps.version.outputs.value }}"
+          build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          ldflags="-X main.version=${version} -X main.commit=${GITHUB_SHA} -X main.buildDate=${build_date}"
+          mkdir -p payload
+          go build -trimpath -ldflags "$ldflags" -o "payload/lc-${GOOS}-${GOARCH}" ./cmd/lc
+          go build -trimpath -ldflags "$ldflags" -o "payload/lcd-${GOOS}-${GOARCH}" ./cmd/lcd
+          test -s "payload/lc-${GOOS}-${GOARCH}"
+          test -s "payload/lcd-${GOOS}-${GOARCH}"
+      - name: Upload binaries for staging acceptance
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: payload/*
+          if-no-files-found: error
+          retention-days: 2

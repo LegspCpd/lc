@@ -5,17 +5,23 @@
 #   curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/deploy.sh \
 #     | sudo env LC_HOST=relay.example.com sh
 #
-# Overrides (all optional except LC_HOST on first deployment):
-#   LC_REPO, LC_VERSION, LC_ARCH, LC_HOST, LC_PORT, LC_PANEL_PORT,
+# Overrides (all optional; interactive first installs prompt for the address
+# and ports, while non-interactive installs auto-detect a primary IP):
+#   LC_REPO, LC_VERSION, LC_ARCH, LC_HOST, LC_PORT, LC_PANEL_PORT, LC_NONINTERACTIVE,
 #   LC_BIN_DIR, LC_DATA_DIR, LC_ENV_FILE, LC_UNIT_FILE, LC_SERVICE_NAME,
 #   LC_SERVICE_USER, LC_SERVICE_GROUP, LC_SKIP_DEPS, LC_SKIP_START.
+# LC_INSTALL_BASE_URL and LC_INSTALLER_URL are internal/CI and mirror hooks.
 set -eu
 
 REPO="${LC_REPO:-LegspCpd/lc}"
 VERSION="${LC_VERSION:-latest}"
 HOST="${LC_HOST:-}"
+HOST_EXPLICIT="${LC_HOST:+1}"
 PORT="${LC_PORT:-443}"
+PORT_EXPLICIT="${LC_PORT:+1}"
 PANEL_PORT="${LC_PANEL_PORT:-2095}"
+PANEL_PORT_EXPLICIT="${LC_PANEL_PORT:+1}"
+NONINTERACTIVE="${LC_NONINTERACTIVE:-0}"
 BIN_DIR="${LC_BIN_DIR:-/usr/local/bin}"
 DATA_DIR="${LC_DATA_DIR:-/var/lib/lc}"
 ENV_FILE="${LC_ENV_FILE:-/etc/lc/lc.env}"
@@ -44,6 +50,55 @@ valid_path() {
   esac
   case "$1" in *[!A-Za-z0-9._/-]*|*..*) return 1 ;; esac
   return 0
+}
+
+valid_host() {
+  host="$1"
+  [ "${#host}" -le 253 ] || return 1
+  case "$host" in
+    [!A-Za-z0-9]*|*[!A-Za-z0-9]|*[!A-Za-z0-9.:-]*) return 1 ;;
+  esac
+  case "$host" in
+    *:*)
+      # Colons are accepted only for unbracketed IPv6-style literals, never
+      # for a host:port suffix. Valid public IPv6 literals have 2+ colons.
+      case "$host" in *:*:*) ;; *) return 1 ;; esac
+      case "$host" in *[!0-9A-Fa-f:]*) return 1 ;; esac
+      ;;
+  esac
+  return 0
+}
+
+detect_primary_address() {
+  detected=""
+  if command -v ip >/dev/null 2>&1; then
+    detected=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}}' || true)
+  fi
+  if [ -z "$detected" ] && command -v hostname >/dev/null 2>&1; then
+    detected=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+  fi
+  if [ -z "$detected" ] || ! valid_host "$detected"; then
+    detected=127.0.0.1
+  fi
+  printf '%s\n' "$detected"
+}
+
+INTERACTIVE=0
+if [ "$NONINTERACTIVE" != 1 ] && [ -z "${CI:-}" ] && ( exec 3</dev/tty ) 2>/dev/null; then
+  INTERACTIVE=1
+fi
+
+ask_default() {
+  prompt="$1"
+  default="$2"
+  answer=""
+  printf '%s [%s]: ' "$prompt" "$default" >/dev/tty
+  if IFS= read -r answer </dev/tty; then
+    [ -n "$answer" ] || answer="$default"
+  else
+    answer="$default"
+  fi
+  printf '%s\n' "$answer"
 }
 
 download() {
@@ -77,29 +132,50 @@ case "$SERVICE_USER" in ''|[!a-z_]*|*[!a-z0-9_-]*) die "invalid LC_SERVICE_USER"
 case "$SERVICE_GROUP" in ''|[!a-z_]*|*[!a-z0-9_-]*) die "invalid LC_SERVICE_GROUP" ;; esac
 case "$SKIP_DEPS" in 0|1) ;; *) die "LC_SKIP_DEPS must be 0 or 1" ;; esac
 case "$SKIP_START" in 0|1) ;; *) die "LC_SKIP_START must be 0 or 1" ;; esac
+case "$NONINTERACTIVE" in 0|1) ;; *) die "LC_NONINTERACTIVE must be 0 or 1" ;; esac
 
 for path in "$BIN_DIR" "$DATA_DIR" "$ENV_FILE" "$UNIT_FILE"; do
   valid_path "$path" || die "path must be absolute, contain no '..' or whitespace, and not be /: $path"
 done
 [ ! -f "$ENV_FILE" ] || [ -r "$ENV_FILE" ] || die "cannot read existing $ENV_FILE"
+
+# First installation bootstraps only what the data plane needs to start:
+# public address (domain or literal IP), relay port and loopback dashboard
+# port. Administrator creation, clients, transports, notifications and every
+# later protocol choice live in the web dashboard, never in this script.
 if [ ! -f "$ENV_FILE" ]; then
-  [ -n "$HOST" ] || die "LC_HOST is required on first deployment (public hostname or IP used by clients)"
+  if [ -z "$HOST" ]; then HOST=$(detect_primary_address); fi
+  if [ "$INTERACTIVE" = 1 ]; then
+    printf '\nlc first-install bootstrap\n' >/dev/tty
+    printf 'Press Enter to accept each default. All later settings are managed in the dashboard.\n\n' >/dev/tty
+    if [ -z "$HOST_EXPLICIT" ]; then
+      while :; do
+        candidate=$(ask_default "Public address (domain or literal IP; no scheme/port)" "$HOST")
+        case "$candidate" in *[!A-Za-z0-9.:-]*|'') die "invalid public address: $candidate" ;; esac
+        if valid_host "$candidate"; then HOST="$candidate"; break; fi
+        printf 'Invalid address. Use a hostname, IPv4, or bare IPv6 literal.\n' >/dev/tty
+      done
+    fi
+    if [ -z "$PORT_EXPLICIT" ]; then
+      while :; do
+        candidate=$(ask_default "Public relay TCP port" "$PORT")
+        case "$candidate" in ''|*[!0-9]*) printf 'Port must be numeric.\n' >/dev/tty; continue ;; esac
+        if valid_port "$candidate"; then PORT="$candidate"; break; fi
+        printf 'Port must be in 1..65535.\n' >/dev/tty
+      done
+    fi
+    if [ -z "$PANEL_PORT_EXPLICIT" ]; then
+      while :; do
+        candidate=$(ask_default "Local dashboard port (loopback only; use SSH tunnel)" "$PANEL_PORT")
+        case "$candidate" in ''|*[!0-9]*) printf 'Port must be numeric.\n' >/dev/tty; continue ;; esac
+        if valid_port "$candidate"; then PANEL_PORT="$candidate"; break; fi
+        printf 'Port must be in 1..65535.\n' >/dev/tty
+      done
+    fi
+  fi
 fi
 if [ -n "$HOST" ]; then
-  [ "${#HOST}" -le 253 ] || die "LC_HOST is too long"
-  case "$HOST" in
-    [!A-Za-z0-9]*|*[!A-Za-z0-9]|*[!A-Za-z0-9.:-]*)
-      die "LC_HOST must be a hostname or IP literal (no URL scheme, port suffix, spaces, or leading/trailing punctuation)"
-      ;;
-  esac
-  case "$HOST" in
-    *:*)
-      # Colons are accepted only for unbracketed IPv6-style literals, never
-      # for a host:port suffix. Valid public IPv6 literals have 2+ colons.
-      case "$HOST" in *:*:*) ;; *) die "LC_HOST must not include a :port suffix" ;; esac
-      case "$HOST" in *[!0-9A-Fa-f:]*) die "LC_HOST contains non-hex characters in an IPv6 literal" ;; esac
-      ;;
-  esac
+  valid_host "$HOST" || die "LC_HOST must be a hostname or IP literal (no URL scheme, port suffix, spaces, or leading/trailing punctuation)"
 fi
 
 if [ "$SKIP_START" != 1 ]; then
@@ -145,9 +221,12 @@ cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT HUP INT TERM
 
 echo "Fetching the verified release installer..."
-download "https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh" "$tmp/install.sh"
+installer_url="${LC_INSTALLER_URL:-https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh}"
+download "$installer_url" "$tmp/install.sh"
 echo "Installing lc ${VERSION} into ${BIN_DIR}..."
-LC_REPO="$REPO" LC_VERSION="$VERSION" LC_OS=linux LC_ARCH="${LC_ARCH:-}" LC_INSTALL_DIR="$BIN_DIR" sh "$tmp/install.sh"
+LC_REPO="$REPO" LC_VERSION="$VERSION" LC_OS=linux LC_ARCH="${LC_ARCH:-}" \
+  LC_INSTALL_DIR="$BIN_DIR" LC_INSTALL_BASE_URL="${LC_INSTALL_BASE_URL:-}" \
+  sh "$tmp/install.sh"
 [ -x "$BIN_DIR/lc" ] && [ -x "$BIN_DIR/lcd" ] || die "installed binaries are missing from $BIN_DIR"
 "$BIN_DIR/lcd" -version
 
@@ -277,10 +356,10 @@ esac
 
 cat <<EOF
 lc is installed and healthy as ${SERVICE_NAME}.service.
-  Public relay : TLS on :${PORT} (configure certificate/DNS/firewall before sharing with clients)
+  Public relay : TLS on ${PORT}; clients use host/address recorded at bootstrap
   Dashboard    : http://127.0.0.1:${health_port}/ (loopback only; no remote exposure)
   SSH tunnel   : ssh -N -L ${health_port}:127.0.0.1:${health_port} <user>@<server>
   Status/logs  : systemctl status ${SERVICE_NAME}.service ; journalctl -u ${SERVICE_NAME}.service -f
   Data/config  : ${DATA_DIR} ; ${ENV_FILE} ; ${UNIT_FILE}
-Finish first-run administrator setup in the dashboard through the SSH tunnel.
+Finish administrator setup and all remaining configuration in the dashboard through the SSH tunnel.
 EOF

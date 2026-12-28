@@ -69,4 +69,6 @@ for target in $targets; do
 done
 
 (cd "$DIST" && sha256sum *.tar.gz > SHA256SUMS)
+cp "$ROOT/scripts/install.sh" "$DIST/install.sh"
+chmod 0755 "$DIST/install.sh"
 printf 'Packaged %s: %s\n' "$VERSION" "$(find "$DIST" -type f | wc -l)"
