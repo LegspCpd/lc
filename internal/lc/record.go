@@ -57,6 +57,14 @@ type Conn struct {
 	recvLabel []byte
 	sendSeq   uint64
 	recvSeq   uint64
+	// Scratch space lives on Conn because slice arguments passed through the
+	// cipher.AEAD interface escape; per-call arrays would allocate each time.
+	// The writer's fields are guarded by writeMu, the reader's by its single
+	// documented reader goroutine.
+	sendNonce [12]byte
+	sendAAD   [32]byte
+	recvNonce [12]byte
+	recvAAD   [32]byte
 	writeMu   sync.Mutex
 	closeOnce sync.Once
 }
@@ -124,13 +132,11 @@ func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 
 	prefix := buf[:recordPrefix]
 	binary.BigEndian.PutUint32(prefix, uint32(sealedLen))
-	var aadBuf [32]byte
-	labelLen := copy(aadBuf[:], c.sendLabel)
-	copy(aadBuf[labelLen:], prefix)
-	aad := aadBuf[:labelLen+recordPrefix]
-	var nonce [12]byte
-	binary.BigEndian.PutUint64(nonce[4:], c.sendSeq)
-	sealed := c.send.Seal(plain[:0], nonce[:], plain, aad)
+	labelLen := copy(c.sendAAD[:], c.sendLabel)
+	copy(c.sendAAD[labelLen:], prefix)
+	aad := c.sendAAD[:labelLen+recordPrefix]
+	binary.BigEndian.PutUint64(c.sendNonce[4:], c.sendSeq)
+	sealed := c.send.Seal(plain[:0], c.sendNonce[:], plain, aad)
 	if len(sealed) != sealedLen {
 		return errors.New("lc: unexpected sealed record length")
 	}
@@ -160,14 +166,12 @@ func (c *Conn) ReadFrame() (Frame, error) {
 	if _, err := io.ReadFull(c.rw, sealed); err != nil {
 		return f, err
 	}
-	var aadBuf [32]byte
-	labelLen := copy(aadBuf[:], c.recvLabel)
-	copy(aadBuf[labelLen:], prefix[:])
-	aad := aadBuf[:labelLen+recordPrefix]
-	var nonce [12]byte
-	binary.BigEndian.PutUint64(nonce[4:], c.recvSeq)
+	labelLen := copy(c.recvAAD[:], c.recvLabel)
+	copy(c.recvAAD[labelLen:], prefix[:])
+	aad := c.recvAAD[:labelLen+recordPrefix]
+	binary.BigEndian.PutUint64(c.recvNonce[4:], c.recvSeq)
 	// Decrypt in place; the returned Frame owns this buffer through Payload.
-	plain, err := c.recv.Open(sealed[:0], nonce[:], sealed, aad)
+	plain, err := c.recv.Open(sealed[:0], c.recvNonce[:], sealed, aad)
 	if err != nil {
 		return f, errors.New("lc: record authentication failed")
 	}
