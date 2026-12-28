@@ -33,7 +33,6 @@ const (
 	FingerprintSafari  = "safari"
 	FingerprintEdge    = "edge"
 	FingerprintIOS     = "ios"
-	FingerprintAndroid = "android"
 )
 
 // TransportConfig controls the outer carrier and TLS fingerprint. It is
@@ -68,7 +67,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	switch out.Fingerprint {
 	case "", "go", "golang":
 		out.Fingerprint = FingerprintGo
-	case "chrome", "firefox", "safari", "edge", "ios", "android":
+	case "chrome", "firefox", "safari", "edge", "ios":
 	default:
 		return TransportConfig{}, fmt.Errorf("lc: unsupported TLS fingerprint %q", in.Fingerprint)
 	}
@@ -106,8 +105,6 @@ func profileFor(name string) (fingerprintProfile, error) {
 		return fingerprintProfile{utls.HelloEdge_Auto, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/85.0.4183.121 Safari/537.36 Edg/85.0.564.68"}, nil
 	case FingerprintIOS:
 		return fingerprintProfile{utls.HelloIOS_Auto, "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0 Mobile/15E148 Safari/604.1"}, nil
-	case FingerprintAndroid:
-		return fingerprintProfile{utls.HelloAndroid_11_OkHttp, "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36"}, nil
 	default:
 		return fingerprintProfile{}, fmt.Errorf("lc: unsupported TLS fingerprint %q", name)
 	}

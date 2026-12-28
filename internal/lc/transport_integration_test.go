@@ -3,6 +3,7 @@ package lc
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/pem"
 	"io"
 	"net"
@@ -30,6 +31,9 @@ func startTransportIntegration(t *testing.T, mode, fingerprint string) (string, 
 	}
 	ts := httptest.NewUnstartedServer(relay.Handler())
 	ts.EnableHTTP2 = true
+	// httptest otherwise advertises only h2 when EnableHTTP2 is set; the real
+	// relay advertises both protocols so HTTP/1.1 Upgrade carriers work too.
+	ts.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
 
@@ -72,18 +76,24 @@ func TestAllTransportCarriersEndToEnd(t *testing.T) {
 		{TransportHTTPS, FingerprintSafari},
 		{TransportHTTPS, FingerprintEdge},
 		{TransportHTTPS, FingerprintIOS},
-		{TransportHTTPS, FingerprintAndroid},
 		{TransportGRPC, FingerprintGo},
 		{TransportGRPC, FingerprintChrome},
 		{TransportGRPC, FingerprintFirefox},
 		{TransportGRPC, FingerprintSafari},
 		{TransportGRPC, FingerprintEdge},
 		{TransportGRPC, FingerprintIOS},
-		{TransportGRPC, FingerprintAndroid},
 		{TransportWS, FingerprintGo},
 		{TransportWS, FingerprintChrome},
+		{TransportWS, FingerprintFirefox},
+		{TransportWS, FingerprintSafari},
+		{TransportWS, FingerprintEdge},
+		{TransportWS, FingerprintIOS},
 		{TransportHTTPUpgrade, FingerprintGo},
 		{TransportHTTPUpgrade, FingerprintChrome},
+		{TransportHTTPUpgrade, FingerprintFirefox},
+		{TransportHTTPUpgrade, FingerprintSafari},
+		{TransportHTTPUpgrade, FingerprintEdge},
+		{TransportHTTPUpgrade, FingerprintIOS},
 	}
 	echoAddr := startTCPEcho(t)
 	payload := make([]byte, 147456+17)

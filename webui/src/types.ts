@@ -6,7 +6,7 @@ export interface Traffic {
 }
 
 export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade";
-export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios" | "android";
+export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios";
 
 export interface TransportConfig {
   mode: TransportMode;

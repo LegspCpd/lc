@@ -2,9 +2,12 @@
 
 [![CI](https://github.com/LegspCpd/lc/actions/workflows/ci.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/ci.yml)
 
-`lc` 是一个 Go 编写的实验性中继套件：客户端在本地提供 SOCKS5，经由 TLS 1.3 +
-HTTP/2 到达中继，再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。
-Go 中继与 `lc` 命令行没有第三方依赖；控制台使用内嵌的 React 前端。
+`lc` 是一个 Go 编写的实验性中继套件：客户端在本地提供 SOCKS5，经由 TLS 1.3
+上的 HTTPS/HTTP/2、gRPC 兼容分帧、WebSocket 或 HTTP/1.1 Upgrade 到达中继，
+再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。`v2.3.0` 起外网
+传输层使用 uTLS、`golang.org/x/net/http2` 等第三方包；控制台使用内嵌的 React
+前端。这里的“混淆”指可选的传输外形和 TLS ClientHello 指纹，不是加密隐藏或
+不可检测承诺，细节与限制见 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
 
 从 `v2.1.0` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
 **`lcd`**（内置 Web 控制台的主机守护进程）。`lcd` 提供首次启动初始化、登录、
@@ -22,19 +25,26 @@ Shadowsocks/REALITY/Hysteria 节点。
 运行时功能与线协议没有变化；研究结论见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 与 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
+`v2.3.0` 增加可热切换的外层载体 `https`（HTTP/2）、`grpc`（HTTP/2 上的 gRPC
+风格长度前缀分帧）、`ws`（RFC 6455 二进制帧）和 `httpupgrade`（HTTP/1.1
+Upgrade），以及 `golang`、`chrome`、`firefox`、`safari`、`edge`、`ios`、
+`ios` 六个 TLS 指纹配置。控制台新增“传输与指纹”面板；旧配置省略
+`transport` 时仍按原 HTTPS/HTTP2 与 Go TLS 方式工作。内层仍为 LC-1 v1，四种
+载体都不改变其身份校验、加密记录和多路复用。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.2.1）
+## Web 控制台（v2.3.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（`latest` 已指向 `v2.2.1`，也可以显式固定）：
+先安装包含 Web 控制台的版本（`v2.3.0` 发布后 `latest` 即指向它，也可以显式固定）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.1 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.3.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -86,8 +96,12 @@ lc client --config ./client.json
 - 面板不提供自动 TLS 续期、多管理员/RBAC、公网 HTTPS、审计日志导出或持久化
   流量账本。默认自签证书适合预览/私有客户端；正式站点请使用受信证书并限制
   面板访问。
-- 这仍然是独立 LC-1 协议。Web 控制台不会把流量变成 Shadowsocks、Trojan 或
-  AnyTLS，也不保证穿透特定网络；GFW 对抗研究见 [docs/RESEARCH.md](docs/RESEARCH.md)。
+- 这仍然是独立 LC-1 协议。新增的载体和指纹改变外层形状，但不会把节点变成
+  Xray/REALITY、Shadowsocks、Trojan、AnyTLS 或 Hysteria 的原生实现，也不保证
+  穿透特定网络。切换后旧客户端不会自动迁移：在“传输与指纹”保存设置，给客户端
+  重新下载 bundle 并重连；未完成切换的旧会话可继续到结束或服务重启。使用哪个
+  载体、切换哪个指纹及其它边界见 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)，GFW
+  对抗研究见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 - 更完整的威胁边界、API 和运维说明见 [docs/DASHBOARD.md](docs/DASHBOARD.md)。
 - 安装器、systemd 服务化与 3x-ui、Hysteria、Docker 官方脚本的只读取证对照见
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)；正式 Release 的安装验证记录见
@@ -115,8 +129,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.2.1 或 2.2.1
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.1 sh
+# 固定版本；版本号可以写 v2.3.0 或 2.3.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.3.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -202,7 +216,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.1 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.3.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -309,8 +323,14 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 
 ## 设计和边界
 
-- **外网**：真实 HTTPS，TLS 1.3、HTTP/2 强制协商，HTTP/2 单条双向 POST 承载一条
-  LC-1 会话；请求/响应正文是长度前缀的 AES-256-GCM 记录。
+- **外网**：真实 TLS 1.3；默认 HTTPS 使用 HTTP/2 双向 POST，`grpc` 在 HTTP/2
+  数据流里用 5 字节消息头分帧，`ws` 使用 RFC 6455 二进制帧，`httpupgrade`
+  使用 HTTP/1.1 Upgrade 后的原始双向字节流。每条外层流只承载一条 LC-1 会话，
+  其正文始终是长度前缀的 AES-256-GCM 记录。服务器一次只接受配置的一个载体，
+  已有会话不被热切换强制中断。
+- **指纹**：`golang` 使用标准库；其余五个配置通过 uTLS 预设构造 ClientHello，
+  并设置对应的浏览器 UA。ALPN、TLS 1.3 和内层证书/公钥校验仍强制；只改变
+  ClientHello，不是完整浏览器自动化，也不伪装 HTTP 头部时序或证书链。
 - **身份**：客户端用短期 Ed25519 票据通过外网检查；双方随后在已保护的 HTTP/2
   流内做 X25519 + 双方 Ed25519 签名握手，密钥确认后开始传输数据。客户端固定
   服务器公钥，服务器固定客户端公钥允许列表；不依赖 CA 来证明内层身份。
@@ -325,16 +345,19 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
   避免把票据转发给上游。默认首页只是占位，不是拟真网站。
 - **状态**：票据防重放表位于单进程内存，重启或部署多实例会失去跨实例防重放；
   票据有效期只有 ±90 秒且还受 TLS 保护。
-- **不是现成抗审查产品的替代品**：没有 REALITY 式的目标站点借用、没有 uTLS
-  浏览器指纹伪装、没有流量时序整形或全链路填充；256 字节分桶只减少长度泄露。
-  外层 Rust/Go 实现的原生 TLS 指纹、流量分析、主动探测和抗封锁均未实测。
+- **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello 和常见代理传输外形，
+  但没有 REALITY 式的真实目标站点借用、没有 QUIC/Hysteria、Salamander 或多层
+  混淆协议、没有流量时序整形/全链路填充或完整浏览器握手模拟；256 字节分桶只在
+  记录层减少长度泄露。主动探测、流量分类与抗封锁有效性未做外部实测，不能从
+  “可配置指纹”推导出匿名性、不可检测性或对 GFW 的有效性。
 
 完整帧格式见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，与 AnyTLS/REALITY、QUIC 系
 协议及流量形态的对比研究见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
 ## 开发与 CI/CD
 
-仓库需要 Go 1.24.x。仅用标准库，`go.mod` 没有第三方依赖。
+仓库需要 Go 1.24.x。`v2.3.0` 的外层使用 uTLS 与 `x/net/http2`，依赖版本以
+[go.mod](go.mod) 与 [go.sum](go.sum) 为准；`go.mod` 中的间接依赖由它们引入。
 
 ```sh
 go vet ./...
@@ -346,9 +369,10 @@ go build -trimpath -o lc ./cmd/lc
 本仓库的日常验证由 GitHub Actions 完成：
 
 1. Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试。
-2. Ubuntu 另外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 + HTTP/2
-   `httptest`、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显。记录层测试覆盖空、
-   分桶边界和最大负载的原地加密往返；CI 另运行 `BenchmarkRecordWriteFrame` /
+2. Ubuntu 另外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 上的全部四种
+   载体、六种指纹适用组合、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显；另有
+   分帧边界、错误掩码与关闭竞态测试。记录层测试覆盖空、分桶边界和最大负载的
+   原地加密往返；CI 另运行 `BenchmarkRecordWriteFrame` /
    `BenchmarkRecordReadFrame` 作为回归观测（输出分配数据，不设未经测量的性能门槛）。
 3. 独立的 `deploy-smoke` 作业在 Ubuntu runner 上对当时公开的 `latest` Release 真正运行
    `scripts/deploy.sh`，验证 systemd 启动、健康检查、未登录 `/api/overview` 返回
@@ -372,8 +396,8 @@ go build -trimpath -o lc ./cmd/lc
    安装目录；其余架构也只编译和打包，不执行目标程序。
 
 ```sh
-git tag v2.2.1
-git push origin v2.2.1
+git tag v2.3.0
+git push origin v2.3.0
 ```
 
 ## 许可证

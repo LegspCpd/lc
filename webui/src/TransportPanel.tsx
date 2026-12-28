@@ -21,8 +21,7 @@ const FINGERPRINTS: { id: TransportFingerprint; label: string }[] = [
   { id: "firefox", label: "Firefox" },
   { id: "safari", label: "Safari" },
   { id: "edge", label: "Edge" },
-  { id: "ios", label: "iOS" },
-  { id: "android", label: "Android" }
+  { id: "ios", label: "iOS" }
 ];
 
 const MODE_LABELS: Record<TransportMode, string> = {
@@ -125,7 +124,7 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
                 spellCheck={false}
                 autoComplete="off"
                 autoCapitalize="off"
-                maxLength={128}
+                maxLength={1024}
                 disabled={busy}
               />
               <small>{t("transportPathHint")}</small>
