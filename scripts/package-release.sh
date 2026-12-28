@@ -7,6 +7,13 @@ STAGING="${2:?missing staging directory}"
 DIST="${3:-dist}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
+# Archive commands run from a temporary work directory. Resolve the output
+# directory against the caller's cwd first so dist/ always receives archives.
+case "$DIST" in
+  /*) ;;
+  *) DIST="$(pwd)/$DIST" ;;
+esac
+
 rm -rf "$DIST"
 mkdir -p "$DIST"
 WORK=$(mktemp -d)
