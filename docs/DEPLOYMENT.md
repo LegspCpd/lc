@@ -87,7 +87,12 @@ LC-1 的 systemd 单元只给绑定低端口所需的 `CAP_NET_BIND_SERVICE`，�
 `CAP_NET_ADMIN`/`CAP_NET_RAW`，也不把完整根文件系统变成可写。Hysteria
 展示的是独立数据面 + 系统服务的清晰拆分；这一点已体现在 `deploy.sh` 中。
 协议上，QUIC 的 UDP 与握手可观察性见 [RESEARCH.md](RESEARCH.md) 第 5、6 节，
-不能把 Hysteria 的部署方式当作 LC-1 支持 UDP 或抗阻断的证据。
+不能把 Hysteria 的部署方式当作 LC-1 抗阻断的证据。`lc v2.9.0` 自身也可选
+QUIC/UDP 载体：需要同时在防火墙和安全组放行 `lcd` 的 TCP 与 UDP 端口；它不需要
+内核模块、`CAP_NET_ADMIN`、IP 转发或 root，也不会自动配置防火墙/NAT 穿透。若
+只放行 TCP，面板仍可运行但 QUIC 客户端无法握手；若只放行 UDP，则四种 TCP 载体
+均不可用。UDP 被限速或封锁时它不保证连通，且“外层 UDP”不意味着内层 UDP 关联
+不再重传或不会队头阻塞。部署时不需要、也不会下载运行 Hysteria 的二进制。
 
 ## 4. Docker 官方便捷脚本：主机配置与生产边界
 

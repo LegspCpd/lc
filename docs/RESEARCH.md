@@ -73,19 +73,23 @@ QUIC（RFC 9000）把传输握手、加密和流多路复用放在 UDP 上。TUI
 讨论弱网、带宽与伪装等目标。“QUIC 加密了传输”不等于路径观察者看不到任何
 握手元数据：Initial 包使用可由观察者从可见字段推导的初始密钥，USENIX
 Security 2025 的 GFW 测量还专门研究了基于 QUIC SNI 的阻断（见第 6 节）。
-QUIC 系和“TCP 上 TLS + HTTP/2 + 自定义复用”的取舍不同：
+QUIC 系和“TCP 上 TLS + HTTP/2 + 自定义复用”的取舍不同。`v2.9.0` 已增加
+基于 quic-go 的可选 LC-1 QUIC/UDP 载体，但依旧是在一条可靠双向流里跑 LC-1，
+并非改编 Hysteria2/TUIC，也没有同条件性能测量：
 
 | 维度 | QUIC 系 | 本实现 |
 | --- | --- | --- |
-| 承载 | UDP，必须允许相应出站流量 | TCP/HTTPS，通常更容易通过只放行 TCP 的网络 |
-| 丢包 | 每流独立重传，减少不同流之间由 TCP 重传造成的直接队头等待 | 所有 LC-1 流共用一条 TCP/HTTP2 连接；外层丢包可能延迟整条会话 |
-| UDP 代理 | QUIC 数据报/流可自然承载数据报映射 | SOCKS UDP 被装进可靠有序的加密帧，仍受外层 TCP 丢包影响 |
-| 网络现实 | UDP 限速、阻断、NAT 映射/超时、运营商 QoS 都会影响体验 | 同样会被 TCP 阻断、TLS 指纹和行为分析识别 |
-| 成熟实现 | 已有独立 QUIC 栈、拥塞控制、0-RTT 等工程积累 | 复用 Go HTTP/2 TCP 的可靠性/拥塞控制，无自己的丢包恢复 |
+| 承载 | UDP，必须允许相应出站流量 | 默认/此前为 TCP 上的 TLS；`v2.9.0` 可另选 UDP 上的 QUIC，仍需允许 UDP |
+| 丢包 | 原生 QUIC 协议可独立调度流与重传；是否使用/调优 DATAGRAM 取决于代理实现 | 四种 TCP 载体共用一条 TCP/HTTP2 会话；QUIC 载体的所有 LC-1 流/UDP 关联也共用一条可靠双向流，外层重传与保序仍可能阻塞整条 LC 会话 |
+| UDP 代理 | 可按实现映射到 QUIC 流或数据报；原生数据报不受流保序阻塞 | SOCKS UDP 总被装进 LC-1 可靠有序记录；即使外层选 `quic` 也不启用 DATAGRAM，不会获得原生 UDP 调度语义 |
+| 网络现实 | UDP 限速、阻断、NAT 映射/超时、运营商 QoS 都会影响体验 | 两条传输路径都要面对相应限制；TLS/QUIC 握手元数据和自定义流量行为仍可成为检测面 |
+| 工程实现 | 专有实现常带已调优的拥塞控制、0-RTT、原生 QUIC 流/数据报调度 | 五种载体没有自有拥塞控制或丢包恢复；QUIC 直接复用 quic-go v0.59.0 的通用可靠流，不能用库的存在替代与原生代理的实测比较 |
 
 “UDP 更快”或“TCP 一定被识别”都不是可脱离网络的定律。没有对相同线路、相同
 丢包率、相同并发负载做测量，本项目不声称优于或劣于任一 QUIC 实现。与 TUIC
-相比，本实现也没有 0-RTT、原生 QUIC 流调度或配额控制。
+相比，本实现也没有 0-RTT、原生 QUIC 流/数据报调度、带宽配额或自己的拥塞
+控制调优。QUIC 载体的正确性测试只能证明握手、认证、流/UDP 回显等工程行为，
+不能证明抗封锁或性能优势。
 
 参考：[EAimTY/tuic](https://github.com/EAimTY/tuic)、
 [Hysteria 2 文档](https://hysteria.network/docs/)、[RFC 9000](https://www.rfc-editor.org/rfc/rfc9000.html)。
@@ -104,6 +108,8 @@ naiveproxy 等项目则强调借助 Chromium 网络栈，使 HTTP/2、HTTP/3 与
   标准代理、浏览器或其它代理软件互操作。
 - 本实现在 HTTP/2 上以可靠的字节流 API 承载内部流，UDP 是尽力而为语义但不是
   原生 QUIC DATAGRAM；HTTP/2 层没有 WebTransport、HTTP/3 或 DATAGRAM。
+  `v2.9.0` 的 QUIC 载体使用专用 ALPN 和一条可靠双向流，仍不是 HTTP/3、
+  WebTransport 或 RFC 9221 DATAGRAM 的实现。
 - 复用 Go 标准库的 HTTP/2 得到成熟的基础传输；但 Go 的 HTTP/2 设置、帧调度与
   Chromium 的浏览器指纹不是一回事，自定义 `lc/1` 头、固定路径和二进制记录也
   不会被误认为普通网页浏览。
@@ -184,7 +190,8 @@ naiveproxy 等项目则强调借助 Chromium 网络栈，使 HTTP/2、HTTP/3 与
    请求、正确票据但坏内层消息；对比配置 cover 前后状态码、证书、时延、正文
    与连接状态。默认占位配置应被视为可识别，而不是通过该测试。
 4. **填充与调度**：参考 AnyTLS 思路或标准化 MASQUE，研究可协商、不可无限放大的
-   填充；在 HTTP/3/DATAGRAM 或 QUIC 上实现另一传输后端，与本实现做同条件比较。
+   填充；在已有 LC-1 QUIC 载体上研究 DATAGRAM 或 HTTP/3，并与原生 Hysteria2/
+   TUIC 或当前可靠流实现做同条件比较。
 5. **正式验证**：对握手、Finished、重放、记录序号/窗口边界与失败状态机写状态
    模型测试；条件允许时请独立密码学/协议审计，再谈生产部署。
 

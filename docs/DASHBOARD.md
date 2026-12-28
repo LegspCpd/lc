@@ -138,9 +138,11 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 可以建立多条会话。读取列表时提交的字节才进入累计关闭统计。
 
 传输层另有独立进程累计计数 `transport_usage`，按 `https`、`grpc`、`ws`、
-`httpupgrade` 显示 `active` 与 `accepted`（不是按客户端或按 TLS 指纹）。它是
-外层载体的连接观察值，不是 LC 记录层流量；统计口径为解出的 LC 载荷字节，不含
-各载体的外层分帧。两套计数都不持久化，重启归零。
+`httpupgrade`、`quic` 显示 `active` 与 `accepted`（不是按客户端或按 TLS 指纹）。
+`v2.9.0` 起这五项统一只统计通过内层 LC-1 身份认证的会话；打开外层 HTTP/QUIC
+流、坏票据、坏证书或中途放弃的内层握手不计入。`active` 是当前仍存活的已认证
+会话数，不是原始 TCP 连接或 QUIC 连接数。统计口径为解出的 LC 载荷字节，不含
+各载体的外层分帧；两套计数都不持久化，重启归零。
 
 ## 生命周期 Webhook（v2.8.0）
 
@@ -275,16 +277,20 @@ token、管理员凭据或 `stream_path`；传输事件故意不发送随机路�
 
 控制台管理的是原创实验协议 LC-1：外层使用 TLS 1.3 和当前选择的传输载体，再以
 短期票据认证；内层为 X25519 + 双方 Ed25519 签名握手、AES-GCM 记录、多路 TCP
-与尽力而为 UDP。`v2.3.0` 提供 HTTPS/HTTP2、gRPC 风格分帧、WebSocket 和 HTTP
-Upgrade 四种载体，以及 Go、Chrome、Firefox、Safari、Edge、iOS 六种客户端
-ClientHello 档；uTLS 只影响客户端 TLS 握手外形，六档不是六个真实浏览器版本，
-也没有 Android 指纹档。默认 cover 只有简单占位页和 404，可配置反向上游。
+与尽力而为 UDP。`v2.3.0` 起提供 HTTPS/HTTP2、gRPC 风格分帧、WebSocket 和 HTTP
+Upgrade 四种 TCP 载体，`v2.9.0` 增加 UDP 上的 QUIC 载体（TLS 1.3、ALPN
+`lc-quic-v1`、一条双向流承载 LC-1）。TCP 载体支持 Go、Chrome、Firefox、Safari、
+Edge、iOS 六种客户端 ClientHello 档；uTLS 只影响客户端 TLS 握手外形，六档不是
+六个真实浏览器版本，也没有 Android 指纹档。QUIC 使用 Go TLS，只接受 `golang`
+档，不是 HTTP/3，也不在原生的 QUIC DATAGRAM 上转发 SOCKS UDP。默认 cover 只有
+简单占位页和 404，可配置反向上游。
 
-它没有伪装成通用 Xray 面板，没有实现 REALITY 借用目标站点、Hysteria/Salamander
-混淆、QUIC、多级混淆、自适应或全链路流量整形，也没有经证明的抗主动探测。
-服务端选择当前
-唯一的模式与路径，不能在同一路径同时复用多种协议；TLS 指纹由客户端选择，服务端
-不能强制或验证某一指纹，也不会因指纹改变而中断已有会话。
+它没有伪装成通用 Xray 面板，没有实现 REALITY 借用目标站点、Hysteria 原生协议
+或 Salamander 混淆、多级混淆、自适应或全链路流量整形，也没有经证明的抗主动
+探测。服务端选择当前唯一的模式；TCP 的四种载体按路径分流，QUIC 不使用 HTTP
+路径，因此不能把“同一监听端口”理解为同一路径同时运行多种协议。TLS 指纹由
+客户端选择，服务端不能强制或验证某一指纹（仅 QUIC 在配置层要求 `golang`），
+也不会因指纹改变而中断已有会话。
 
 因此该版本提升的是**自托管可操作性与身份管理**，不能把“有 TLS、有随机路径、
 有自签证书、有假回落页”当作“GFW 无法识别或封锁”的证据。若目标是现实网络中的

@@ -1,4 +1,4 @@
-# 外层传输、TLS 指纹与边界（v2.3.0–v2.4.0）
+# 外层传输、TLS 指纹与边界（v2.3.0–v2.9.0）
 
 `v2.3.0` 把“LC-1 会话”和“如何把字节送到对端”分开。内层仍是
 [LC-1 v1](PROTOCOL.md)：Ed25519 双向身份、X25519 握手、AES-256-GCM 记录以及
@@ -6,10 +6,11 @@
 配置。它们是本仓库自己实现的传输方式，不是对其它代理项目的代码复制或原生
 协议兼容层。
 
-## 1. 四种外层载体
+## 1. 五种外层载体
 
-外网始终是真实 TLS 1.3，服务端证书与私钥仍由运营者提供的文件决定。载体只控制
-TLS 之内的请求形状与分帧：
+前四种 TCP 载体是真实 TLS 1.3，服务端证书与私钥仍由运营者提供的文件决定；
+`v2.9.0` 的 `quic` 把 TLS 1.3 直接集成进 UDP 上的 QUIC 握手。载体只控制 TLS
+如何承载字节及内部分帧：
 
 | `transport.mode` | TLS 之上 | 鉴权头 | 适用场景 |
 | --- | --- | --- | --- |
@@ -17,18 +18,29 @@ TLS 之内的请求形状与分帧：
 | `grpc` | HTTP/2 `POST`，`application/grpc`，每个消息前有 gRPC 风格 5 字节头 | `Bearer LC1 …` | 只接受 HTTP/2 与 gRPC 内容类型的路径 |
 | `ws` | TLS 1.3（ALPN `http/1.1`）→ HTTP Upgrade → RFC 6455 二进制帧 | `Bearer LC1 …` | 只允许 H1 Upgrade 的 WebSocket 路径 |
 | `httpupgrade` | TLS 1.3（ALPN `http/1.1`）→ HTTP `Upgrade: httpupgrade` → 原始字节流 | `Bearer LC1 …` | 支持自定义 Upgrade 的 H1 路径，帧开销比 WebSocket 少 |
+| `quic` | UDP 上的 QUIC v1，TLS 1.3 + ALPN `lc-quic-v1`，一条双向流 | 无 HTTP 头或外层票据；LC-1 内层签名认证 | 能直通 UDP 的网络；不是 HTTP/3，也不能穿过仅 TCP 的反向代理 |
 
 要点：
 
-- **一次只选一个载体。** 服务器按当前 `mode + path` 接受新连接；同一路径的其它
-  合法 HTTP 方法或内容类型走 cover/404。旧连接不因热切换被驱逐，关闭后重新
-  连接就必须使用新设置。
-- **路径共用。** 四种模式都使用配置的同一入口路径。`transport.path` 省略时取
-  旧 `stream_path`（服务端）或 `server_url` 的路径（客户端）；最终都会归一化。
-  路径必须以 `/` 开始，最长 1024 字节，不含空白、控制字符、`?`、`#` 或 `\`。
+- **一次只选一个载体。** 服务器按当前模式接受新连接：`quic` 通过 UDP/QUIC
+  准入，其余四种按 `mode + path` 经 TCP/TLS 准入；同一路径的其它合法 HTTP
+  方法或内容类型走 cover/404。旧连接不因热切换被驱逐，关闭后重新连接就必须
+  使用新设置。`runServer`/`lcd` 始终同时监听 TCP/TLS 与 UDP/QUIC；若当前模式
+  不是 `quic`，新的 QUIC 连接在协商后即被拒绝。
+- **路径规则的适用范围。** 配置仍共用一份归一化的 `transport.path`：
+  `transport.path` 省略时取旧 `stream_path`（服务端）或 `server_url` 的路径
+  （客户端），必须以 `/` 开始、最长 1024 字节、不含空白/控制字符/`?`/`#`/`\`。
+  TCP 的四种载体按此路径分流；`quic` 不使用 HTTP 路径或查询串作为准入条件，
+  但保留同一字段以维持配置、面板与 bundle 的兼容。bundle 的外层 URL 仍是
+  `https://主机/path`，仅用来告知主机、UDP 端口与配置；`lc` 客户端不会向这个
+  URL 发起 HTTP 请求，而是直接向同主机的 UDP 端口拨 QUIC（URL 无端口时用
+  443）。
 - **别名。** `h2`、`http2` 归一化为 `https`；`websocket` → `ws`；
   `http-upgrade` → `httpupgrade`；`go` → `golang`。配置保存后端内值，客户端
   `server_url` 也会改成与 `transport.path` 一致。不需要在 URL 后面再拼一次路径。
+- **`quic` 的指纹限制。** `quic` 只接受归一化为 `golang` 的指纹；归一化并
+  保存后，`quic + chrome/firefox/safari/edge/ios` 会被 `lc` 配置加载和管理
+  API 拒绝，而不是悄悄改用其它栈。面板选中 QUIC 时自动选择并禁用其它档位。
 - **不是每一层都在模仿现成协议。** `ws` 实现 RFC 6455 所需子集；`https` 是普通
   HTTP/2；`grpc` 只模仿 gRPC 的 5 字节消息框，不实现 protobuf、服务注册、
   gRPC 状态 trailer 或通用 gRPC 调用；`httpupgrade` 只是本项目的自定义
@@ -69,6 +81,35 @@ LC 记录字节由 `grpcPayloadStream` 切成消息：1 字节压缩标志必须
 Upgrade 名字是本项目的约定，不保证任何 CDN 或通用反向代理认可它；要求上游
 保留 `Connection`/`Upgrade` 并允许 HTTP/1.1 长连接，否则会在到达 LC 握手前
 失败。
+
+### `quic`
+
+`v2.9.0` 使用 `github.com/quic-go/quic-go v0.59.0` 实现真正基于 UDP 和 QUIC
+传输的载体，而不是把 UDP 套在旧 HTTP/2 里。TCP 中继仍监听 `listen`，QUIC
+监听同一 `host:port` 的 UDP（`lcd` 的 `RelayListen()`）；两端必须允许该端口
+的 UDP，客户端可从临时 UDP 源端口连接。QUIC 使用服务端配置的中继证书完成
+TLS 1.3，协商专用 ALPN `lc-quic-v1`，随后一条客户端发起的双向流承载原来的
+LC-1 握手、AES-GCM 记录、多路流与 UDP 关联。它不协商 `h3`，不发送或接受
+HTTP/3 帧，也不使用 HTTP 路径、Authorization 头、伪造 UA 或外层 Ed25519
+票据。`transport.path`、指纹、统一下发的 bundle 结构仍保留，见上文适用范围。
+
+外层验证使用配置的 `server_name`、系统根或 `ca_file`，与客户端配置固定的
+服务端内层 Ed25519 公钥是两道不同的检查；服务端仍通过内层签名/允许列表认证
+具体客户端。两者都不接受 0-RTT：客户端不启用早数据，服务端检查
+`Used0RTT == false`，同时要求 TLS 1.3、握手完成、预期 ALPN 和当前模式为
+`quic`。服务端每 QUIC 连接最多接受一条客户端双向流，不允许对端开单向流；
+握手/空闲参数分别为 10 秒/120 秒，不启用应用层 keepalive 或 QUIC DATAGRAM。
+外层连接在内层会话结束或内层握手失败后关闭，不把未经认证的尝试计入会话数、
+在线人数或流量。
+
+**能力边界：** QUIC 流是可靠、有序、带拥塞控制的字节流，不是原始 UDP 数据报
+转发。lc 的 SOCKS5 UDP ASSOCIATE 即使外层选 `quic`，数据报仍经 LC-1 记录和
+QUIC 流可靠传输，多个 LC 流与 UDP 关联共享这一条外层流；丢包重传可能造成队头
+阻塞，吞吐受 quic-go 的流控、拥塞窗口与路径影响。没有 Hysteria2 的原生协议、
+Bandwidth 配置、UDP 数据报/丢包优先调度、端口跳跃、Salamander 混淆或经实测
+可比的性能，也没有 HTTP/3 站点伪装。中间盒或 CDN 不支持 UDP、UDP 被限速、
+或只允许 TCP 443 时不能靠此档穿透；它增加了一条不通向原生 Hysteria/其它 QUIC
+代理的 LC-1 路径，不保证提升抗封锁性。
 
 ## 2. TLS 指纹档
 
@@ -123,11 +164,12 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
 
 使用 `lcd` 时推荐在登录后的“外层传输与 TLS 指纹”卡片操作：
 
-1. 选择 `HTTPS · H2`、`gRPC · H2`、`WSS · WS` 或 `HTTP Upgrade`，选 TLS 档与
-   入口路径；点“应用传输设置”。
+1. 选择 `HTTPS · H2`、`gRPC · H2`、`WSS · WS`、`HTTP Upgrade` 或
+   `QUIC · UDP`，选 TLS 档与入口路径；QUIC 只允许 `golang` 档。点“应用传输设置”。
 2. 成功后设置写入 `panel.json`，同步到 `server.json`，并立即作用于中继的新连接。
-   概览下方四行 `accepted` 是该进程生命周期内各模式接受过的外层连接数，`active`
-   是当前仍存活的相应外层处理器；重启后归零。
+   概览下方五行 `accepted` 是该进程生命周期内各载体**通过 LC-1 内层认证**的
+   会话数，`active` 是当前仍存活的已认证会话数；重启后归零。这个口径对旧载体
+   也生效：仅仅到达外层监听、打开 HTTP/QUIC 流或内层握手失败不计入。
 3. 在客户端页重新下载 bundle；它包含新的 `server_url`、`transport.mode`、
    `path` 与客户端指纹。重启旧 `lc client`，确认状态后按业务需要让旧会话自然
    结束或主动断开。只改服务器而继续用旧 bundle 时，路径或模式不匹配会表现为
@@ -156,7 +198,7 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
   打开前应同步升级。CHAFF 不改变代理流或信用，不计入业务流量，会消耗真实带宽。
   它不是恒定速率、浏览器访问模式或抗流量分类的保证。
 
-填充与 cover 在记录层生效，因此对四种载体一致；两条设置独立，可只开一种或都关。
+填充与 cover 在记录层生效，因此对五种载体都可用；两条设置独立，可只开一种或都关。
 切换后现有会话保留旧设置直到关闭，新会话使用新设置，客户端需重新下载 bundle
 并重启。它们不改变外层 ALPN、HTTP 形态、证书或 uTLS 指纹，也不替代 REALITY、
 Salamander 等协议级设计。
@@ -166,16 +208,19 @@ Salamander 等协议级设计。
 - **有实际变化的观察面。** 默认 HTTPS 是 h2 内容流；`ws` 有标准 HTTP/1.1
   WebSocket 握手和掩码二进制帧；`httpupgrade` 只有一次 H1 Upgrade；
   `grpc` 有消息边界；非 Go 档的 ClientHello 扩展顺序、密码套件与 key share
-  形状也不同。TLS 内的 LC 记录仍加密，外层不额外加密。
+  形状也不同。`quic` 使用 UDP 上的 QUIC 握手、包号与 TLS 1.3 记录；内层 LC
+  记录仍独立加密。
 - **不是“套一层就隐身”。** 服务端仍是持有证书的 TLS 终点；新指纹不会隐藏 SNI/IP，
   不创建域前置或借用真实网站的证书链，也不让主动探测自动看起来完全像该浏览器。
   `v2.4.0` 的随机记录加长和静默期 CHAFF 只是可选粗粒度掩护，不改变握手时序，
   也不把活跃流量伪装成浏览器。`https` 和 `grpc` 都要求 h2；`ws` 的 H1 ALPN 与桌面浏览器
   常见同时提供 h2/h1 的行为也有差异。uTLS 预设版本会随浏览器演化过时。
 - **没有移植的原生协议。** 本项目没有 VLESS/VMess/Trojan/Shadowsocks、REALITY
-  的临时认证/目标借用、Hysteria 的 QUIC/UDP 拥塞控制、Salamander 混淆，也没有
-  多级混淆或 CDN 自动部署；LC 的额外填充与 CHAFF 不是 Salamander 的移植或等价
-  替代。不能假装这些节点的原生客户端可以直连。参考项目仅
+  的临时认证/目标借用、Hysteria 的原生协议与 UDP/QUIC 调优、Salamander 混淆，
+  也没有多级混淆或 CDN 自动部署；LC 的 QUIC 载体、额外填充与 CHAFF 不是
+  Hysteria2 或 Salamander 的移植或等价替代。不能假装这些节点的原生客户端可以
+  直连。QUIC 使用通用 Go 库的可靠流语义，不能把“外层是 UDP”当作“内层丢包
+  不重传”。参考项目仅
   用于研究其工程取舍，LC 的认证与所有权仍在自己的内层协议。
 - **抗封锁有效性未证明。** 代码级测试只能证明所选模式能互通、拒绝错误帧和保持
   原有认证逻辑；没有第三方测量、真实网络对抗评估或性能基准来证明更高的穿透率、
@@ -183,17 +228,22 @@ Salamander 等协议级设计。
 
 ## 5. 验证与排错
 
-远端 CI 在 Ubuntu amd64 上构建并原生执行全矩阵：四种载体 × 六种指纹的 24 个
-组合，每个组合通过回环 TLS 1.3 测试服务器完成 SOCKS5 CONNECT、写 144 KiB 以上
-数据、半关闭并逐字节核对 TCP 回显；覆盖 HTTP/2、uTLS、真正的 WS 掩码/帧与 H1
-Upgrade，不是只测归一化函数。独立单测覆盖 gRPC 分帧/压缩拒绝/超大消息、WS
+远端 CI 在 Ubuntu amd64 上构建并原生执行载体矩阵：四种 TCP 载体 × 六种指纹的
+24 个组合，加上 QUIC × Go 共 25 个组合。每个组合完成 SOCKS5 CONNECT、写
+144 KiB 以上数据、半关闭并逐字节核对 TCP 回显；覆盖 HTTP/2、uTLS、真正的 WS
+掩码/帧、H1 Upgrade 与 QUIC 流/UDP 套接字，不是只测归一化函数。另有 QUIC
+专项回环测试：经 QUIC 载体的 SOCKS5 UDP ASSOCIATE 回显大小数据报、核对认证
+会话计数；未带合法 LC-1 内层握手的 QUIC 流必须被及时关闭，且不能增加计数。
+独立单测覆盖 gRPC 分帧/压缩拒绝/超大消息、WS
 掩码/fragmentation 拒绝与 ping/pong、路径/别名拒绝和关闭后响应投递竞态；面板
 新增整形检查覆盖随机填充的尺寸包络与旧读取端兼容、静默 CHAFF、非法帧拒绝、
-四种载体的端到端启用测试，以及面板字段校验、持久化与 bundle/重启恢复。
+五种载体的端到端启用/整形测试，以及面板字段校验、持久化与 bundle/重启恢复。
 其它 Linux/Android
 架构仍只是交叉编译与发布验证，详见 README。
 
 排错先看 `lcd` 日志或客户端错误：TLS 版本/ALPN 不匹配通常是中间代理终止了
 HTTP/2 或强制 HTTP/1.1；H1 Upgrade 需要代理显式保留升级头；`grpc` 可能被通用
-gRPC 网关当作不完整服务；`golang` 档是最保守的互操作基准。用 `golang` 档先
-验证模式与路径，再切浏览器档，可区分载体问题与指纹握手问题。
+gRPC 网关当作不完整服务；QUIC 先检查双方防火墙/NAT 的 UDP 端口、证书名和是否
+误把 `lc-quic-v1` 当作 HTTP/3；TCP 代理/CDN 不能转发 QUIC 档。`golang` 档是最
+保守的互操作基准，QUIC 也只支持该档。用 `golang` 档先验证其余模式与路径，
+再切浏览器档，可区分载体问题与指纹握手问题。

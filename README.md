@@ -5,8 +5,9 @@
 [![Acceptance and Release](https://github.com/LegspCpd/lc/actions/workflows/acceptance.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/acceptance.yml)
 
 `lc` 是一个 Go 编写的实验性中继套件：客户端在本地提供 SOCKS5，经由 TLS 1.3
-上的 HTTPS/HTTP/2、gRPC 兼容分帧、WebSocket 或 HTTP/1.1 Upgrade 到达中继，
-再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。`v2.3.0` 起外网
+上的 HTTPS/HTTP/2、gRPC 兼容分帧、WebSocket、HTTP/1.1 Upgrade 或
+QUIC/UDP 到达中继，再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP
+关联。`v2.3.0` 起外网
 传输层使用 uTLS、`golang.org/x/net/http2` 等第三方包；控制台使用内嵌的 React
 前端。`v2.4.0` 另提供可选的记录随机加长和静默 cover。这里的“混淆”指这些有限
 的传输外形、TLS ClientHello 指纹与记录层整形，不是加密隐藏或不可检测承诺，
@@ -77,6 +78,15 @@ LC-1 线协议，也不把当前回环明文 HTTP 管理面变成远程 HTTPS �
 Webhook 或零丢失事件总线；接口、负载、限制与验证方式见
 [docs/DASHBOARD.md](docs/DASHBOARD.md)。
 
+`v2.9.0` 增加第五种外层载体 `quic`：中继在同一个公开监听端口上同时接收 TCP/TLS
+与 UDP，QUIC 使用 TLS 1.3 和专用 ALPN `lc-quic-v1`，每条连接的一条双向流承载
+一条 LC-1 会话。它使用 Go `crypto/tls`，因此浏览器 uTLS 指纹档只适用于此前的
+TCP 载体；没有 0-RTT、HTTP/3 伪装、Salamander 混淆或 QUIC DATAGRAM。SOCKS5
+UDP 关联仍由 LC-1 封装在 QUIC 可靠流内，保留 lc 自己的尽力而为中继语义，不会
+因外层改用 QUIC 就获得 Hysteria2 的原生 UDP 数据报调度或丢包容忍特性。所有载体
+的会话计数和观察者统计现在只在内层客户端身份认证成功后开始；细节与部署要求见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
@@ -100,7 +110,7 @@ lc update
 
 ```sh
 # 重装或回退到指定正式标签；这会校验、替换两个二进制
-lc update -version v2.8.0 -force
+lc update -version v2.9.0 -force
 
 # 安装器使用了非默认目录时，显式指定二进制所在目录
 lc update -bin-dir /opt/lc/bin
@@ -140,14 +150,14 @@ lc update -bin-dir /opt/lc/bin
 GitHub Actions 的一次性 Linux amd64 runner 上验收；Android 只交叉编译和静态
 校验，未在设备上执行更新。
 
-## Web 控制台（v2.8.0）
+## Web 控制台（v2.8.0 起）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（固定 `v2.8.0`，或省略版本以获取最新正式版）：
+先安装包含 Web 控制台的版本（这里固定 `v2.9.0`，或省略版本以获取最新正式版）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.8.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.9.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -237,8 +247,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.8.0 或 2.8.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.8.0 sh
+# 固定版本；版本号可以写 v2.9.0 或 2.9.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.9.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -325,7 +335,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.8.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.9.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -434,14 +444,16 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 
 - **外网**：真实 TLS 1.3；默认 HTTPS 使用 HTTP/2 双向 POST，`grpc` 在 HTTP/2
   数据流里用 5 字节消息头分帧，`ws` 使用 RFC 6455 二进制帧，`httpupgrade`
-  使用 HTTP/1.1 Upgrade 后的原始双向字节流。每条外层流只承载一条 LC-1 会话，
+  使用 HTTP/1.1 Upgrade 后的原始双向字节流，`quic` 在 UDP 上以 QUIC 双向流承载
+  LC-1。每条外层流只承载一条 LC-1 会话，
   其正文始终是长度前缀的 AES-256-GCM 记录。服务器一次只接受配置的一个载体，
   已有会话不被热切换强制中断。
 - **指纹**：`golang` 使用标准库；其余五个配置通过 uTLS 预设构造 ClientHello，
   并设置对应的浏览器 UA。ALPN、TLS 1.3 和内层证书/公钥校验仍强制；只改变
   ClientHello，不是完整浏览器自动化，也不伪装 HTTP 头部时序或证书链。
-- **身份**：客户端用短期 Ed25519 票据通过外网检查；双方随后在已保护的 HTTP/2
-  流内做 X25519 + 双方 Ed25519 签名握手，密钥确认后开始传输数据。客户端固定
+- **身份**：客户端在 TCP 载体上用短期 Ed25519 票据通过外网检查（QUIC 外层仅
+  依赖其 TLS 1.3 证书认证，不使用该票据）；双方随后在已保护的外层双向流内做
+  X25519 + 双方 Ed25519 签名握手，密钥确认后开始传输数据。客户端固定
   服务器公钥，服务器固定客户端公钥允许列表；不依赖 CA 来证明内层身份。
 - **复用**：一条会话承载多个 TCP 流；每流独立 256 KiB 初始信用窗口，DATA 分块
   不超过 16 KiB，接收方按实际交付量归还信用。OPENED 仅在上游 TCP 已连接或 UDP
@@ -454,9 +466,10 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
   避免把票据转发给上游。默认首页只是占位，不是拟真网站。
 - **状态**：票据防重放表位于单进程内存，重启或部署多实例会失去跨实例防重放；
   票据有效期只有 ±90 秒且还受 TLS 保护。
-- **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello、四种代理传输外形、
+- **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello、五种代理传输外形、
   可选的每记录随机额外分桶和空闲 `CHAFF`；但没有 REALITY 式的真实目标站点借用、
-  没有 QUIC/Hysteria、Salamander 或多层混淆协议，没有自适应或恒定速率整形、
+  没有 Hysteria 的原生协议/UDP 数据报与拥塞调优、Salamander 或多层混淆协议，
+  没有自适应或恒定速率整形、
   全链路填充或完整浏览器握手模拟。记录填充与空闲 CHAFF 只提供有限的粗粒度
   掩护，首次握手、活跃突发与长期流量模式仍可观察；它们默认关闭、可能增加带宽
   消耗。主动探测、流量分类与抗封锁有效性未做外部实测，不能从这些选项推导出
@@ -482,7 +495,7 @@ go build -trimpath -o lc ./cmd/lc
 1. **Test**（`test.yml`）：构建内嵌 Web 控制台并执行 TypeScript 类型检查与 Vite
    构建；Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试；另一作业执行
    gofmt、`-race`、安装/部署/打包脚本的 shell 语法检查以及 Playwright 测试文件的
-   `node --check`。测试覆盖真实 TLS 1.3 上的四种载体、六种指纹、SOCKS5 TCP/UDP、
+   `node --check`。测试覆盖真实 TLS 1.3 上的五种载体、六种指纹、SOCKS5 TCP/UDP、
 记录加长与 CHAFF、面板持久化和传输设置，以及 Webhook 出站防护、重试、凭证
 不回显和生命周期事件。记录层微基准仅作回归观测，不是吞吐或抗审查证明。
 2. **Build**（`build.yml`）：在 push 到 `main`、推送标签或手动触发时，逐一交叉编译
@@ -514,8 +527,8 @@ go build -trimpath -o lc ./cmd/lc
 验证仍需在对应设备或 Termux 环境完成。
 
 ```sh
-git tag v2.8.0
-git push origin v2.8.0
+git tag v2.9.0
+git push origin v2.9.0
 ```
 
 ## 许可证

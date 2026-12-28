@@ -2,7 +2,8 @@
 
 本文描述本仓库 `lcVersion=1`、`lcSuite=1` 的实际内层线上格式，以及默认
 HTTPS/HTTP2 载体的外观。`v2.3.0` 的其它载体只改变 TLS 之上的分帧/请求形状，
-不改变本文定义的 LC 握手、记录与流帧；四种载体见第 6 节和
+`v2.9.0` 的 QUIC 载体把 TLS 1.3 与 LC-1 可靠流放进 UDP 上的 QUIC，均不改变
+本文定义的 LC 握手、记录与流帧；五种载体见第 6 节和
 [TRANSPORTS.md](TRANSPORTS.md)。多字节整数均为大端。这是一个便于审计与实验的
 参考规范，不是 IETF 标准。
 
@@ -250,10 +251,14 @@ CHAFF；其它未知类型或带流 ID/标志的 CHAFF 会使会话失败。空�
 | `ws` | `http/1.1` | H1 `GET path` + `Upgrade: websocket` | RFC 6455 二进制帧，掩码规则见下 |
 | `httpupgrade` | `http/1.1` | H1 `GET path` + `Upgrade: httpupgrade` | 101 后原始 LC 字节流 |
 
-所有模式都使用第 2 节的短期 Ed25519 票据；`Authorization` 由服务器统一解析，
+第 6 节表中的四种 TCP 载体都使用第 2 节的短期 Ed25519 票据；
+`Authorization` 由服务器统一解析，
 接受 `Bearer LC1 …` 和旧版裸 `LC1 …`。默认 `https+golang` 为兼容旧中继继续
 发送裸凭证；其它组合发送 Bearer。票据、路径、方法、内容类型、HTTP 版本与
 Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入 LC-1 握手。
+`v2.9.0` 的 `quic` 不使用该 HTTP 票据或路径：QUIC 外层由 TLS 1.3 证书校验，
+随后直接在双向流内进入同一 LC-1 握手，由内层固定服务端 Ed25519 身份并认证
+客户端。它的外层格式见 [TRANSPORTS.md](TRANSPORTS.md) 的 `quic` 小节。
 
 - gRPC 风格分帧：发送端一条消息的载荷不超过 32 KiB；接收端拒绝压缩标志非零或
   载荷超过 4 MiB 的消息。没有 protobuf、压缩或 gRPC status trailer。外层流量
@@ -262,19 +267,25 @@ Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入
   32 KiB，接收单帧上限 16 MiB。仅 FIN=1 二进制消息、Ping/Pong/Close；不支持
   分片、文本或扩展。Ping 自动回 Pong，Close 结束字节流。计数针对 WebSocket
   解帧后的字节（不含掩码与帧头）。
-- HTTP Upgrade：无额外帧，101 响应后的 TLS 字节直接进入 LC。三种新载体均使用
-  TLS 1.3；H1 模式仅提供 ALPN `http/1.1`，不协商 h2。
+- HTTP Upgrade：无额外帧，101 响应后的 TLS 字节直接进入 LC。`v2.3.0` 新增的
+  gRPC/WebSocket/HTTP Upgrade 三种 TCP 载体均使用 TLS 1.3；H1 模式仅提供
+  ALPN `http/1.1`，不协商 h2。
 
-这些是可观察的传输外形，不是新的 LC 密码套件，也不是 REALITY、QUIC、多级
-混淆或通用 gRPC/WebSocket 服务。`v2.4.0` 在同一传输配置中增加记录层随机
+这些是可观察的传输外形，不是新的 LC 密码套件，也不是 REALITY、QUIC、
+多级混淆或通用 gRPC/WebSocket 服务。`v2.9.0` 的 `quic` 是另外的 UDP 载体：
+使用 quic-go、TLS 1.3 与专用 ALPN `lc-quic-v1`，在一条双向 QUIC 流上运行
+同样的 LC-1；不使用 HTTP 票据/路径，不是 HTTP/3、原生 Hysteria2 或 LC 新密码
+套件。`v2.4.0` 在同一传输配置中增加记录层随机
 填充与可选空闲 cover。详细参数、六种 TLS ClientHello 档和热切换限制见
 [TRANSPORTS.md](TRANSPORTS.md)。
 
 ## 7. 实现状态
 
 本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE、第 6 节
-的四种外层载体和六种客户端 TLS 指纹，以及记录层随机额外填充与空闲 cover。
-未实现多路径调度、0-RTT、拥塞控制实验、REALITY 式借用站点、恒定速率流量、
-自适应整形或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
+的四种 TCP 外层载体、`v2.9.0` 新增的 QUIC/UDP 载体，以及仅用于 TCP 载体的
+六种客户端 TLS 指纹；记录层随机额外填充与空闲 cover 对五种载体都生效。
+QUIC 只使用 Go TLS 指纹，SOCKS5 UDP 关联仍封装在 LC 可靠记录内，没有原生
+QUIC DATAGRAM。未实现多路径调度、0-RTT、自有拥塞控制实验、REALITY 式借用
+站点、恒定速率流量、自适应整形或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
 原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构
 只做交叉编译与归档检查，真实硬件运行兼容性应在部署前自行验证。
