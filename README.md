@@ -54,19 +54,26 @@ Upgrade），以及 `golang`、`chrome`、`firefox`、`safari`、`edge`、`ios`
 异常和意外的 5xx。浏览器验收通过后才发布；随后从公网 Release 再下载、校验并
 安装。完整流程与证据边界见 [docs/DEPLOYMENT_SMOKE.md](docs/DEPLOYMENT_SMOKE.md)。
 
+`v2.6.0` 强化管理面凭据存储。新设置的管理员密码以 **Argon2id**
+（19 MiB 内存、2 轮、单通道、16 字节随机盐、32 字节输出）计算，`panel.json`
+只保存验证器与盐。旧版 PBKDF2-HMAC-SHA256 记录仍可验证；旧管理员成功登录后
+会原子升级为 Argon2id，磁盘写入失败则保留原验证器，不阻断登录。此变更不改变
+LC-1 线协议，也不把当前回环明文 HTTP 管理面变成远程 HTTPS 服务；远程访问仍应
+经 SSH 隧道或等价的可信加密通道。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.5.0）
+## Web 控制台（v2.6.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（固定 `v2.5.0`，或省略版本以获取最新正式版）：
+先安装包含 Web 控制台的版本（固定 `v2.6.0`，或省略版本以获取最新正式版）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.5.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.6.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -97,7 +104,8 @@ lcd -data-dir "$HOME/.local/share/lc" \
 ssh -L 2095:127.0.0.1:2095 user@relay.example.com
 ```
 
-首次打开设置管理员密码（10–128 个字符），之后登录。在“客户端”页新建身份，
+首次打开设置管理员密码（10–128 个字符），之后登录。密码仅以加盐的 Argon2id
+验证器保存；从旧版本升级后会在首次成功登录时自动迁移。在“客户端”页新建身份，
 保存只显示一次的私钥种子并下载 bundle；解压后运行：
 
 ```sh
@@ -151,8 +159,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.5.0 或 2.5.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.5.0 sh
+# 固定版本；版本号可以写 v2.6.0 或 2.6.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.6.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -239,7 +247,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.5.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.6.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -427,8 +435,8 @@ go build -trimpath -o lc ./cmd/lc
 验证仍需在对应设备或 Termux 环境完成。
 
 ```sh
-git tag v2.5.0
-git push origin v2.5.0
+git tag v2.6.0
+git push origin v2.6.0
 ```
 
 ## 许可证

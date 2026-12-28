@@ -18,6 +18,7 @@ import (
 type testAPI struct {
 	t      *testing.T
 	srv    *httptest.Server
+	app    *App
 	token  string
 	noCSRF bool
 	http   *http.Client
@@ -29,7 +30,7 @@ func newTestAPI(t *testing.T, dir string) *testAPI {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	api := &testAPI{t: t, srv: httptest.NewServer(app.PanelHandler()), http: &http.Client{}}
+	api := &testAPI{t: t, srv: httptest.NewServer(app.PanelHandler()), app: app, http: &http.Client{}}
 	t.Cleanup(api.srv.Close)
 	return api
 }

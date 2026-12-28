@@ -32,20 +32,21 @@ type ClientRecord struct {
 
 // State is persisted as panel.json with mode 0600 inside the data directory.
 type State struct {
-	Version            int                      `json:"version"`
-	Initialized        bool                     `json:"initialized"`
-	AdminPasswordHash  string                   `json:"admin_password_hash,omitempty"`
-	AdminPasswordSalt  string                   `json:"admin_password_salt,omitempty"`
-	AdminIterations    int                      `json:"admin_iterations,omitempty"`
-	Host               string                   `json:"host"`
-	Listen             string                   `json:"listen"`
-	StreamPath         string                   `json:"stream_path"`
-	Transport          lc.TransportConfig       `json:"transport"`
-	CertificatePath    string                   `json:"certificate_path"`
-	CertificateKeyPath string                   `json:"certificate_key_path"`
-	IdentityPath       string                   `json:"identity_path"`
-	Clients            map[string]*ClientRecord `json:"clients"`
-	CreatedAt          time.Time                `json:"created_at"`
+	Version             int                      `json:"version"`
+	Initialized         bool                     `json:"initialized"`
+	AdminPasswordHash   string                   `json:"admin_password_hash,omitempty"`
+	AdminPasswordSalt   string                   `json:"admin_password_salt,omitempty"`
+	AdminPasswordScheme string                   `json:"admin_password_scheme,omitempty"`
+	AdminIterations     int                      `json:"admin_iterations,omitempty"`
+	Host                string                   `json:"host"`
+	Listen              string                   `json:"listen"`
+	StreamPath          string                   `json:"stream_path"`
+	Transport           lc.TransportConfig       `json:"transport"`
+	CertificatePath     string                   `json:"certificate_path"`
+	CertificateKeyPath  string                   `json:"certificate_key_path"`
+	IdentityPath        string                   `json:"identity_path"`
+	Clients             map[string]*ClientRecord `json:"clients"`
+	CreatedAt           time.Time                `json:"created_at"`
 }
 
 // Store owns the state lock and atomic persistence. No method returns a map
@@ -176,13 +177,13 @@ func (s *Store) snapshot() State {
 	return out
 }
 
-func (s *Store) passwordRecord() (hash, salt string, iterations int, initialized bool) {
+func (s *Store) passwordRecord() (hash, salt, scheme string, iterations int, initialized bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.state.AdminPasswordHash, s.state.AdminPasswordSalt, s.state.AdminIterations, s.state.Initialized
+	return s.state.AdminPasswordHash, s.state.AdminPasswordSalt, s.state.AdminPasswordScheme, s.state.AdminIterations, s.state.Initialized
 }
 
-func (s *Store) initialize(passwordHash, passwordSalt string, iterations int) error {
+func (s *Store) initialize(passwordHash, passwordSalt, scheme string, iterations int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.Initialized {
@@ -191,12 +192,37 @@ func (s *Store) initialize(passwordHash, passwordSalt string, iterations int) er
 	s.state.Initialized = true
 	s.state.AdminPasswordHash = passwordHash
 	s.state.AdminPasswordSalt = passwordSalt
+	s.state.AdminPasswordScheme = scheme
 	s.state.AdminIterations = iterations
 	if err := s.saveLocked(); err != nil {
 		s.state.Initialized = false
 		s.state.AdminPasswordHash = ""
 		s.state.AdminPasswordSalt = ""
+		s.state.AdminPasswordScheme = ""
 		s.state.AdminIterations = 0
+		return err
+	}
+	return nil
+}
+
+// upgradePassword atomically replaces a legacy password record after a
+// successful login. A failed write rolls back memory and leaves the old
+// verifier usable, so an unwritable data directory never blocks sign-in.
+func (s *Store) upgradePassword(passwordHash, passwordSalt, scheme string, iterations int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.state.Initialized {
+		return errNotFound
+	}
+	oldHash, oldSalt := s.state.AdminPasswordHash, s.state.AdminPasswordSalt
+	oldScheme, oldIterations := s.state.AdminPasswordScheme, s.state.AdminIterations
+	s.state.AdminPasswordHash = passwordHash
+	s.state.AdminPasswordSalt = passwordSalt
+	s.state.AdminPasswordScheme = scheme
+	s.state.AdminIterations = iterations
+	if err := s.saveLocked(); err != nil {
+		s.state.AdminPasswordHash, s.state.AdminPasswordSalt = oldHash, oldSalt
+		s.state.AdminPasswordScheme, s.state.AdminIterations = oldScheme, oldIterations
 		return err
 	}
 	return nil

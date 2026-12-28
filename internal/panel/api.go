@@ -98,14 +98,13 @@ func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "password must be 10-128 characters")
 		return
 	}
-	salt, err := randomBytes(16)
+	salt, err := randomBytes(argonSaltLen)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not initialize")
 		return
 	}
-	iterations := passwordIterations
-	hash := hashPassword(req.Password, iterations, salt)
-	if err := a.store.initialize(hash, encodeSalt(salt), iterations); err != nil {
+	hash := hashPasswordArgon2id(req.Password, salt)
+	if err := a.store.initialize(hash, encodeSalt(salt), passwordSchemeArgon2id, 0); err != nil {
 		if errors.Is(err, errAlreadyInitialized) {
 			writeError(w, http.StatusConflict, "already initialized")
 		} else {
@@ -127,7 +126,7 @@ func encodeSalt(salt []byte) string {
 }
 
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
-	hash, salt, iterations, initialized := a.store.passwordRecord()
+	hash, salt, scheme, iterations, initialized := a.store.passwordRecord()
 	if !initialized {
 		writeError(w, http.StatusConflict, "setup required")
 		return
@@ -137,10 +136,29 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(req.Password) > 512 || !passwordMatches(req.Password, hash, salt, iterations) {
+	var valid bool
+	if len(req.Password) <= 512 {
+		switch scheme {
+		case passwordSchemeArgon2id:
+			valid = passwordMatchesArgon2id(req.Password, hash, salt)
+		case "", "pbkdf2-sha256":
+			valid = passwordMatches(req.Password, hash, salt, iterations)
+		}
+	}
+	if !valid {
 		time.Sleep(180 * time.Millisecond)
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
+	}
+	// Successful legacy logins are upgraded without changing the password.
+	// Best effort: if persistence fails the freshly verified old record stays.
+	if scheme != passwordSchemeArgon2id {
+		if upgradedSalt, err := randomBytes(argonSaltLen); err == nil {
+			_ = a.store.upgradePassword(
+				hashPasswordArgon2id(req.Password, upgradedSalt),
+				encodeSalt(upgradedSalt), passwordSchemeArgon2id, 0,
+			)
+		}
 	}
 	token, err := a.sessions.create()
 	if err != nil {
