@@ -173,7 +173,7 @@ func TestHandshakeAndEncryptedRecords(t *testing.T) {
 		c, hsErr := serverHandshake(serverSide, ServerHandshakeConfig{
 			ServerName:     "example.com",
 			ServerPrivate:  serverPriv,
-			AllowedClients: map[string]ed25519.PublicKey{ClientID(clientPub): clientPub},
+			AllowedClients: map[string]ed25519.PublicKey{string(clientPub): clientPub},
 		})
 		serverCh <- handshakeResult{conn: c, err: hsErr}
 	}()
@@ -238,7 +238,7 @@ func TestInvalidServerPinFailsClient(t *testing.T) {
 		defer close(serverDone)
 		_, _ = serverHandshake(serverSide, ServerHandshakeConfig{
 			ServerName: "example.com", ServerPrivate: serverPriv,
-			AllowedClients: map[string]ed25519.PublicKey{ClientID(clientPub): clientPub},
+			AllowedClients: map[string]ed25519.PublicKey{string(clientPub): clientPub},
 		})
 		_ = serverSide.Close()
 	}()

@@ -20,7 +20,8 @@ import (
 type Server struct {
 	cfg         ServerConfig
 	identity    ed25519.PrivateKey
-	allowed     map[string]ed25519.PublicKey
+	allowed     map[string]ed25519.PublicKey // client id (hex) -> public key, for outer tickets
+	allowedKeys map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
 	tickets     *ticketCache
 	cover       http.Handler
 	dialTimeout time.Duration
@@ -65,10 +66,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("lc: server identity: %w", err)
 	}
 	s := &Server{
-		cfg:      cfg,
-		identity: identity,
-		allowed:  make(map[string]ed25519.PublicKey),
-		tickets:  &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
+		cfg:         cfg,
+		identity:    identity,
+		allowed:     make(map[string]ed25519.PublicKey),
+		allowedKeys: make(map[string]ed25519.PublicKey),
+		tickets:     &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
 	}
 	for id, encoded := range cfg.Clients {
 		if rawID, decodeErr := hex.DecodeString(id); decodeErr != nil || len(rawID) != 16 {
@@ -82,6 +84,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 			return nil, fmt.Errorf("lc: client id %s does not match its public key", id)
 		}
 		s.allowed[id] = pub
+		s.allowedKeys[string(pub)] = pub
 	}
 	s.dialTimeout = 10 * time.Second
 	if cfg.DialTimeoutSec > 0 {
@@ -185,7 +188,7 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request) {
 	conn, err := serverHandshake(rw, ServerHandshakeConfig{
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
-		AllowedClients: s.allowed,
+		AllowedClients: s.allowedKeys,
 	})
 	if err != nil {
 		return
