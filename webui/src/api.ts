@@ -47,6 +47,14 @@ export const api = {
     request<import("./types").TransportUpdate>("/api/transport", {
       method: "PUT", body: JSON.stringify({ transport })
     }),
+  notifications: () => request<import("./types").NotificationsResponse>("/api/notifications"),
+  updateNotifications: (patch: import("./types").NotificationUpdate) =>
+    request<import("./types").NotificationsResponse>("/api/notifications", {
+      method: "PUT", body: JSON.stringify(patch)
+    }),
+  testNotification: () => request<import("./types").NotificationsResponse>("/api/notifications/test", {
+    method: "POST", body: "{}"
+  }),
   clients: async () => (await request<{ clients: import("./types").Client[] }>("/api/clients")).clients,
   createClient: (name: string) => request<import("./types").CreatedClient>("/api/clients", {
     method: "POST", body: JSON.stringify({ name })

@@ -30,6 +30,14 @@ type ClientRecord struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
+// NotificationSettings holds the administrator's outbound webhook choice.
+// URL is a credential-bearing value: it is persisted with the rest of the
+// control-plane secrets but is never returned unmasked by the API.
+type NotificationSettings struct {
+	Enabled bool   `json:"enabled"`
+	URL     string `json:"url,omitempty"`
+}
+
 // State is persisted as panel.json with mode 0600 inside the data directory.
 type State struct {
 	Version             int                      `json:"version"`
@@ -46,6 +54,7 @@ type State struct {
 	CertificateKeyPath  string                   `json:"certificate_key_path"`
 	IdentityPath        string                   `json:"identity_path"`
 	Clients             map[string]*ClientRecord `json:"clients"`
+	Notifications       NotificationSettings     `json:"notifications"`
 	CreatedAt           time.Time                `json:"created_at"`
 }
 
@@ -108,6 +117,20 @@ func (s *Store) setTransport(in lc.TransportConfig) (lc.TransportConfig, error) 
 		return lc.TransportConfig{}, err
 	}
 	return normalized, nil
+}
+
+// setNotifications atomically replaces the durable webhook selection. A failed
+// disk write leaves the previous in-memory value untouched.
+func (s *Store) setNotifications(in NotificationSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.state.Notifications
+	s.state.Notifications = in
+	if err := s.saveLocked(); err != nil {
+		s.state.Notifications = old
+		return err
+	}
+	return nil
 }
 
 func randomBytes(n int) ([]byte, error) {

@@ -173,6 +173,59 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persisted.locator('input[type="number"]').nth(0)).toHaveValue("3");
   await expect(persisted.locator('input[type="number"]').nth(1)).toHaveValue("500");
 
+  // Lifecycle webhook settings: write-only URL, explicit enablement, persistence
+  // and removal. No external destination is contacted by this UI scenario.
+  const notify = page.locator("section.notifications-card");
+  await expect(notify.getByRole("heading", { name: "Lifecycle webhooks" })).toBeVisible();
+  await expect(notify.locator(".soft-badge")).toHaveText("DELIVERY OFF");
+  const notifySwitch = notify.getByRole("switch", { name: "Enable webhook delivery" });
+  const notifyURL = notify.getByLabel("Webhook URL", { exact: true });
+  const notifySave = notify.getByRole("button", { name: "Save notification settings", exact: true });
+  const notifyTest = notify.getByRole("button", { name: "Send test event", exact: true });
+  await expect(notifySwitch).toHaveAttribute("aria-checked", "false");
+  await expect(notifyURL).toHaveAttribute("type", "password");
+  await expect(notify.getByText("No destination configured", { exact: true })).toBeVisible();
+  await expect(notifySave).toBeDisabled();
+  await expect(notifyTest).toBeDisabled();
+
+  await notifySwitch.click();
+  await expect(notifySwitch).toHaveAttribute("aria-checked", "true");
+  await expect(notify.getByText("Unsaved notification changes", { exact: true })).toBeVisible();
+  await notifyURL.fill("http://insecure.example.test/hook");
+  await notifySave.click();
+  await expect(notify.getByRole("alert")).toContainText("Enter an HTTPS webhook URL");
+  await expect(notify.locator(".soft-badge")).toHaveText("DELIVERY OFF");
+
+  const webhookToken = "e2e-secret-token-987654";
+  await notifyURL.fill(`https://hooks.example.test/services/e2e?token=${webhookToken}`);
+  await notifySave.click();
+  await expect(notify.getByRole("status")).toContainText("Notification settings saved.");
+  await expect(notify.locator(".soft-badge")).toHaveText("DELIVERY ENABLED");
+  await expect(notify.locator(".notify-endpoint")).toHaveText("https://hooks.example.test/…");
+  await expect(notifyURL).toHaveValue("");
+  await expect(notifyURL).toHaveAttribute("placeholder", "Leave blank to keep the stored URL");
+  await expect(notify).not.toContainText(webhookToken);
+  await expect(notify.getByRole("button", { name: "Send test event", exact: true })).toBeEnabled();
+  await expect(notify.getByRole("button", { name: "Remove URL", exact: true })).toBeVisible();
+
+  await page.reload();
+  const persistedNotify = page.locator("section.notifications-card");
+  await expect(persistedNotify.getByRole("heading", { name: "Lifecycle webhooks" })).toBeVisible();
+  await expect(persistedNotify.locator(".soft-badge")).toHaveText("DELIVERY ENABLED");
+  await expect(persistedNotify.locator(".notify-endpoint")).toHaveText("https://hooks.example.test/…");
+  await expect(persistedNotify.getByLabel("Webhook URL", { exact: true })).toHaveValue("");
+  await expect(persistedNotify).not.toContainText(webhookToken);
+  await persistedNotify.getByRole("switch", { name: "Enable webhook delivery" }).click();
+  await expect(persistedNotify.getByRole("button", { name: "Send test event", exact: true })).toBeDisabled();
+  await persistedNotify.getByRole("button", { name: "Save notification settings", exact: true }).click();
+  await expect(persistedNotify.getByRole("status")).toContainText("Notification settings saved.");
+  await expect(persistedNotify.locator(".soft-badge")).toHaveText("DELIVERY OFF");
+  await expect(persistedNotify.locator(".notify-endpoint")).toHaveText("https://hooks.example.test/…");
+  await persistedNotify.getByRole("button", { name: "Remove URL", exact: true }).click();
+  await expect(persistedNotify.getByRole("status")).toContainText("Webhook destination removed and delivery disabled.");
+  await expect(persistedNotify.getByText("No destination configured", { exact: true })).toBeVisible();
+  await expect(persistedNotify.getByRole("button", { name: "Send test event", exact: true })).toBeDisabled();
+
   // Onboarding page and clipboard command.
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Three steps to private access." })).toBeVisible();

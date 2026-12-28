@@ -32,6 +32,7 @@ func newTestAPI(t *testing.T, dir string) *testAPI {
 	}
 	api := &testAPI{t: t, srv: httptest.NewServer(app.PanelHandler()), app: app, http: &http.Client{}}
 	t.Cleanup(api.srv.Close)
+	t.Cleanup(api.app.Close)
 	return api
 }
 

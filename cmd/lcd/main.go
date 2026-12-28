@@ -53,6 +53,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("lcd: startup failed: %v", err)
 	}
+	defer app.Close()
 	relayServer := &http.Server{
 		Addr:              app.RelayListen(),
 		Handler:           app.RelayHandler(),

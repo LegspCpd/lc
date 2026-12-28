@@ -68,6 +68,15 @@ LC-1 线协议，也不把当前回环明文 HTTP 管理面变成远程 HTTPS �
 状态或 systemd unit，也不会自动重启服务；自更新不等于供应链签名验证或断电
 事务，边界与实测范围见下文。
 
+`v2.8.0` 为 Web 控制台增加**默认关闭**的外发生命周期通知：管理员可在面板保存
+一个仅写不可回的 HTTPS Webhook URL，选择启用、停用、替换或移除，并发送测试
+事件。客户端创建、实际变更、轮换、删除和传输设置成功更新后，控制面把不含
+密钥或流路径的 JSON 事件放入有界队列异步投递；通知失败不阻断管理操作。
+出站连接重新解析并只连接公网地址、不继承代理、不跟随重定向，失败按有界退避
+重试。它是单接收端、非阻塞、非事务性的运维通知，不是双向聊天机器人、签名
+Webhook 或零丢失事件总线；接口、负载、限制与验证方式见
+[docs/DASHBOARD.md](docs/DASHBOARD.md)。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
@@ -91,7 +100,7 @@ lc update
 
 ```sh
 # 重装或回退到指定正式标签；这会校验、替换两个二进制
-lc update -version v2.7.0 -force
+lc update -version v2.8.0 -force
 
 # 安装器使用了非默认目录时，显式指定二进制所在目录
 lc update -bin-dir /opt/lc/bin
@@ -121,8 +130,9 @@ lc update -bin-dir /opt/lc/bin
 只读、权限不足、GitHub API 限流或网络失败都会报错。SHA-256 摘要与归档来自
 同一 Release，未使用独立的离线签名密钥或 TUF 更新元数据，因此不能抵御仓库
 或发布账号被攻陷后同时替换两者的情形。当前没有后台自动检查、自动更新、
-更新通知或自动服务重启；这些限制不影响它在正常运行条件下拒绝摘要不符的
-下载并恢复已覆盖的文件。
+更新通知或自动服务重启；`v2.8.0` 的外发 Webhook 只订阅面板生命周期事件，
+不参与更新判定，也不代表安装器已在后台自动更新。这些限制不影响它在正常运行
+条件下拒绝摘要不符的下载并恢复已覆盖的文件。
 
 自动测试在 `internal/selfupdate` 的本地 HTTP 回环测试服务上验证版本比较、
 只检查不落盘、摘要篡改拒绝、候选失败不改动、正常替换与权限保留，以及第二个
@@ -130,14 +140,14 @@ lc update -bin-dir /opt/lc/bin
 GitHub Actions 的一次性 Linux amd64 runner 上验收；Android 只交叉编译和静态
 校验，未在设备上执行更新。
 
-## Web 控制台（v2.7.0）
+## Web 控制台（v2.8.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（固定 `v2.7.0`，或省略版本以获取最新正式版）：
+先安装包含 Web 控制台的版本（固定 `v2.8.0`，或省略版本以获取最新正式版）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.7.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.8.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -190,6 +200,10 @@ lc client --config ./client.json
 - 面板不提供自动 TLS 续期、多管理员/RBAC、公网 HTTPS、审计日志导出或持久化
   流量账本。默认自签证书适合预览/私有客户端；正式站点请使用受信证书并限制
   面板访问。
+- “生命周期通知”默认关闭。Webhook URL 可能内含第三方令牌，保存后只显示
+  `https://主机/…`，不再返回完整路径或查询串；该 URL 随 `panel.json` 以
+  `0600` 保护，但没有独立加密。通知只记录操作元数据，不保证远端收到、不重放
+  历史、不发送管理员登录事件，也没有事件签名；不要把接收端当作审计系统。
 - 这仍然是独立 LC-1 协议。新增的载体和指纹改变外层形状，但不会把节点变成
   Xray/REALITY、Shadowsocks、Trojan、AnyTLS 或 Hysteria 的原生实现，也不保证
   穿透特定网络。切换后旧客户端不会自动迁移：在“传输与指纹”保存设置，给客户端
@@ -223,8 +237,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.7.0 或 2.7.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.7.0 sh
+# 固定版本；版本号可以写 v2.8.0 或 2.8.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.8.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -311,7 +325,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.7.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.8.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -469,8 +483,8 @@ go build -trimpath -o lc ./cmd/lc
    构建；Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试；另一作业执行
    gofmt、`-race`、安装/部署/打包脚本的 shell 语法检查以及 Playwright 测试文件的
    `node --check`。测试覆盖真实 TLS 1.3 上的四种载体、六种指纹、SOCKS5 TCP/UDP、
-   记录加长与 CHAFF、面板持久化和传输设置。记录层微基准仅作回归观测，不是吞吐
-   或抗审查证明。
+记录加长与 CHAFF、面板持久化和传输设置，以及 Webhook 出站防护、重试、凭证
+不回显和生命周期事件。记录层微基准仅作回归观测，不是吞吐或抗审查证明。
 2. **Build**（`build.yml`）：在 push 到 `main`、推送标签或手动触发时，逐一交叉编译
    17 个 GOOS/GOARCH 组合并上传 `release-<goos>-<goarch>` 构建产物。13 个 Linux
    目标（`amd64`、`arm64`、`386`、`arm`、`loong64`、`mips`、`mipsle`、`mips64`、
@@ -484,8 +498,9 @@ go build -trimpath -o lc ./cmd/lc
    34 个二进制并打包为 17 个 `.tar.gz`、17 个独立 `.sha256` 和 `SHA256SUMS`。
    `browser-e2e` 在 Ubuntu 24.04 上通过安装器部署**默认** `/etc/lc`、`/etc/systemd/system/lc.service`
    和 `127.0.0.1:2095`，用真实 Chromium 验收管理员初始化、客户端生命周期、
-   ZIP bundle、安全头、传输设置持久化、退出/错误密码及前端异常监控；测试后
-   清理服务、账户、unit 与数据。该作业只验证默认端口的本机浏览器流程，不把
+   ZIP bundle、安全头、传输设置持久化、通知开关与只写 URL 的刷新持久化、退出/
+   错误密码及前端异常监控；测试后清理服务、账户、unit 与数据。浏览器场景不会
+   向外部 Webhook 投递真实事件。该作业只验证默认端口的本机浏览器流程，不把
    浏览器当成分组密码或数据面正确性的测试器。
 4. 只有 `v*` 标签且 staging、浏览器验收均成功，`publish` 才创建或更新 Release，
    发布 17 个归档、17 个独立校验文件和 `SHA256SUMS`，并提供 `install.sh` 源码
@@ -499,8 +514,8 @@ go build -trimpath -o lc ./cmd/lc
 验证仍需在对应设备或 Termux 环境完成。
 
 ```sh
-git tag v2.7.0
-git push origin v2.7.0
+git tag v2.8.0
+git push origin v2.8.0
 ```
 
 ## 许可证

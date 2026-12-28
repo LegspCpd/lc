@@ -63,4 +63,27 @@ export interface CreatedClient {
   private_key_seed: string;
 }
 
+export interface NotificationStatus {
+  enabled: boolean;
+  configured: boolean;
+  endpoint?: string;
+  queued: number;
+  delivered: number;
+  failed: number;
+  dropped: number;
+  last_attempt_at?: string;
+  last_success_at?: string;
+  last_error?: string;
+}
+
+export interface NotificationsResponse {
+  notifications: NotificationStatus;
+}
+
+export interface NotificationUpdate {
+  enabled?: boolean;
+  url?: string;
+  clear_url?: true;
+}
+
 export type Locale = "en" | "zh";

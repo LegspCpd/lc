@@ -313,6 +313,7 @@ func (a *App) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not activate client")
 		return
 	}
+	a.notify.Emit("client.created", map[string]string{"id": rec.ID, "name": rec.Name})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"client":           a.dto(rec),
 		"private_key_seed": rec.PrivateKeySeed,
@@ -371,6 +372,22 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not apply client update")
 		return
 	}
+	changed := ""
+	if before.Name != updated.Name {
+		changed = "name"
+	}
+	if before.Enabled != updated.Enabled {
+		if changed != "" {
+			changed += ","
+		}
+		changed += "enabled"
+	}
+	if changed != "" {
+		a.notify.Emit("client.updated", map[string]string{
+			"id": updated.ID, "name": updated.Name,
+			"enabled": fmt.Sprintf("%t", updated.Enabled), "changed": changed,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"client": a.dto(updated)})
 }
 
@@ -392,6 +409,7 @@ func (a *App) handleDeleteClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not apply revocation")
 		return
 	}
+	a.notify.Emit("client.deleted", map[string]string{"id": removed.ID, "name": removed.Name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -424,6 +442,9 @@ func (a *App) handleRotateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not apply rotation")
 		return
 	}
+	a.notify.Emit("client.rotated", map[string]string{
+		"id": updated.ID, "previous_id": id, "name": updated.Name,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"client":           a.dto(updated),
 		"private_key_seed": updated.PrivateKeySeed,

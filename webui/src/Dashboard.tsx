@@ -9,6 +9,7 @@ import {
   IconRefresh, IconServer, IconShield, IconUsers, LogoMark
 } from "./icons";
 import { ClientsPage } from "./Clients";
+import { NotificationsPanel } from "./NotificationsPanel";
 import { MODE_LABELS, TransportPanel } from "./TransportPanel";
 
 export type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -207,6 +208,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
         } : current)}
         onUnauthorized={onUnauthorized}
       />
+      <NotificationsPanel locale={locale} t={t} onUnauthorized={onUnauthorized} />
       <section className="runtime-strip">
         <div><span>{t("runtimeTitle")}</span><strong>{formatDuration(uptime, locale)}</strong><small>{t("runtimeUptime")}</small></div>
         <div><span>VERSION</span><strong>{data.version}</strong><small>{t("runtimeVersion")}</small></div>

@@ -1,0 +1,259 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestValidateEndpoint(t *testing.T) {
+	valid := map[string]string{
+		"https://hooks.example.com/services/abc?token=secret": "https://hooks.example.com/services/abc?token=secret",
+		"https://hooks.example.com:8443/hook":                 "https://hooks.example.com:8443/hook",
+		"https://93.184.216.34/v1/events":                     "https://93.184.216.34/v1/events",
+		"https://[2606:2800:220:1:248:1893:25c8:1946]/hook":   "https://[2606:2800:220:1:248:1893:25c8:1946]/hook",
+	}
+	for input, want := range valid {
+		got, err := ValidateEndpoint(input)
+		if err != nil || got != want {
+			t.Errorf("ValidateEndpoint(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	invalid := []string{
+		"",
+		"plain-text",
+		"http://hooks.example.com/hook",
+		"ftp://hooks.example.com/hook",
+		"https://",
+		"https://user:pass@hooks.example.com/hook",
+		"https://hooks.example.com/hook#fragment",
+		"https://hooks.example.com/hook\r\nX-Injected: yes",
+		"https://localhost/hook",
+		"https://foo.localhost/hook",
+		"https://127.0.0.1/hook",
+		"https://10.2.3.4/hook",
+		"https://169.254.169.254/latest/meta-data",
+		"https://[::1]/hook",
+		"https://[fe80::1]/hook",
+		"https://100.64.0.1/hook",
+		"https://192.0.2.10/hook",
+		"https://198.18.0.1/hook",
+		"https://[2001:db8::1]/hook",
+		"https://hooks_example.com/hook",
+		"https://-bad.example.com/hook",
+		"https://hooks.example.com:0/hook",
+		"https://hooks.example.com:99999/hook",
+		"https://hooks.example.com:/hook",
+	}
+	for _, input := range invalid {
+		if got, err := ValidateEndpoint(input); err == nil {
+			t.Errorf("ValidateEndpoint(%q) unexpectedly accepted as %q", input, got)
+		}
+	}
+}
+
+func TestGuardedDialerPinsPublicAnswersAndRejectsPrivate(t *testing.T) {
+	lookedUp := ""
+	dialed := []string{}
+	guard := &guardedDialer{
+		lookup: func(_ context.Context, host string) ([]net.IPAddr, error) {
+			lookedUp = host
+			return []net.IPAddr{
+				{IP: net.ParseIP("127.0.0.1")},
+				{IP: net.ParseIP("10.0.0.8")},
+				{IP: net.ParseIP("169.254.169.254")},
+				{IP: net.ParseIP("::1")},
+				{IP: net.ParseIP("2606:2800:220:1:248:1893:25c8:1946")},
+				{IP: net.ParseIP("93.184.216.34")},
+			}, nil
+		},
+		dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialed = append(dialed, address)
+			return nil, errors.New("synthetic dial failure")
+		},
+	}
+	if _, err := guard.DialContext(context.Background(), "tcp", "hooks.example.com:443"); err == nil {
+		t.Fatal("all-failing synthetic dial unexpectedly succeeded")
+	}
+	if lookedUp != "hooks.example.com" {
+		t.Fatalf("looked up %q", lookedUp)
+	}
+	want := []string{"[2606:2800:220:1:248:1893:25c8:1946]:443", "93.184.216.34:443"}
+	if !reflect.DeepEqual(dialed, want) {
+		t.Fatalf("dialed addresses %v, want only public pinned answers %v", dialed, want)
+	}
+
+	called := false
+	guard.lookup = func(context.Context, string) ([]net.IPAddr, error) {
+		called = true
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	for _, address := range []string{"127.0.0.1:443", "10.1.2.3:443", "[::ffff:192.168.1.1]:443", "[::1]:443"} {
+		if _, err := guard.DialContext(context.Background(), "tcp", address); err == nil {
+			t.Fatalf("private literal %s was accepted", address)
+		}
+	}
+	if called {
+		t.Fatal("IP literals should not be delegated to DNS")
+	}
+	if _, err := guard.DialContext(context.Background(), "udp", "hooks.example.com:443"); err == nil {
+		t.Fatal("non-TCP network was accepted")
+	}
+}
+
+type seenRequest struct {
+	header http.Header
+	body   []byte
+}
+
+func waitStatus(t *testing.T, d *Dispatcher, ready func(Status) bool) Status {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		status := d.Status()
+		if ready(status) {
+			return status
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("notification status did not converge: %+v", status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestDispatcherPostsJSONAndRetriesTransientFailure(t *testing.T) {
+	var hits atomic.Int32
+	seen := make(chan seenRequest, 4)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen <- seenRequest{header: r.Header.Clone(), body: body}
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	secretURL := server.URL + "/services/hook?token=top-secret-webhook-token"
+	d := newWithClient(server.Client(), []time.Duration{time.Millisecond})
+	defer d.Close()
+	d.Configure(Config{Enabled: true, URL: secretURL})
+
+	if !d.Emit("client.created", map[string]string{"client_id": "lc_client_123", "client_name": "E2E laptop"}) {
+		t.Fatal("enabled dispatcher did not queue the event")
+	}
+	status := waitStatus(t, d, func(s Status) bool { return s.Delivered == 1 })
+	if status.Failed != 0 || status.Queued != 1 || status.Dropped != 0 {
+		t.Fatalf("unexpected counters: %+v", status)
+	}
+	if status.LastAttemptAt == nil || status.LastSuccessAt == nil || status.LastError != "" {
+		t.Fatalf("unexpected delivery detail: %+v", status)
+	}
+	if status.Endpoint != server.URL+"/…" || strings.Contains(status.Endpoint, "top-secret") {
+		t.Fatalf("status leaked or mislabeled endpoint: %q", status.Endpoint)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("attempts = %d, want 2", got)
+	}
+	first, second := <-seen, <-seen
+	for i, req := range []seenRequest{first, second} {
+		if req.header.Get("Content-Type") != "application/json" || req.header.Get("User-Agent") != "lc-relay-webhook/1" {
+			t.Fatalf("attempt %d headers = %v", i+1, req.header)
+		}
+		if strings.Contains(string(req.body), "top-secret") {
+			t.Fatal("webhook URL token leaked into request body")
+		}
+	}
+	var envelope Envelope
+	if err := json.Unmarshal(second.body, &envelope); err != nil {
+		t.Fatalf("decode webhook: %v (%s)", err, second.body)
+	}
+	if envelope.ID == "" || !strings.HasPrefix(envelope.ID, "evt_") || envelope.Type != "client.created" || envelope.CreatedAt.IsZero() {
+		t.Fatalf("unexpected envelope: %+v", envelope)
+	}
+	if !reflect.DeepEqual(envelope.Data, map[string]string{"client_id": "lc_client_123", "client_name": "E2E laptop"}) {
+		t.Fatalf("unexpected data: %v", envelope.Data)
+	}
+
+	d.Configure(Config{Enabled: false, URL: secretURL})
+	if d.Emit("client.deleted", nil) {
+		t.Fatal("disabled dispatcher accepted an event")
+	}
+	if got := d.Status().Queued; got != 1 {
+		t.Fatalf("disabled emission changed queued count to %d", got)
+	}
+}
+
+func TestDispatcherRefusesRedirectsAndSanitizesErrors(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, "/must-not-follow", http.StatusFound)
+	}))
+	defer server.Close()
+	secretURL := server.URL + "/hook?token=redirect-secret-token"
+	d := newWithClient(server.Client(), []time.Duration{10 * time.Millisecond, 10 * time.Millisecond})
+	defer d.Close()
+	d.Configure(Config{Enabled: true, URL: secretURL})
+	if !d.Emit("notification.test", map[string]string{"message": "test"}) {
+		t.Fatal("event was not queued")
+	}
+	status := waitStatus(t, d, func(s Status) bool { return s.Failed == 1 })
+	if status.Delivered != 0 || status.LastError != "HTTP 302" || hits.Load() != 1 {
+		t.Fatalf("redirect was followed or wrongly counted: hits=%d status=%+v", hits.Load(), status)
+	}
+	if strings.Contains(status.LastError, "secret") || strings.Contains(status.Endpoint, "secret") {
+		t.Fatalf("error or endpoint leaked URL secret: %+v", status)
+	}
+}
+
+func TestDispatcherStopsAfterFinalTransientFailure(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	d := newWithClient(server.Client(), []time.Duration{time.Millisecond, time.Millisecond})
+	defer d.Close()
+	d.Configure(Config{Enabled: true, URL: server.URL + "/hook?token=must-not-leak"})
+	if !d.Emit("client.updated", map[string]string{"client_id": "lc_client_123"}) {
+		t.Fatal("event was not queued")
+	}
+	status := waitStatus(t, d, func(s Status) bool { return s.Failed == 1 })
+	if status.Delivered != 0 || status.Queued != 1 || status.Dropped != 0 || hits.Load() != 3 {
+		t.Fatalf("unexpected retry outcome: hits=%d status=%+v", hits.Load(), status)
+	}
+	if status.LastError != "HTTP 503" || status.LastSuccessAt != nil ||
+		strings.Contains(status.LastError, "must-not-leak") || strings.Contains(status.Endpoint, "must-not-leak") {
+		t.Fatalf("unexpected failed status: %+v", status)
+	}
+}
+
+func TestNotificationDialerRejectsSpecialPurposeAddresses(t *testing.T) {
+	for _, raw := range []string{
+		"0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.1.1",
+		"192.0.2.1", "198.18.0.1", "224.0.0.1", "255.255.255.255",
+		"::", "::1", "::ffff:127.0.0.1", "64:ff9b::1", "100::1",
+		"2001::1", "2001:db8::1", "2002::1", "2620:4f:8000::1",
+		"3fff::1", "5f00::1", "fc00::1", "fe80::1", "fec0::1", "ff02::1",
+	} {
+		if isPublicIP(net.ParseIP(raw)) {
+			t.Errorf("special-purpose address %s passed the webhook dial guard", raw)
+		}
+	}
+	for _, raw := range []string{"1.1.1.1", "93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"} {
+		if !isPublicIP(net.ParseIP(raw)) {
+			t.Errorf("public address %s was rejected by the webhook dial guard", raw)
+		}
+	}
+}

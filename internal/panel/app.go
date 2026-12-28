@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/LegspCpd/lc/internal/lc"
+	"github.com/LegspCpd/lc/internal/notify"
 	"github.com/LegspCpd/lc/webui"
 )
 
@@ -23,6 +24,18 @@ type App struct {
 	tlsConfig   *tls.Config
 	mux         http.Handler
 	transportMu sync.Mutex
+	notifyMu    sync.Mutex
+	notify      eventNotifier
+}
+
+// eventNotifier is the small boundary between the dashboard lifecycle and
+// outbound delivery. Production uses notify.Dispatcher; API tests substitute a
+// recorder so they never depend on an external network destination.
+type eventNotifier interface {
+	Configure(notify.Config)
+	Emit(string, map[string]string) bool
+	Status() notify.Status
+	Close()
 }
 
 func newApp(store *Store, relay *lc.Server, opts Options) *App {
@@ -31,11 +44,22 @@ func newApp(store *Store, relay *lc.Server, opts Options) *App {
 		relay:     relay,
 		sessions:  newSessionManager(),
 		traffic:   newTrafficTracker(),
+		notify:    notify.New(),
 		opts:      opts,
 		startedAt: time.Now().UTC(),
 	}
+	settings := store.snapshot().Notifications
+	a.notify.Configure(notify.Config{Enabled: settings.Enabled, URL: settings.URL})
 	a.mux = a.routes()
 	return a
+}
+
+// Close stops background notification delivery. It does not alter persisted
+// settings or relay state and is safe to call during process shutdown.
+func (a *App) Close() {
+	if a.notify != nil {
+		a.notify.Close()
+	}
 }
 
 // PanelHandler serves the admin UI and /api endpoints.
@@ -59,6 +83,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
 	mux.HandleFunc("GET /api/overview", a.auth(a.handleOverview))
 	mux.HandleFunc("PUT /api/transport", a.auth(a.handleUpdateTransport))
+	mux.HandleFunc("GET /api/notifications", a.auth(a.handleGetNotifications))
+	mux.HandleFunc("PUT /api/notifications", a.auth(a.handleUpdateNotifications))
+	mux.HandleFunc("POST /api/notifications/test", a.auth(a.handleTestNotification))
 	mux.HandleFunc("GET /api/clients", a.auth(a.handleListClients))
 	mux.HandleFunc("POST /api/clients", a.auth(a.handleCreateClient))
 	mux.HandleFunc("PATCH /api/clients/{id}", a.auth(a.handleUpdateClient))

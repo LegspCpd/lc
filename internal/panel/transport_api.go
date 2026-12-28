@@ -39,6 +39,12 @@ func (a *App) handleUpdateTransport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("apply transport: %v", err))
 		return
 	}
+	a.notify.Emit("transport.updated", map[string]string{
+		"mode":           updated.Mode,
+		"fingerprint":    updated.Fingerprint,
+		"padding_blocks": fmt.Sprintf("%d", updated.PaddingBlocks),
+		"idle_cover_ms":  fmt.Sprintf("%d", updated.IdleCoverMS),
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"transport":       updated,
 		"transport_usage": a.relay.TransportUsage(),
