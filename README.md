@@ -61,19 +61,83 @@ Upgrade），以及 `golang`、`chrome`、`firefox`、`safari`、`edge`、`ios`
 LC-1 线协议，也不把当前回环明文 HTTP 管理面变成远程 HTTPS 服务；远程访问仍应
 经 SSH 隧道或等价的可信加密通道。
 
+`v2.7.0` 增加面向 Linux/Android 发布档的 `lc update` 自更新命令：按当前
+架构从公开 GitHub Release 下载归档及其 SHA-256 摘要，核对摘要后在安装目录内
+暂存、解包并运行候选版本探针，再以保留权限的逐文件重命名替换 `lc`、`lcd`。
+替换阶段遇错会从私有备份恢复已替换文件。它不修改配置、身份、证书、管理员
+状态或 systemd unit，也不会自动重启服务；自更新不等于供应链签名验证或断电
+事务，边界与实测范围见下文。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.6.0）
+## 自动更新（v2.7.0）
+
+`lc update` 默认读取 `LegspCpd/lc` 的 `latest` 正式 Release，以运行中 `lc`
+的编译版本与语义版本比较；预发布版不会被当作稳定更新。`-check` 只查询元数据，
+不下载归档、不改任何文件：
+
+```sh
+lc update -check
+lc update
+```
+
+安装到 `/usr/local/bin` 等系统目录时，需要对安装目录及其中 `lc`、`lcd` 有写权限；
+例如用 `sudo lc update`。安装到用户目录时使用安装用户运行即可。更新器不会调用
+`sudo`、写 systemd 或自行提权。成功后需要手动重启正在运行的 `lcd` 服务，例如
+`sudo systemctl restart lc`；已启动的旧进程不会因文件替换自动换代码。
+
+```sh
+# 重装或回退到指定正式标签；这会校验、替换两个二进制
+lc update -version v2.7.0 -force
+
+# 安装器使用了非默认目录时，显式指定二进制所在目录
+lc update -bin-dir /opt/lc/bin
+```
+
+更新流程与约束：
+
+1. 从 GitHub Releases API 读取标签和资产列表，只接受 `vMAJOR.MINOR.PATCH`
+   与可选预发布后缀；普通升级只选比当前版本更新的正式版。归档与摘要名由
+   `linux` 或 `android` 加当前 Go 架构严格确定，下载链接必须为 HTTPS
+   （仅回环测试允许 HTTP）。
+2. 元数据、摘要、归档、单个二进制和解包总量分别受 4、0.064、160、96、256 MiB
+   上限约束；归档最多 64 项。只从与目标归档根目录及名称完全匹配的普通文件
+   成员中提取 `lc` 和 `lcd`；其他成员被忽略且不解包，目标成员重复、不是
+   普通文件，或任何成员路径穿越时拒绝整个归档。
+3. 校验下载归档的 SHA-256 必须与 Release 中同名 `.sha256` 一致；不一致时在
+   暂存目录阶段就拒绝。随后分别运行候选 `lc version` 与 `lcd -version`，核对
+   输出含目标标签，单次探针超时 15 秒，失败不触碰已安装文件。
+4. 在同一安装目录创建仅当前用户可访问的暂存目录，复制两个旧二进制作回滚备份，
+   并保留原权限的可执行位。先在进程内验证并准备候选，再用重命名逐文件替换。
+   任一替换出错时，按相反顺序从备份恢复该阶段涉及的每个文件；只有全部恢复成功
+   才报告 `previous binaries were restored`。若回滚本身失败，会返回组合错误并
+   非零退出，不能把它当成安全回退。成功后清除暂存/备份，不更改数据目录。
+
+这不是组原子事务：两个文件是先后替换的；进程被强杀、主机掉电或文件系统损坏
+不保证自动恢复，也没有跨重启的回滚日志。内核或文件系统拒绝重命名、安装目录
+只读、权限不足、GitHub API 限流或网络失败都会报错。SHA-256 摘要与归档来自
+同一 Release，未使用独立的离线签名密钥或 TUF 更新元数据，因此不能抵御仓库
+或发布账号被攻陷后同时替换两者的情形。当前没有后台自动检查、自动更新、
+更新通知或自动服务重启；这些限制不影响它在正常运行条件下拒绝摘要不符的
+下载并恢复已覆盖的文件。
+
+自动测试在 `internal/selfupdate` 的本地 HTTP 回环测试服务上验证版本比较、
+只检查不落盘、摘要篡改拒绝、候选失败不改动、正常替换与权限保留，以及第二个
+文件替换失败后的双文件回滚。真实公开 Release 的安装证书、下载与更新行为只在
+GitHub Actions 的一次性 Linux amd64 runner 上验收；Android 只交叉编译和静态
+校验，未在设备上执行更新。
+
+## Web 控制台（v2.7.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（固定 `v2.6.0`，或省略版本以获取最新正式版）：
+先安装包含 Web 控制台的版本（固定 `v2.7.0`，或省略版本以获取最新正式版）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.6.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.7.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -159,8 +223,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.6.0 或 2.6.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.6.0 sh
+# 固定版本；版本号可以写 v2.7.0 或 2.7.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.7.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -247,7 +311,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.6.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.7.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -435,8 +499,8 @@ go build -trimpath -o lc ./cmd/lc
 验证仍需在对应设备或 Termux 环境完成。
 
 ```sh
-git tag v2.6.0
-git push origin v2.6.0
+git tag v2.7.0
+git push origin v2.7.0
 ```
 
 ## 许可证

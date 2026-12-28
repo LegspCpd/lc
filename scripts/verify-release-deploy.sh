@@ -17,6 +17,7 @@ unit=/etc/systemd/system/$service.service
 relay_port=25443
 panel_port=23095
 health_url="http://127.0.0.1:${panel_port}/api/health"
+update_tmp=
 
 remove_install() {
   systemctl disable --now "$service.service" >/dev/null 2>&1 || true
@@ -37,6 +38,7 @@ finish() {
     systemctl status "$service.service" --no-pager >&2 || true
   fi
   remove_install
+  if [ -n "$update_tmp" ]; then rm -rf "$update_tmp" || true; fi
   exit "$rc"
 }
 
@@ -79,4 +81,25 @@ test "$(state_hash)" = "$state_before"
 "$bin/lc" version | grep -F "lc $LC_VERSION"
 "$bin/lcd" -version | grep -F "lcd $LC_VERSION"
 
-echo "Verified published $LC_VERSION: pinned binaries, first install, systemd startup, loopback auth boundary, health and idempotent redeploy."
+# Exercise the public update metadata and transactional replacement on the
+# published Linux binary. Seed an isolated directory with an older public
+# release, then let this release refresh both binaries from its own Release.
+update_tmp=$(mktemp -d /tmp/lc-self-update-smoke.XXXXXX)
+seed_dir="$update_tmp/bin"
+seed_tag=v2.6.0
+LC_VERSION="$seed_tag" LC_ARCH=amd64 LC_INSTALL_DIR="$seed_dir" sh scripts/install.sh
+"$seed_dir/lc" version | grep -F "lc $seed_tag"
+"$seed_dir/lcd" -version | grep -F "lcd $seed_tag"
+case "$LC_VERSION" in
+  *-*) ;; # A prerelease is not the latest stable channel.
+  *) "$bin/lc" update -check | grep -F "lc is up to date ($LC_VERSION; checked $LC_VERSION)" ;;
+esac
+"$bin/lc" update -version "$LC_VERSION" -force -bin-dir "$seed_dir" | grep -F "updated lc and lcd to $LC_VERSION"
+"$seed_dir/lc" version | grep -F "lc $LC_VERSION"
+"$seed_dir/lcd" -version | grep -F "lcd $LC_VERSION"
+if find "$seed_dir" -maxdepth 1 -name '.lc-*' -print -quit | grep -q .; then
+  echo "verify-release-deploy: self-update left staging or rollback files" >&2
+  exit 1
+fi
+
+echo "Verified published $LC_VERSION: pinned binaries, first install, systemd startup, loopback auth boundary, health, idempotent redeploy and public-release self-update."
