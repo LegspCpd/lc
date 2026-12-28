@@ -1,0 +1,42 @@
+export interface Traffic {
+  online: number;
+  rx_bytes: number;
+  tx_bytes: number;
+  last_seen?: string;
+}
+
+export interface Overview {
+  product: string;
+  version: string;
+  commit: string;
+  build_date?: string;
+  started_at: string;
+  uptime_seconds: number;
+  host: string;
+  listen: string;
+  stream_path: string;
+  server_public_key: string;
+  certificate_fingerprint: string;
+  traffic: Traffic;
+  clients_total: number;
+  clients_enabled: number;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  public_key: string;
+  enabled: boolean;
+  created_at: string;
+  online: number;
+  rx_bytes: number;
+  tx_bytes: number;
+  last_seen?: string;
+}
+
+export interface CreatedClient {
+  client: Client;
+  private_key_seed: string;
+}
+
+export type Locale = "en" | "zh";

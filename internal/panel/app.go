@@ -1,0 +1,104 @@
+package panel
+
+import (
+	"crypto/tls"
+	"net/http"
+	"time"
+
+	"github.com/LegspCpd/lc/internal/lc"
+	"github.com/LegspCpd/lc/webui"
+)
+
+// App is the management plane plus the in-process relay's runtime dependencies.
+type App struct {
+	store     *Store
+	relay     *lc.Server
+	sessions  *sessionManager
+	traffic   *trafficTracker
+	opts      Options
+	startedAt time.Time
+	certPath  string
+	keyPath   string
+	tlsConfig *tls.Config
+	mux       http.Handler
+}
+
+func newApp(store *Store, relay *lc.Server, opts Options) *App {
+	a := &App{
+		store:     store,
+		relay:     relay,
+		sessions:  newSessionManager(),
+		traffic:   newTrafficTracker(),
+		opts:      opts,
+		startedAt: time.Now().UTC(),
+	}
+	a.mux = a.routes()
+	return a
+}
+
+// PanelHandler serves the admin UI and /api endpoints.
+func (a *App) PanelHandler() http.Handler { return a.mux }
+
+// RelayHandler serves the TLS relay endpoint and its cover responses.
+func (a *App) RelayHandler() http.Handler { return a.relay.Handler() }
+
+// TLSConfig returns a defensive copy of the relay TLS configuration.
+func (a *App) TLSConfig() *tls.Config { return a.tlsConfig.Clone() }
+
+// RelayListen returns the persisted public relay listen address.
+func (a *App) RelayListen() string { return a.store.snapshot().Listen }
+
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", a.handleHealth)
+	mux.HandleFunc("GET /api/auth/status", a.handleAuthStatus)
+	mux.HandleFunc("POST /api/setup", a.handleSetup)
+	mux.HandleFunc("POST /api/auth/login", a.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
+	mux.HandleFunc("GET /api/overview", a.auth(a.handleOverview))
+	mux.HandleFunc("GET /api/clients", a.auth(a.handleListClients))
+	mux.HandleFunc("POST /api/clients", a.auth(a.handleCreateClient))
+	mux.HandleFunc("PATCH /api/clients/{id}", a.auth(a.handleUpdateClient))
+	mux.HandleFunc("DELETE /api/clients/{id}", a.auth(a.handleDeleteClient))
+	mux.HandleFunc("POST /api/clients/{id}/rotate", a.auth(a.handleRotateClient))
+	mux.HandleFunc("GET /api/clients/{id}/bundle", a.auth(a.handleBundle))
+	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "endpoint not found")
+	}))
+	mux.Handle("/", webui.Handler())
+	return a.securityHeaders(a.requireJSONHeader(mux))
+}
+
+func (a *App) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if len(r.URL.Path) >= 5 && r.URL.Path[:5] == "/api/" {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireJSONHeader provides a simple same-origin CSRF boundary in addition to
+// the SameSite=Strict session cookie. Browsers cannot add a custom header to a
+// cross-site form or a simple cross-origin request without CORS approval.
+func (a *App) requireJSONHeader(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get(csrfHeaderName) != csrfHeaderValue {
+			writeError(w, http.StatusForbidden, "missing same-origin request marker")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

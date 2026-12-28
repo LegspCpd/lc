@@ -1,0 +1,293 @@
+package panel
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const stateVersion = 1
+
+// ClientRecord is the durable portion of a client identity. The browser-facing
+// DTO deliberately omits PrivateKeySeed.
+type ClientRecord struct {
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	PublicKey      string    `json:"public_key"`
+	PrivateKeySeed string    `json:"private_key_seed"`
+	Enabled        bool      `json:"enabled"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// State is persisted as panel.json with mode 0600 inside the data directory.
+type State struct {
+	Version            int                      `json:"version"`
+	Initialized        bool                     `json:"initialized"`
+	AdminPasswordHash  string                   `json:"admin_password_hash,omitempty"`
+	AdminPasswordSalt  string                   `json:"admin_password_salt,omitempty"`
+	AdminIterations    int                      `json:"admin_iterations,omitempty"`
+	Host               string                   `json:"host"`
+	Listen             string                   `json:"listen"`
+	StreamPath         string                   `json:"stream_path"`
+	CertificatePath    string                   `json:"certificate_path"`
+	CertificateKeyPath string                   `json:"certificate_key_path"`
+	IdentityPath       string                   `json:"identity_path"`
+	Clients            map[string]*ClientRecord `json:"clients"`
+	CreatedAt          time.Time                `json:"created_at"`
+}
+
+// Store owns the state lock and atomic persistence. No method returns a map
+// or record pointer that callers may mutate without holding the lock.
+type Store struct {
+	mu    sync.RWMutex
+	path  string
+	state State
+}
+
+func newStore(dataDir string) (*Store, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, errors.New("panel: data directory is required")
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("panel: create data directory: %w", err)
+	}
+	s := &Store{path: filepath.Join(dataDir, "panel.json")}
+	raw, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("panel: read state: %w", err)
+	}
+	var st State
+	if err = json.Unmarshal(raw, &st); err != nil {
+		return nil, fmt.Errorf("panel: decode state: %w", err)
+	}
+	if st.Version != stateVersion {
+		return nil, fmt.Errorf("panel: unsupported state version %d", st.Version)
+	}
+	if st.Clients == nil {
+		st.Clients = make(map[string]*ClientRecord)
+	}
+	s.state = st
+	return s, nil
+}
+
+func randomBytes(n int) ([]byte, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func randomToken(n int) (string, error) {
+	b, err := randomBytes(n)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func newStreamPath() (string, error) {
+	b, err := randomBytes(12)
+	if err != nil {
+		return "", err
+	}
+	return "/" + hex.EncodeToString(b), nil
+}
+
+func (s *Store) saveLocked() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s.state, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".panel-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err = tmp.Chmod(0o600); err == nil {
+		_, err = tmp.Write(data)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmpName, s.path)
+}
+
+func (s *Store) snapshot() State {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := s.state
+	out.Clients = make(map[string]*ClientRecord, len(s.state.Clients))
+	for id, rec := range s.state.Clients {
+		copyRec := *rec
+		out.Clients[id] = &copyRec
+	}
+	return out
+}
+
+func (s *Store) passwordRecord() (hash, salt string, iterations int, initialized bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.AdminPasswordHash, s.state.AdminPasswordSalt, s.state.AdminIterations, s.state.Initialized
+}
+
+func (s *Store) initialize(passwordHash, passwordSalt string, iterations int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Initialized {
+		return errAlreadyInitialized
+	}
+	s.state.Initialized = true
+	s.state.AdminPasswordHash = passwordHash
+	s.state.AdminPasswordSalt = passwordSalt
+	s.state.AdminIterations = iterations
+	if err := s.saveLocked(); err != nil {
+		s.state.Initialized = false
+		s.state.AdminPasswordHash = ""
+		s.state.AdminPasswordSalt = ""
+		s.state.AdminIterations = 0
+		return err
+	}
+	return nil
+}
+
+var errAlreadyInitialized = errors.New("already initialized")
+var errNotFound = errors.New("not found")
+var errConflict = errors.New("conflict")
+
+func validClientName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) < 1 || len([]rune(name)) > 48 {
+		return "", errors.New("name must be 1-48 characters")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return "", errors.New("name contains a control character")
+		}
+	}
+	return name, nil
+}
+
+func (s *Store) addClient(rec *ClientRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.state.Clients[rec.ID]; exists {
+		return errConflict
+	}
+	copyRec := *rec
+	s.state.Clients[rec.ID] = &copyRec
+	if err := s.saveLocked(); err != nil {
+		delete(s.state.Clients, rec.ID)
+		return err
+	}
+	return nil
+}
+
+func (s *Store) updateClient(id string, mutate func(*ClientRecord) error) (ClientRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.state.Clients[id]
+	if !ok {
+		return ClientRecord{}, errNotFound
+	}
+	before := *rec
+	if err := mutate(rec); err != nil {
+		*rec = before
+		return ClientRecord{}, err
+	}
+	if err := s.saveLocked(); err != nil {
+		*rec = before
+		return ClientRecord{}, err
+	}
+	return *rec, nil
+}
+
+func (s *Store) removeClient(id string) (ClientRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.state.Clients[id]
+	if !ok {
+		return ClientRecord{}, errNotFound
+	}
+	before := *rec
+	delete(s.state.Clients, id)
+	if err := s.saveLocked(); err != nil {
+		s.state.Clients[id] = &before
+		return ClientRecord{}, err
+	}
+	return before, nil
+}
+
+func (s *Store) replaceClient(oldID string, rec ClientRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, ok := s.state.Clients[oldID]
+	if !ok {
+		return errNotFound
+	}
+	if _, exists := s.state.Clients[rec.ID]; exists {
+		return errConflict
+	}
+	saved := *before
+	delete(s.state.Clients, oldID)
+	copyRec := rec
+	s.state.Clients[rec.ID] = &copyRec
+	if err := s.saveLocked(); err != nil {
+		delete(s.state.Clients, rec.ID)
+		s.state.Clients[oldID] = &saved
+		return err
+	}
+	return nil
+}
+
+func (s *Store) enabledKeys() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	keys := make(map[string]string)
+	for id, rec := range s.state.Clients {
+		if rec.Enabled {
+			keys[id] = rec.PublicKey
+		}
+	}
+	return keys
+}
+
+func (s *Store) sortedClients() []ClientRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]ClientRecord, 0, len(s.state.Clients))
+	for _, rec := range s.state.Clients {
+		out = append(out, *rec)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
+	return out
+}

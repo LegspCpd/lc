@@ -25,6 +25,7 @@ const (
 type ServerConfig struct {
 	Listen         string            `json:"listen"`
 	ServerName     string            `json:"server_name"`
+	StreamPath     string            `json:"stream_path,omitempty"`
 	TLSCertFile    string            `json:"tls_cert_file"`
 	TLSKeyFile     string            `json:"tls_key_file"`
 	IdentityFile   string            `json:"identity_file"`

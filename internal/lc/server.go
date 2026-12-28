@@ -13,15 +13,26 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
+// Observer receives coarse, lock-free session telemetry from a relay. Hooks
+// must not block because they run on connection setup and teardown paths.
+type Observer interface {
+	SessionOpened(clientID string)
+	SessionClosed(clientID string, rxBytes, txBytes uint64)
+}
+
 // Server is an authenticated LC-1 relay exposed as an ordinary HTTPS origin.
 type Server struct {
+	mu          sync.RWMutex
 	cfg         ServerConfig
 	identity    ed25519.PrivateKey
 	allowed     map[string]ed25519.PublicKey // client id (hex) -> public key, for outer tickets
 	allowedKeys map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
+	streamPath  string
+	observer    Observer
 	tickets     *ticketCache
 	cover       http.Handler
 	dialTimeout time.Duration
@@ -58,34 +69,28 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if cfg.ServerName == "" || cfg.IdentityFile == "" {
 		return nil, errors.New("lc: server_name and identity_file are required")
 	}
-	if len(cfg.Clients) == 0 {
-		return nil, errors.New("lc: server needs at least one allowed client")
+	streamPath := cfg.StreamPath
+	if streamPath == "" {
+		streamPath = StreamPath
+	}
+	if !strings.HasPrefix(streamPath, "/") || strings.ContainsAny(streamPath, "?# ") {
+		return nil, errors.New("lc: stream_path must be an absolute URL path without spaces, query, or fragment")
 	}
 	identity, err := decodeKeyFile(cfg.IdentityFile, nil)
 	if err != nil {
 		return nil, fmt.Errorf("lc: server identity: %w", err)
 	}
 	s := &Server{
-		cfg:         cfg,
-		identity:    identity,
-		allowed:     make(map[string]ed25519.PublicKey),
-		allowedKeys: make(map[string]ed25519.PublicKey),
-		tickets:     &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
+		cfg:        cfg,
+		identity:   identity,
+		streamPath: streamPath,
+		tickets:    &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
 	}
-	for id, encoded := range cfg.Clients {
-		if rawID, decodeErr := hex.DecodeString(id); decodeErr != nil || len(rawID) != 16 {
-			return nil, fmt.Errorf("lc: invalid client id %q", id)
-		}
-		pub, decodeErr := decodePublicKey(encoded)
-		if decodeErr != nil {
-			return nil, fmt.Errorf("lc: client %s: %w", id, decodeErr)
-		}
-		if ClientID(pub) != id {
-			return nil, fmt.Errorf("lc: client id %s does not match its public key", id)
-		}
-		s.allowed[id] = pub
-		s.allowedKeys[string(pub)] = pub
+	allowed, allowedKeys, err := validateClients(cfg.Clients)
+	if err != nil {
+		return nil, err
 	}
+	s.allowed, s.allowedKeys = allowed, allowedKeys
 	s.dialTimeout = 10 * time.Second
 	if cfg.DialTimeoutSec > 0 {
 		s.dialTimeout = time.Duration(cfg.DialTimeoutSec) * time.Second
@@ -110,6 +115,47 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	return s, nil
 }
 
+func validateClients(clients map[string]string) (map[string]ed25519.PublicKey, map[string]ed25519.PublicKey, error) {
+	allowed := make(map[string]ed25519.PublicKey, len(clients))
+	allowedKeys := make(map[string]ed25519.PublicKey, len(clients))
+	for id, encoded := range clients {
+		if rawID, decodeErr := hex.DecodeString(id); decodeErr != nil || len(rawID) != 16 {
+			return nil, nil, fmt.Errorf("lc: invalid client id %q", id)
+		}
+		pub, decodeErr := decodePublicKey(encoded)
+		if decodeErr != nil {
+			return nil, nil, fmt.Errorf("lc: client %s: %w", id, decodeErr)
+		}
+		if ClientID(pub) != id {
+			return nil, nil, fmt.Errorf("lc: client id %s does not match its public key", id)
+		}
+		allowed[id] = pub
+		allowedKeys[string(pub)] = pub
+	}
+	return allowed, allowedKeys, nil
+}
+
+// ReloadClients atomically swaps the admitted client set. Existing sessions
+// keep the immutable maps they started with; new tickets use the new set.
+func (s *Server) ReloadClients(clients map[string]string) error {
+	allowed, allowedKeys, err := validateClients(clients)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cfg.Clients = clients
+	s.allowed, s.allowedKeys = allowed, allowedKeys
+	s.mu.Unlock()
+	return nil
+}
+
+// SetObserver installs or removes telemetry hooks.
+func (s *Server) SetObserver(o Observer) {
+	s.mu.Lock()
+	s.observer = o
+	s.mu.Unlock()
+}
+
 func coverFallback(w http.ResponseWriter, r *http.Request) {
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -123,23 +169,33 @@ func coverFallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authenticate(header string) bool {
+	_, ok := s.authenticateClient(header)
+	return ok
+}
+
+func (s *Server) authenticateClient(header string) (string, bool) {
 	t, err := parseTicketHeader(header)
 	if err != nil {
-		return false
+		return "", false
 	}
+	s.mu.RLock()
 	pub, ok := s.allowed[t.clientID]
+	s.mu.RUnlock()
 	if !ok {
-		return false
+		return "", false
 	}
 	now := s.tickets.nowFn()
 	delta := now.Unix() - t.issued
 	if delta < -int64(TicketSkew) || delta > int64(TicketSkew) {
-		return false
+		return "", false
 	}
 	if err := verifyTicketSignature(t, pub, s.cfg.ServerName); err != nil {
-		return false
+		return "", false
 	}
-	return s.tickets.consume(t.clientID, t.nonce, now)
+	if !s.tickets.consume(t.clientID, t.nonce, now) {
+		return "", false
+	}
+	return t.clientID, true
 }
 
 // Handler returns the HTTPS origin handler. Without a valid, fresh outer
@@ -147,8 +203,14 @@ func (s *Server) authenticate(header string) bool {
 // URL and is dispatched to the configured cover handler.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == StreamPath && s.authenticate(r.Header.Get("Authorization")) {
-			s.serveSession(w, r)
+		if r.Method == http.MethodPost && r.URL.Path == s.streamPath {
+			if clientID, ok := s.authenticateClient(r.Header.Get("Authorization")); ok {
+				s.serveSession(w, r, clientID)
+				return
+			}
+		}
+		if s.cover == nil {
+			http.NotFound(w, r)
 			return
 		}
 		s.cover.ServeHTTP(w, r)
@@ -159,12 +221,23 @@ type serverHTTPStream struct {
 	r       io.ReadCloser
 	w       http.ResponseWriter
 	flusher http.Flusher
+	rx      atomic.Uint64
+	tx      atomic.Uint64
 }
 
-func (s *serverHTTPStream) Read(p []byte) (int, error) { return s.r.Read(p) }
+func (s *serverHTTPStream) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		s.rx.Add(uint64(n))
+	}
+	return n, err
+}
 
 func (s *serverHTTPStream) Write(p []byte) (int, error) {
 	n, err := s.w.Write(p)
+	if n > 0 {
+		s.tx.Add(uint64(n))
+	}
 	if s.flusher != nil {
 		s.flusher.Flush()
 	}
@@ -173,7 +246,7 @@ func (s *serverHTTPStream) Write(p []byte) (int, error) {
 
 func (s *serverHTTPStream) Close() error { return s.r.Close() }
 
-func (s *Server) serveSession(w http.ResponseWriter, r *http.Request) {
+func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID string) {
 	// Sending response headers immediately lets the client's HTTP/2 RoundTrip
 	// return while the two CONNECT-like halves exchange the inner handshake.
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -185,10 +258,18 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 	}
 	rw := &serverHTTPStream{r: r.Body, w: w, flusher: flusher}
+	s.mu.RLock()
+	allowedKeys := s.allowedKeys
+	observer := s.observer
+	s.mu.RUnlock()
+	if observer != nil {
+		observer.SessionOpened(clientID)
+		defer func() { observer.SessionClosed(clientID, rw.rx.Load(), rw.tx.Load()) }()
+	}
 	conn, err := serverHandshake(rw, ServerHandshakeConfig{
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
-		AllowedClients: s.allowedKeys,
+		AllowedClients: allowedKeys,
 	})
 	if err != nil {
 		return

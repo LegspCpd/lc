@@ -1,0 +1,267 @@
+package panel
+
+import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/LegspCpd/lc/internal/lc"
+)
+
+// Options configure the management daemon. Empty fields receive safe defaults.
+type Options struct {
+	DataDir     string
+	Host        string
+	RelayListen string
+	CertFile    string
+	KeyFile     string
+	Version     string
+	Commit      string
+	BuildDate   string
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".lc-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err = tmp.Chmod(mode); err == nil {
+		_, err = tmp.Write(data)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(name, path)
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && !st.IsDir()
+}
+
+// ensureSelfSigned creates a self-signed CA-capable server certificate. The
+// certificate is also the trust anchor bundled for lc clients. Operators may
+// instead pass certificates from a publicly trusted CA.
+func ensureSelfSigned(certPath, keyPath, host string) error {
+	if fileExists(certPath) && fileExists(keyPath) {
+		return nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
+	serial, err := rand.Int(rand.Reader, serialLimit)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	tmpl := x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: host, Organization: []string{"lc self-signed"}},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.AddDate(10, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		DNSNames:              []string{"localhost"},
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+	} else {
+		tmpl.DNSNames = append(tmpl.DNSNames, host)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return err
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err = writeFileAtomic(certPath, certPEM, 0o644); err != nil {
+		return err
+	}
+	return writeFileAtomic(keyPath, keyPEM, 0o600)
+}
+
+func ensureIdentity(path string) (string, error) {
+	if fileExists(path) {
+		return lc.PublicKeyFromKeyFile(path)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	seed := []byte(base64.StdEncoding.EncodeToString(priv.Seed()) + "\n")
+	if err = writeFileAtomic(path, seed, 0o600); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(pub), nil
+}
+
+func ensureRelayConfig(dataDir, host, listen, streamPath, certPath, keyPath string) (lc.ServerConfig, error) {
+	cfgPath := filepath.Join(dataDir, "server.json")
+	identityPath := filepath.Join(dataDir, "server.key")
+	pub, err := ensureIdentity(identityPath)
+	if err != nil {
+		return lc.ServerConfig{}, fmt.Errorf("panel: create relay identity: %w", err)
+	}
+	_ = pub
+	if fileExists(cfgPath) {
+		cfg, loadErr := lc.LoadServerConfig(cfgPath)
+		if loadErr != nil {
+			return lc.ServerConfig{}, fmt.Errorf("panel: load relay config: %w", loadErr)
+		}
+		if cfg.Clients == nil {
+			cfg.Clients = map[string]string{}
+		}
+		return cfg, nil
+	}
+	cfg := lc.ServerConfig{
+		Listen:       listen,
+		ServerName:   host,
+		StreamPath:   streamPath,
+		TLSCertFile:  certPath,
+		TLSKeyFile:   keyPath,
+		IdentityFile: identityPath,
+		Clients:      map[string]string{},
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return cfg, err
+	}
+	raw = append(raw, '\n')
+	if err = writeFileAtomic(cfgPath, raw, 0o600); err != nil {
+		return cfg, fmt.Errorf("panel: write relay config: %w", err)
+	}
+	return cfg, nil
+}
+
+// NewApp bootstraps identities, relay configuration, admin state and routes.
+// It does not listen on any socket, which keeps it directly testable.
+func NewApp(opts Options) (*App, error) {
+	dataDir := firstNonEmpty(opts.DataDir, "data")
+	store, err := newStore(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	st := store.snapshot()
+	if st.Version == 0 {
+		host := firstNonEmpty(opts.Host, "localhost")
+		if strings.ContainsAny(host, "/ \t\r\n") {
+			return nil, errors.New("panel: invalid host")
+		}
+		streamPath, pathErr := newStreamPath()
+		if pathErr != nil {
+			return nil, pathErr
+		}
+		listen := firstNonEmpty(opts.RelayListen, ":443")
+		if _, _, splitErr := net.SplitHostPort(listen); splitErr != nil {
+			return nil, fmt.Errorf("panel: invalid relay listen address: %w", splitErr)
+		}
+		st = State{
+			Version:            stateVersion,
+			Host:               host,
+			Listen:             listen,
+			StreamPath:         streamPath,
+			CertificatePath:    filepath.Join(dataDir, "fullchain.pem"),
+			CertificateKeyPath: filepath.Join(dataDir, "privkey.pem"),
+			IdentityPath:       filepath.Join(dataDir, "server.key"),
+			Clients:            map[string]*ClientRecord{},
+			CreatedAt:          time.Now().UTC(),
+		}
+		store.mu.Lock()
+		store.state = st
+		err = store.saveLocked()
+		store.mu.Unlock()
+		if err != nil {
+			return nil, fmt.Errorf("panel: initialize state: %w", err)
+		}
+	} else if opts.Host != "" && opts.Host != st.Host {
+		return nil, errors.New("panel: host is fixed after first boot; edit panel.json only when rotating certificates")
+	}
+	certPath := firstNonEmpty(opts.CertFile, st.CertificatePath)
+	keyPath := firstNonEmpty(opts.KeyFile, st.CertificateKeyPath)
+	if err = ensureSelfSigned(certPath, keyPath, st.Host); err != nil {
+		return nil, fmt.Errorf("panel: prepare TLS certificate: %w", err)
+	}
+	tlsCert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("panel: load TLS keypair: %w", err)
+	}
+	cfg, err := ensureRelayConfig(dataDir, st.Host, st.Listen, st.StreamPath, certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	relay, err := lc.NewServer(cfg)
+	if err != nil {
+		return nil, err
+	}
+	app := newApp(store, relay, opts)
+	app.certPath, app.keyPath = certPath, keyPath
+	app.tlsConfig = &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{tlsCert},
+		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	relay.SetObserver(app.traffic)
+	if err = relay.ReloadClients(store.enabledKeys()); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
+func (a *App) serverPublicKey() (string, error) {
+	return lc.PublicKeyFromKeyFile(a.store.snapshot().IdentityPath)
+}
+
+func certificateFingerprint(certPEM []byte) string {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return ""
+	}
+	sum := sha256.Sum256(block.Bytes)
+	return fmt.Sprintf("%x", sum[:])
+}

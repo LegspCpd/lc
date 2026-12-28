@@ -1,0 +1,478 @@
+package panel
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/LegspCpd/lc/internal/lc"
+)
+
+const maxJSONBody = 64 << 10
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return errors.New("invalid JSON request")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("request must contain one JSON object")
+	}
+	return nil
+}
+
+func (a *App) auth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := a.sessionFromRequest(r); !ok {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (a *App) version() string {
+	if a.opts.Version == "" {
+		return "dev"
+	}
+	return a.opts.Version
+}
+
+func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"product": "lc",
+		"version": a.version(),
+	})
+}
+
+func (a *App) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	_, authenticated := a.sessionFromRequest(r)
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"initialized":   a.store.snapshot().Initialized,
+		"authenticated": authenticated,
+	})
+}
+
+type passwordRequest struct {
+	Password string `json:"password"`
+}
+
+func validPassword(password string) bool {
+	n := utf8.RuneCountInString(password)
+	return n >= 10 && n <= 128
+}
+
+func (a *App) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if a.store.snapshot().Initialized {
+		writeError(w, http.StatusConflict, "already initialized")
+		return
+	}
+	var req passwordRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !validPassword(req.Password) {
+		writeError(w, http.StatusBadRequest, "password must be 10-128 characters")
+		return
+	}
+	salt, err := randomBytes(16)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not initialize")
+		return
+	}
+	iterations := passwordIterations
+	hash := hashPassword(req.Password, iterations, salt)
+	if err := a.store.initialize(hash, encodeSalt(salt), iterations); err != nil {
+		if errors.Is(err, errAlreadyInitialized) {
+			writeError(w, http.StatusConflict, "already initialized")
+		} else {
+			writeError(w, http.StatusInternalServerError, "could not save initial state")
+		}
+		return
+	}
+	token, err := a.sessions.create()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create session")
+		return
+	}
+	a.setSessionCookie(w, r, token)
+	writeJSON(w, http.StatusCreated, map[string]bool{"initialized": true, "authenticated": true})
+}
+
+func encodeSalt(salt []byte) string {
+	return base64.RawStdEncoding.EncodeToString(salt)
+}
+
+func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
+	hash, salt, iterations, initialized := a.store.passwordRecord()
+	if !initialized {
+		writeError(w, http.StatusConflict, "setup required")
+		return
+	}
+	var req passwordRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(req.Password) > 512 || !passwordMatches(req.Password, hash, salt, iterations) {
+		time.Sleep(180 * time.Millisecond)
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	token, err := a.sessions.create()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create session")
+		return
+	}
+	a.setSessionCookie(w, r, token)
+	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
+}
+
+func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		a.sessions.revoke(c.Value)
+	}
+	a.clearSessionCookie(w, r)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type overviewResponse struct {
+	Product                string      `json:"product"`
+	Version                string      `json:"version"`
+	Commit                 string      `json:"commit"`
+	BuildDate              string      `json:"build_date,omitempty"`
+	StartedAt              time.Time   `json:"started_at"`
+	UptimeSeconds          int64       `json:"uptime_seconds"`
+	Host                   string      `json:"host"`
+	Listen                 string      `json:"listen"`
+	StreamPath             string      `json:"stream_path"`
+	ServerPublicKey        string      `json:"server_public_key"`
+	CertificateFingerprint string      `json:"certificate_fingerprint"`
+	Traffic                trafficView `json:"traffic"`
+	ClientsTotal           int         `json:"clients_total"`
+	ClientsEnabled         int         `json:"clients_enabled"`
+}
+
+func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
+	st := a.store.snapshot()
+	pub, err := a.serverPublicKey()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server identity unavailable")
+		return
+	}
+	cert, _ := os.ReadFile(a.certPath)
+	enabled := 0
+	for _, rec := range st.Clients {
+		if rec.Enabled {
+			enabled++
+		}
+	}
+	writeJSON(w, http.StatusOK, overviewResponse{
+		Product:                "lc",
+		Version:                a.version(),
+		Commit:                 a.opts.Commit,
+		BuildDate:              a.opts.BuildDate,
+		StartedAt:              a.startedAt,
+		UptimeSeconds:          int64(time.Since(a.startedAt).Seconds()),
+		Host:                   st.Host,
+		Listen:                 st.Listen,
+		StreamPath:             st.StreamPath,
+		ServerPublicKey:        pub,
+		CertificateFingerprint: certificateFingerprint(cert),
+		Traffic:                a.traffic.Totals(),
+		ClientsTotal:           len(st.Clients),
+		ClientsEnabled:         enabled,
+	})
+}
+
+type clientDTO struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	PublicKey string     `json:"public_key"`
+	Enabled   bool       `json:"enabled"`
+	CreatedAt time.Time  `json:"created_at"`
+	Online    int        `json:"online"`
+	RxBytes   uint64     `json:"rx_bytes"`
+	TxBytes   uint64     `json:"tx_bytes"`
+	LastSeen  *time.Time `json:"last_seen,omitempty"`
+}
+
+func (a *App) dto(rec ClientRecord) clientDTO {
+	tv := a.traffic.ForClient(rec.ID)
+	return clientDTO{
+		ID:        rec.ID,
+		Name:      rec.Name,
+		PublicKey: rec.PublicKey,
+		Enabled:   rec.Enabled,
+		CreatedAt: rec.CreatedAt,
+		Online:    tv.Online,
+		RxBytes:   tv.RxBytes,
+		TxBytes:   tv.TxBytes,
+		LastSeen:  tv.LastSeen,
+	}
+}
+
+func (a *App) handleListClients(w http.ResponseWriter, r *http.Request) {
+	records := a.store.sortedClients()
+	clients := make([]clientDTO, 0, len(records))
+	for _, rec := range records {
+		clients = append(clients, a.dto(rec))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": clients})
+}
+
+type createClientRequest struct {
+	Name string `json:"name"`
+}
+
+func (a *App) reloadOrRevert(undo func()) bool {
+	if err := a.relay.ReloadClients(a.store.enabledKeys()); err != nil {
+		if undo != nil {
+			undo()
+			_ = a.relay.ReloadClients(a.store.enabledKeys())
+		}
+		return false
+	}
+	return true
+}
+
+func (a *App) handleCreateClient(w http.ResponseWriter, r *http.Request) {
+	var req createClientRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	name, err := validClientName(req.Name)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	creds, err := lc.NewClientCredentials()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create identity")
+		return
+	}
+	rec := ClientRecord{
+		ID: creds.ID, Name: name, PublicKey: creds.PublicKey, PrivateKeySeed: creds.PrivateKeySeed,
+		Enabled: true, CreatedAt: time.Now().UTC(),
+	}
+	if err = a.store.addClient(&rec); err != nil {
+		if errors.Is(err, errConflict) {
+			writeError(w, http.StatusConflict, "identity collision; retry")
+		} else {
+			writeError(w, http.StatusInternalServerError, "could not save client")
+		}
+		return
+	}
+	if !a.reloadOrRevert(func() { _, _ = a.store.removeClient(rec.ID) }) {
+		writeError(w, http.StatusInternalServerError, "could not activate client")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"client":           a.dto(rec),
+		"private_key_seed": rec.PrivateKeySeed,
+	})
+}
+
+type updateClientRequest struct {
+	Name    *string `json:"name"`
+	Enabled *bool   `json:"enabled"`
+}
+
+func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req updateClientRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Name == nil && req.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "nothing to update")
+		return
+	}
+	var newName string
+	if req.Name != nil {
+		var err error
+		if newName, err = validClientName(*req.Name); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	var before ClientRecord
+	updated, err := a.store.updateClient(id, func(rec *ClientRecord) error {
+		before = *rec
+		if req.Name != nil {
+			rec.Name = newName
+		}
+		if req.Enabled != nil {
+			rec.Enabled = *req.Enabled
+		}
+		return nil
+	})
+	if errors.Is(err, errNotFound) {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not update client")
+		return
+	}
+	if !a.reloadOrRevert(func() {
+		_, _ = a.store.updateClient(id, func(rec *ClientRecord) error {
+			*rec = before
+			return nil
+		})
+	}) {
+		writeError(w, http.StatusInternalServerError, "could not apply client update")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"client": a.dto(updated)})
+}
+
+func (a *App) handleDeleteClient(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	removed, err := a.store.removeClient(id)
+	if errors.Is(err, errNotFound) {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not delete client")
+		return
+	}
+	if !a.reloadOrRevert(func() {
+		copyRec := removed
+		_ = a.store.addClient(&copyRec)
+	}) {
+		writeError(w, http.StatusInternalServerError, "could not apply revocation")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) handleRotateClient(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	st := a.store.snapshot()
+	old, ok := st.Clients[id]
+	if !ok {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	creds, err := lc.NewClientCredentials()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create identity")
+		return
+	}
+	updated := *old
+	updated.ID = creds.ID
+	updated.PublicKey = creds.PublicKey
+	updated.PrivateKeySeed = creds.PrivateKeySeed
+	updated.CreatedAt = time.Now().UTC()
+	if err = a.store.replaceClient(id, updated); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not rotate identity")
+		return
+	}
+	if !a.reloadOrRevert(func() {
+		before := *old
+		_ = a.store.replaceClient(updated.ID, before)
+	}) {
+		writeError(w, http.StatusInternalServerError, "could not apply rotation")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"client":           a.dto(updated),
+		"private_key_seed": updated.PrivateKeySeed,
+	})
+}
+
+func (a *App) handleBundle(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	st := a.store.snapshot()
+	rec, ok := st.Clients[id]
+	if !ok {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	serverPub, err := a.serverPublicKey()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server identity unavailable")
+		return
+	}
+	caPEM, err := os.ReadFile(a.certPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server certificate unavailable")
+		return
+	}
+	cfg := lc.ClientConfig{
+		Listen:               "127.0.0.1:1080",
+		ServerURL:            "https://" + st.Host + st.StreamPath,
+		ServerName:           st.Host,
+		ServerPublicKey:      serverPub,
+		ClientID:             rec.ID,
+		ClientPrivateKeyFile: "client.key",
+		CAFile:               "ca.pem",
+	}
+	cfgJSON, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not build config")
+		return
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{"client.json", append(cfgJSON, '\n')},
+		{"client.key", []byte(rec.PrivateKeySeed + "\n")},
+		{"ca.pem", caPEM},
+		{"README.txt", []byte("lc client bundle\n================\n1. Keep client.key private.\n2. Start the local SOCKS5 listener with: lc client --config client.json\n3. Default listener: 127.0.0.1:1080 (change listen in client.json).\n4. ca.pem is this server's TLS trust anchor. If the server uses a public certificate, you may remove ca_file.\n5. To rotate or revoke, use the LC Relay dashboard; generate a new bundle after rotation.\n")},
+	}
+	for _, f := range files {
+		header := &zip.FileHeader{Name: f.name, Method: zip.Deflate}
+		header.SetMode(0o600)
+		writer, createErr := zw.CreateHeader(header)
+		if createErr != nil {
+			writeError(w, http.StatusInternalServerError, "could not build bundle")
+			return
+		}
+		if _, err = writer.Write(f.data); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not build bundle")
+			return
+		}
+	}
+	if err = zw.Close(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not build bundle")
+		return
+	}
+	filename := fmt.Sprintf("lc-%s.zip", rec.ID[:12])
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", buf.Len()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}

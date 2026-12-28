@@ -1,0 +1,65 @@
+const MARKER = "dashboard";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = "ApiError";
+  }
+}
+
+async function parseError(response: Response): Promise<string> {
+  try {
+    const data = await response.json();
+    return typeof data.error === "string" ? data.error : response.statusText;
+  } catch {
+    return response.statusText || "Request failed";
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("X-LC-Request", MARKER);
+  if (init.body !== undefined) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store"
+  });
+  if (!response.ok) throw new ApiError(response.status, await parseError(response));
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const api = {
+  authStatus: () => request<{ initialized: boolean; authenticated: boolean }>("/api/auth/status"),
+  setup: (password: string) => request<{ initialized: boolean; authenticated: boolean }>("/api/setup", {
+    method: "POST", body: JSON.stringify({ password })
+  }),
+  login: (password: string) => request<{ authenticated: boolean }>("/api/auth/login", {
+    method: "POST", body: JSON.stringify({ password })
+  }),
+  logout: () => request<void>("/api/auth/logout", { method: "POST", body: "{}" }),
+  overview: () => request<import("./types").Overview>("/api/overview"),
+  clients: async () => (await request<{ clients: import("./types").Client[] }>("/api/clients")).clients,
+  createClient: (name: string) => request<import("./types").CreatedClient>("/api/clients", {
+    method: "POST", body: JSON.stringify({ name })
+  }),
+  updateClient: async (id: string, patch: { name?: string; enabled?: boolean }) =>
+    (await request<{ client: import("./types").Client }>(`/api/clients/${encodeURIComponent(id)}`, {
+      method: "PATCH", body: JSON.stringify(patch)
+    })).client,
+  deleteClient: (id: string) => request<void>(`/api/clients/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  rotateClient: (id: string) => request<import("./types").CreatedClient>(`/api/clients/${encodeURIComponent(id)}/rotate`, {
+    method: "POST", body: "{}"
+  }),
+  bundle: async (id: string): Promise<Blob> => {
+    const response = await fetch(`/api/clients/${encodeURIComponent(id)}/bundle`, {
+      headers: { "X-LC-Request": MARKER }, credentials: "same-origin", cache: "no-store"
+    });
+    if (!response.ok) throw new ApiError(response.status, await parseError(response));
+    return response.blob();
+  }
+};
