@@ -54,11 +54,16 @@ try {
     }
 
     Expand-Archive -Path $archivePath -DestinationPath $tempDir -Force
-    $binary = Join-Path $tempDir "lc-windows-$Arch\lc.exe"
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-    $target = Join-Path $InstallDir "lc.exe"
-    Copy-Item -Path $binary -Destination $target -Force
-    Write-Host "Installed $target"
+    foreach ($name in @("lc.exe", "lcd.exe")) {
+        $binary = Join-Path $tempDir "lc-windows-$Arch\$name"
+        if (-not (Test-Path -Path $binary -PathType Leaf)) {
+            throw "Archive is missing $name"
+        }
+        $target = Join-Path $InstallDir $name
+        Copy-Item -Path $binary -Destination $target -Force
+        Write-Host "Installed $target"
+    }
 
     if ($AddToPath) {
         $userPath = [Environment]::GetEnvironmentVariable("Path", "User")

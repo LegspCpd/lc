@@ -44,22 +44,30 @@ for target in $targets; do
   stem="lc-${os}-${arch}"
   if [ "$os" = windows ]; then
     source_file="$STAGING/$stem.exe"
+    server_file="$STAGING/lcd-${os}-${arch}.exe"
     binary=lc.exe
+    server_binary=lcd.exe
     archive="$stem.zip"
   else
     source_file="$STAGING/$stem"
+    server_file="$STAGING/lcd-${os}-${arch}"
     binary=lc
+    server_binary=lcd
     archive="$stem.tar.gz"
   fi
-  if [ ! -f "$source_file" ]; then
-    echo "missing compiled binary: $source_file" >&2
-    exit 1
-  fi
+  for compiled in "$source_file" "$server_file"; do
+    if [ ! -f "$compiled" ]; then
+      echo "missing compiled binary: $compiled" >&2
+      exit 1
+    fi
+  done
 
   pkg="$WORK/$stem"
   mkdir -p "$pkg/docs"
   cp "$source_file" "$pkg/$binary"
+  cp "$server_file" "$pkg/$server_binary"
   chmod 0755 "$pkg/$binary"
+  chmod 0755 "$pkg/$server_binary"
   cp "$ROOT/LICENSE" "$ROOT/README.md" "$pkg/"
   for doc in "$ROOT"/docs/*.md; do
     [ -f "$doc" ] && cp "$doc" "$pkg/docs/"

@@ -1,25 +1,95 @@
-# lc — LC-1 加密中继
+# lc — LC-1 加密中继与本地 Web 控制台
 
 [![CI](https://github.com/LegspCpd/lc/actions/workflows/ci.yml/badge.svg)](https://github.com/LegspCpd/lc/actions/workflows/ci.yml)
 
-`lc` 是一个零第三方依赖的 Go 实验性代理实现：客户端在本地提供 SOCKS5，经由
-TLS 1.3 + HTTP/2 到达中继，再在一条经过双向认证的加密会话里复用多条 TCP 流和
-UDP 关联。它解决的是“如何把传输、身份认证、流复用和失败语义做成一个可测试的
-最小完整系统”，不声称在抗主动探测或性能上超过 AnyTLS、REALITY、TUIC 等成熟项目。
+`lc` 是一个 Go 编写的实验性中继套件：客户端在本地提供 SOCKS5，经由 TLS 1.3 +
+HTTP/2 到达中继，再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。
+Go 中继与 `lc` 命令行没有第三方依赖；控制台使用内嵌的 React 前端。
 
-> 当前为参考实现，尚未经过第三方安全审计，也没有性能基准结论。发布状态和测试
-> 结果以 [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
-> [Releases](https://github.com/LegspCpd/lc/releases) 为准。
+从 `v2.1.0-rc.1` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
+**`lcd`**（内置 Web 控制台的主机守护进程）。`lcd` 提供首次启动初始化、登录、
+概览、客户端创建/停用/轮换/删除、流量统计和可下载客户端 bundle。它是 **LC-1
+预览版控制台**，不是 Xray-core 面板，不能导入或管理 VLESS/VMess/Trojan/
+Shadowsocks/REALITY/Hysteria 节点。
+
+> 当前为参考实现，尚未经过第三方安全审计，也没有性能基准结论或抗封锁有效性
+> 证明。发布状态和测试结果以 [GitHub Actions](https://github.com/LegspCpd/lc/actions)
+> 和 [Releases](https://github.com/LegspCpd/lc/releases) 为准。
+
+## Web 控制台预览（v2.1.0-rc.1）
+
+### 启动
+
+Linux 可先固定预发布版本安装（Windows 见下文的 `-Version` 参数）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0-rc.1 sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+在一个持久目录启动；`-host` 必须是客户端可达的域名或 IP，首次启动后固定：
+
+```sh
+lcd -data-dir "$HOME/.local/share/lc" \
+    -host relay.example.com \
+    -relay-listen :443 \
+    -panel-listen 127.0.0.1:2095
+```
+
+首次启动会在数据目录生成：
+
+- `server.key`、`panel.json` 和 `server.json`。`panel.json` 包含尚未设置的
+  管理员密码字段及客户端身份；**创建首个客户端后它就会包含客户端私钥种子**，
+  必须按服务器机密保护，不能公开或提交到 Git。
+- `fullchain.pem`、`privkey.pem`：默认是不受公共 CA 信任的自签证书，同时作为
+  客户端 bundle 内的私有信任锚。也可以传入 `-tls-cert` / `-tls-key` 使用自己的
+  证书；注意客户端 `ca_file` 需要与所用证书链匹配，公信证书可移除它。
+- `stream_path`：首次启动随机生成、保存在 `panel.json` 中的中继路径。不要公开
+  数据目录或包含完整连接 URL 的诊断信息。
+
+控制台只监听回环地址的**明文 HTTP**。本机打开 `http://127.0.0.1:2095`；远程
+服务器通过 SSH 隧道访问，不要把 `2095` 暴露到公网：
+
+```sh
+ssh -L 2095:127.0.0.1:2095 user@relay.example.com
+```
+
+首次打开设置管理员密码（10–128 个字符），之后登录。在“客户端”页新建身份，
+保存只显示一次的私钥种子并下载 bundle；解压后运行：
+
+```sh
+lc client --config ./client.json
+```
+
+客户端默认在本机 `127.0.0.1:1080` 提供 SOCKS5；bundle 已包含 `lc` 所需的
+`client.json`、`client.key` 与 `ca.pem`。如果你在防火墙/云安全组后，需要自行
+放行公网 TLS 端口；`400`/`502` 等运行错误请查看 `lcd` 日志。
+
+### 预览版边界
+
+- “停用”或“轮换”会立即撤销旧身份**新建会话**的资格；已经建立并正在传输的
+  会话不会被强制断开，直到其结束或服务重启。立即驱逐应重启 `lcd`，并先确认
+  没有其他有效身份继续使用。
+- 管理员会话保存在内存，服务重启后需重新登录；流量统计和在线人数也按进程
+  生命周期统计，重启归零。`last_seen` 是会话事件时间，不表示持续在线探测。
+- 面板不提供自动 TLS 续期、多管理员/RBAC、公网 HTTPS、审计日志导出或持久化
+  流量账本。默认自签证书适合预览/私有客户端；正式站点请使用受信证书并限制
+  面板访问。
+- 这仍然是独立 LC-1 协议。Web 控制台不会把流量变成 Shadowsocks、Trojan 或
+  AnyTLS，也不保证穿透特定网络；GFW 对抗研究见 [docs/RESEARCH.md](docs/RESEARCH.md)。
+- 更完整的威胁边界、API 和运维说明见 [docs/DASHBOARD.md](docs/DASHBOARD.md)。
 
 ## 安装
 
-Release 资产是**免安装的单文件可执行档**：归档只包含 `lc` 或 `lc.exe`、许可证和
-文档，不包含安装器或运行时依赖。发布由推送 `v*` 标签自动触发，只有原生测试、
-竞态测试、格式检查和全部交叉编译均成功后才创建 Release。
+Release 资产是**免安装的可执行档**：v2.1.0 起的归档包含 `lc` 与 `lcd`（Windows
+为 `.exe`）、许可证和文档，不包含安装器或运行时依赖。发布由推送 `v*` 标签自动
+触发，只有前端类型检查/构建、原生测试、竞态测试、格式检查和全部交叉编译均成功
+后才创建 Release。带 `-rc` 等预发布后缀的标签会创建 prerelease，不会覆盖稳定版
+的 `latest`。
 
 ### Linux
 
-自动识别架构、下载、校验 SHA-256 并安装到 `~/.local/bin/lc`：
+自动识别架构、下载、校验 SHA-256 并把 `lc` 与 `lcd` 安装到 `~/.local/bin`：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sh
@@ -47,7 +117,7 @@ lc version
 
 ### Windows
 
-默认安装到 `%LOCALAPPDATA%\lc\bin\lc.exe`。下面的 PowerShell 命令传入
+默认安装到 `%LOCALAPPDATA%\lc\bin\lc.exe` 与 `lcd.exe`。下面的 PowerShell 命令传入
 `-AddToPath`，把该目录追加到**当前用户**的 `PATH`（不需要管理员权限）：
 
 ```powershell
@@ -59,9 +129,12 @@ lc version
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Version v0.1.0 -AddToPath
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Arch arm64 -AddToPath
+
+# 安装带 Web 控制台的预发布预览版
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1))) -Version v2.1.0-rc.1 -AddToPath
 ```
 
-重开终端后检查 `lc version`。如需先保存脚本再执行：
+重开终端后检查 `lc version` 和 `lcd -version`。如需先保存脚本再执行：
 
 ```powershell
 Invoke-WebRequest https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.ps1 -OutFile "$env:TEMP\install-lc.ps1"

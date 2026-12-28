@@ -71,13 +71,18 @@ else
 fi
 
 tar -xzf "${tmp}/${archive}" -C "$tmp"
-binary="${tmp}/lc-linux-${arch}/lc"
 mkdir -p "$INSTALL_DIR"
-cp "$binary" "${INSTALL_DIR}/.lc-install.$$"
-chmod 0755 "${INSTALL_DIR}/.lc-install.$$"
-mv -f "${INSTALL_DIR}/.lc-install.$$" "${INSTALL_DIR}/lc"
-
-echo "Installed ${INSTALL_DIR}/lc"
+for name in lc lcd; do
+  binary="${tmp}/lc-linux-${arch}/${name}"
+  if [ ! -f "$binary" ]; then
+    echo "Archive is missing ${name}." >&2
+    exit 1
+  fi
+  cp "$binary" "${INSTALL_DIR}/.${name}-install.$$"
+  chmod 0755 "${INSTALL_DIR}/.${name}-install.$$"
+  mv -f "${INSTALL_DIR}/.${name}-install.$$" "${INSTALL_DIR}/${name}"
+  echo "Installed ${INSTALL_DIR}/${name}"
+done
 case ":${PATH:-}:" in
   *":${INSTALL_DIR}:"*) ;;
   *)
