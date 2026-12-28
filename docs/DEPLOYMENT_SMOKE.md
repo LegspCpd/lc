@@ -60,6 +60,26 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.2.1
+
+- 标签为带说明的标签对象 `55828ddab6db85c824f65e1c6f5d0478c23c5e02`，指向提交
+  `20d27264edfe45b8b9e764cf3065ecb5a2a60b51`。
+- Release：<https://github.com/LegspCpd/lc/releases/tag/v2.2.1>，2026-12-28
+  `17:36:38Z`（2026-12-29 01:36:38，Asia/Shanghai）公开，非 draft、非 prerelease，
+  当时仓库的 `latest` 指向它。17 个平台归档、17 个独立摘要与一个汇总摘要均已上传。
+- 工作流运行：[CI run 52348788536](https://github.com/LegspCpd/lc/actions/runs/52348788536)，
+  事件 `push` 标签，结论 `success`，**24/24 个作业成功**。Android 四 ABI 仍只编译/
+  静态检验，运行执行仍仅发生在 GitHub 的 Linux amd64 runner。
+- 精确版本部署证据：作业 `Published install smoke (linux/amd64)` 的日志显示
+  `Installing lc v2.2.1 into /opt/lc-release-smoke/bin...`，实际启动专用 systemd
+  unit 并以 `LC_HOST=must-not-overwrite.invalid` 再次部署；两次打印的版本均为
+  `lc v2.2.1 (20d27264edfe45b8b9e764cf3065ecb5a2a60b51, ...)` 与对应的 `lcd v2.2.1`，
+  最终脚本输出 `Verified published v2.2.1: pinned binaries, first install, systemd
+  startup, loopback auth boundary, health and idempotent redeploy.`。这是发布后的
+  public release 资产经过真实 systemd 的首次安装与幂等重部署，而非仅运行版本命令。
+- 限制仍是第 5 节所述：Android 未真机执行，非 amd64 Linux 目标仅交叉编译，
+  没有外网/第三方抗审查或性能测量；文档调研本身不改变线协议。
+
 ### v2.2.0
 
 - 标签提交：`f237236d739fe2a28b9ec8cb7e02efd0a5858dbc`。
