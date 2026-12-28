@@ -78,14 +78,20 @@ func paddedRecordSize(n int) int {
 	return (n + paddingBucket - 1) / paddingBucket * paddingBucket
 }
 
-func recordNonce(seq uint64) []byte {
-	nonce := make([]byte, 12)
-	binary.BigEndian.PutUint64(nonce[4:], seq)
-	return nonce
-}
-
 func validFrameType(t FrameType) bool {
 	return t >= FrameOpen && t <= FrameOpenUDP
+}
+
+// recordWritePool holds complete wire buffers. A frame is encrypted in place
+// behind its four-byte length prefix and handed to the transport in one Write.
+// The pool is dropped freely by the garbage collector under memory pressure.
+var recordWritePool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, recordPrefix+paddedRecordSize(frameHeaderSize+maxFramePayload)+gcmTagSize)
+		// Store a pointer so the pool itself does not box a slice header on
+		// every Put/Get (staticcheck SA6002).
+		return &buf
+	},
 }
 
 // WriteFrame serializes, pads and encrypts exactly one frame. Padding makes
@@ -103,19 +109,32 @@ func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 		return errors.New("lc: send sequence exhausted")
 	}
 	plainLen := paddedRecordSize(frameHeaderSize + len(payload))
-	plain := make([]byte, plainLen)
+	sealedLen := plainLen + gcmTagSize
+	bufPtr := recordWritePool.Get().(*[]byte)
+	defer recordWritePool.Put(bufPtr)
+	buf := *bufPtr
+	plain := buf[recordPrefix : recordPrefix+plainLen]
 	plain[0] = byte(typ)
-	// plain[1] is flags; it is zero for LC-1 frames.
+	plain[1] = 0 // flags
+	plain[2], plain[3] = 0, 0
 	binary.BigEndian.PutUint64(plain[4:12], id)
 	binary.BigEndian.PutUint32(plain[12:16], uint32(len(payload)))
 	copy(plain[frameHeaderSize:], payload)
+	clear(plain[frameHeaderSize+len(payload):]) // reused buffers may contain old ciphertext
 
-	sealedLen := plainLen + gcmTagSize
-	prefix := make([]byte, recordPrefix)
+	prefix := buf[:recordPrefix]
 	binary.BigEndian.PutUint32(prefix, uint32(sealedLen))
-	aad := joinBytes(c.sendLabel, prefix)
-	sealed := c.send.Seal(nil, recordNonce(c.sendSeq), plain, aad)
-	if err := writeAll(c.rw, joinBytes(prefix, sealed)); err != nil {
+	var aadBuf [32]byte
+	labelLen := copy(aadBuf[:], c.sendLabel)
+	copy(aadBuf[labelLen:], prefix)
+	aad := aadBuf[:labelLen+recordPrefix]
+	var nonce [12]byte
+	binary.BigEndian.PutUint64(nonce[4:], c.sendSeq)
+	sealed := c.send.Seal(plain[:0], nonce[:], plain, aad)
+	if len(sealed) != sealedLen {
+		return errors.New("lc: unexpected sealed record length")
+	}
+	if err := writeAll(c.rw, buf[:recordPrefix+sealedLen]); err != nil {
 		return fmt.Errorf("lc: write record: %w", err)
 	}
 	c.sendSeq++
@@ -128,11 +147,11 @@ func (c *Conn) ReadFrame() (Frame, error) {
 	if c.recvSeq == math.MaxUint64 {
 		return f, errors.New("lc: receive sequence exhausted")
 	}
-	prefix := make([]byte, recordPrefix)
-	if _, err := io.ReadFull(c.rw, prefix); err != nil {
+	var prefix [recordPrefix]byte
+	if _, err := io.ReadFull(c.rw, prefix[:]); err != nil {
 		return f, err
 	}
-	n := binary.BigEndian.Uint32(prefix)
+	n := binary.BigEndian.Uint32(prefix[:])
 	maxCipher := paddedRecordSize(frameHeaderSize+maxFramePayload) + gcmTagSize
 	if n < frameHeaderSize+gcmTagSize || int(n) > maxCipher {
 		return f, fmt.Errorf("lc: invalid record length %d", n)
@@ -141,8 +160,14 @@ func (c *Conn) ReadFrame() (Frame, error) {
 	if _, err := io.ReadFull(c.rw, sealed); err != nil {
 		return f, err
 	}
-	aad := joinBytes(c.recvLabel, prefix)
-	plain, err := c.recv.Open(nil, recordNonce(c.recvSeq), sealed, aad)
+	var aadBuf [32]byte
+	labelLen := copy(aadBuf[:], c.recvLabel)
+	copy(aadBuf[labelLen:], prefix[:])
+	aad := aadBuf[:labelLen+recordPrefix]
+	var nonce [12]byte
+	binary.BigEndian.PutUint64(nonce[4:], c.recvSeq)
+	// Decrypt in place; the returned Frame owns this buffer through Payload.
+	plain, err := c.recv.Open(sealed[:0], nonce[:], sealed, aad)
 	if err != nil {
 		return f, errors.New("lc: record authentication failed")
 	}

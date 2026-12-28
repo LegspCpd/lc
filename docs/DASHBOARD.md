@@ -16,6 +16,16 @@ Docker、Node、数据库或面板代理，也不是第三方代理内核的管�
 把 `-panel-listen` 改成 `0.0.0.0` 后直接暴露；需要反向代理时由可信网关终止 TLS
 并把管理面置于认证/访问控制之后。预览版不附带该反向代理配置。
 
+`v2.2.0` 起根用户可以运行 `scripts/deploy.sh`（通常经 `curl … | sudo env
+LC_HOST=relay.example.com sh`）完成 systemd 主机部署。它把发布版二进制装到
+`/usr/local/bin`，以无登录系统账户 `lc` 运行 `lc.service`，环境文件为
+`/etc/lc/lc.env`，数据目录为 `/var/lib/lc`。服务仅保留 `CAP_NET_BIND_SERVICE`
+能力并启用只读系统文件系统、私有临时目录等限制，数据目录是唯一持久写入点。
+首次部署写入默认端口 `:443` 与 `127.0.0.1:2095` 及传入的 `LC_HOST`；再次部署
+保留该环境文件和全部持久状态。部署脚本不适用于 Android/Termux 或没有 systemd
+的容器，且不会把面板暴露到公网；详细覆盖变量、健康检查、SSH 隧道和卸载步骤见
+仓库 README 的“一键部署为 systemd 服务”。
+
 ## 首次启动和状态
 
 ```sh

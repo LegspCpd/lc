@@ -12,18 +12,22 @@ Go 中继与 `lc` 命令行没有第三方依赖；控制台使用内嵌的 Reac
 实验性控制台**，不是 Xray-core 面板，不能导入或管理 VLESS/VMess/Trojan/
 Shadowsocks/REALITY/Hysteria 节点。
 
+`v2.2.0` 增加了面向 systemd 发行版的 `scripts/deploy.sh` 一键部署，以及 LC-1
+记录层的原地加解密与发送缓冲复用；线协议仍为 LC-1 v1，与 `v2.1.0` 客户端/中继
+保持兼容。这些是工程实现优化，不代表经过测量的“百倍性能”或抗审查能力结论。
+
 > 当前为参考实现，尚未经过第三方安全审计，也没有性能基准结论或抗封锁有效性
 > 证明。发布状态和测试结果以 [GitHub Actions](https://github.com/LegspCpd/lc/actions)
 > 和 [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.1.0）
+## Web 控制台（v2.2.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（`latest` 已指向 `v2.1.0`，也可以显式固定）：
+先安装包含 Web 控制台的版本（`latest` 已指向 `v2.2.0`，也可以显式固定）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -101,8 +105,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.1.0 或 2.1.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0 sh
+# 固定版本；版本号可以写 v2.2.0 或 2.2.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -113,6 +117,64 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 lc version
+```
+
+#### 一键部署为 systemd 服务
+
+在带 systemd 的 Linux 主机上，第一条命令会安装最新正式版的 `lc`/`lcd` 到
+`/usr/local/bin`，创建无登录权限的 `lc` 服务账户，首次生成配置，注册并启动
+`lc.service`，最后通过回环地址上的 `/api/health` 确认服务已就绪：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/deploy.sh \
+  | sudo env LC_HOST=relay.example.com sh
+```
+
+`LC_ARCH` 可省略（默认按本机 `uname -m` 自动识别 Linux 架构），也可显式设为与
+Release 一致的 13 个 Linux 架构之一。`LC_HOST` 是客户端连接用的公网域名或 IP，
+仅首次部署必填；重新运行同一条命令即升级二进制、重新加载 systemd 并重启服务，
+不会覆盖已有的 `/etc/lc/lc.env`、数据、证书或客户端身份。
+
+默认布局与行为：
+
+| 项目 | 默认值 |
+| --- | --- |
+| 可执行文件 | `/usr/local/bin/lc`、`/usr/local/bin/lcd` |
+| 持久数据（`0700`） | `/var/lib/lc` |
+| 环境文件（仅首次写入） | `/etc/lc/lc.env` |
+| systemd 单元 | `/etc/systemd/system/lc.service` |
+| 服务账户 | 系统用户/组 `lc`，无登录 shell、只授予 `CAP_NET_BIND_SERVICE` |
+| 公网中继 | TLS 监听 `:443`；证书缺失时首次启动自动生成自签证书 |
+| 管理面板 | 明文 HTTP，仅监听 `127.0.0.1:2095`，无公网暴露 |
+
+部署后通过 SSH 隧道完成首次管理员设置：
+
+```sh
+ssh -N -L 2095:127.0.0.1:2095 user@relay.example.com
+# 在本机浏览器打开 http://127.0.0.1:2095
+systemctl status lc.service
+journalctl -u lc.service -f
+```
+
+默认自签证书适合先跑通私有客户端；正式域名请在 `/etc/lc/lc.env` 设置
+`LC_TLS_CERT`、`LC_TLS_KEY`（需重启服务）并在防火墙/云安全组放行 `443/tcp`。
+可用 `LC_PORT`、`LC_PANEL_PORT` 避开已占用端口，或用 `LC_VERSION` 固定版本。
+如自定义了 `LC_BIN_DIR`、`LC_DATA_DIR`、`LC_ENV_FILE`、`LC_UNIT_FILE`、
+`LC_SERVICE_NAME` 等路径/名称，后续升级请传入相同覆盖值。脚本支持 `apt-get`、
+`dnf`、`yum`、`apk`、`pacman`、`zypper` 补齐缺失的下载/校验工具；非 systemd
+系统、Android/Termux 会明确退出而不伪装成已启动服务，Android 请使用下面的
+Termux 二进制安装方式。CI 的 `deploy-smoke` 在 Ubuntu runner 上真实执行首次安装、
+systemd 启动、健康检查、未登录 API 拒绝、二次升级与持久化校验。
+
+卸载服务和默认安装（不会留下用户或数据）：
+
+```sh
+sudo systemctl disable --now lc.service
+sudo rm -f /etc/systemd/system/lc.service /usr/local/bin/lc /usr/local/bin/lcd
+sudo rm -rf /etc/lc /var/lib/lc
+sudo userdel lc 2>/dev/null || true
+sudo groupdel lc 2>/dev/null || true
+sudo systemctl daemon-reload
 ```
 
 ### Android（Termux）
@@ -130,7 +192,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.1.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -275,16 +337,22 @@ go build -trimpath -o lc ./cmd/lc
 
 1. Ubuntu amd64 原生运行 `go vet` 和全部单元/回环集成测试。
 2. Ubuntu 另外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 + HTTP/2
-   `httptest`、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显。
-3. 17 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制：
+   `httptest`、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显。记录层测试覆盖空、
+   分桶边界和最大负载的原地加密往返；CI 另运行 `BenchmarkRecordWriteFrame` /
+   `BenchmarkRecordReadFrame` 作为回归观测（输出分配数据，不设未经测量的性能门槛）。
+3. 独立的 `deploy-smoke` 作业在 Ubuntu runner 上对最新 Release 真正运行
+   `scripts/deploy.sh`，验证 systemd 启动、健康检查、未登录 `/api/overview` 返回
+   401，以及第二次部署不覆盖环境文件和持久证书/身份；并在结束时清理服务、账户
+   和临时目录。
+4. 17 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制：
    13 个 Linux 目标（`amd64`、`arm64`、`386`、`arm`、`loong64`、`mips`、`mipsle`、
    `mips64`、`mips64le`、`ppc64`、`ppc64le`、`riscv64`、`s390x`）和 4 个 Android
    目标（`arm64`、`arm`、`amd64`、`386`）。Linux 使用 `CGO_ENABLED=0`；Android
    使用 NDK clang 交叉编译器、`CGO_ENABLED=1` 与 API 24 生成 PIE 可执行文件。
    Go 入口带 `linux || android` 构建约束，不生成 Windows 或 macOS 可执行文件。
-4. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 17 个 `.tar.gz` 归档并创建/
+5. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 17 个 `.tar.gz` 归档并创建/
    更新 GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
-5. 发布后 `release-verify` 在 Ubuntu amd64 runner 上把该 Release 安装到临时目录：
+6. 发布后 `release-verify` 在 Ubuntu amd64 runner 上把该 Release 安装到临时目录：
    Linux 归档执行 `lc version` / `lcd -version` 核对标签版本；Android 归档只验证
    安装、归档内容及 `go version -m` 中的 `GOOS=android`、`GOARCH`、`CGO_ENABLED=1`，
    并核对二进制中已嵌入标签版本与提交（NDK 外部链接不会在构建元数据中保留

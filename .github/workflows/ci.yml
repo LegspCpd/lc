@@ -85,7 +85,83 @@ jobs:
       - name: Check shell scripts
         run: |
           sh -n scripts/install.sh
+          sh -n scripts/deploy.sh
           sh -n scripts/package-release.sh
+      - name: Record layer benchmarks (smoke)
+        run: go test -run '^$' -bench '^BenchmarkRecord(Write|Read)Frame$' -benchmem -benchtime=300ms ./internal/lc
+
+  deploy-smoke:
+    name: Linux systemd deploy smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install, enable, restart and health-check with deploy.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          service=lc-deploy-smoke
+          service_user=lcdeploysmoke
+          service_group=lcdeploysmoke
+          admin_group=lcdeploysmokegrp
+          work=/var/lib/lc-deploy-smoke
+          bin=/opt/lc-deploy-smoke/bin
+          env_file=/etc/lc-deploy-smoke/lc.env
+          unit=/etc/systemd/system/$service.service
+          remove_install() {
+            set +e
+            sudo systemctl disable --now "$service.service" >/dev/null 2>&1
+            sudo rm -f "$unit" "$env_file"
+            sudo rm -rf /opt/lc-deploy-smoke "$work"
+            sudo userdel "$service_user" >/dev/null 2>&1
+            sudo groupdel "$service_group" >/dev/null 2>&1
+            sudo groupdel "$admin_group" >/dev/null 2>&1
+            sudo systemctl daemon-reload >/dev/null 2>&1
+            sudo systemctl reset-failed "$service.service" >/dev/null 2>&1
+            return 0
+          }
+          finish() {
+            rc=$?
+            trap - EXIT
+            if [ "$rc" -ne 0 ]; then
+              sudo journalctl -u "$service.service" -n 80 --no-pager >&2 || true
+              sudo systemctl status "$service.service" --no-pager >&2 || true
+            fi
+            remove_install
+            exit "$rc"
+          }
+          remove_install
+          trap finish EXIT
+          sudo env \
+            LC_VERSION=latest LC_ARCH=amd64 LC_HOST=localhost \
+            LC_PORT=24443 LC_PANEL_PORT=22095 \
+            LC_BIN_DIR="$bin" LC_DATA_DIR="$work" LC_ENV_FILE="$env_file" \
+            LC_UNIT_FILE="$unit" LC_SERVICE_NAME="$service" \
+            LC_SERVICE_USER="$service_user" LC_SERVICE_GROUP="$admin_group" \
+            sh scripts/deploy.sh
+          curl -fsS http://127.0.0.1:22095/api/health | grep -F '"status":"ok"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:22095/api/overview)" = 401
+          test "$(systemctl is-active "$service.service")" = active
+          grep -F "ExecStart=$bin/lcd" "$unit"
+          grep -F "AmbientCapabilities=CAP_NET_BIND_SERVICE" "$unit"
+          grep -F '^LC_HOST=localhost$' "$env_file"
+          # A second run must upgrade binaries without replacing admin state,
+          # the environment file, or the generated certificate/identity files.
+          state_hash() {
+            sudo sha256sum "$work/panel.json" "$work/server.json" "$work/server.key" "$work/fullchain.pem" "$work/privkey.pem" | awk '{print $1}'
+          }
+          state_before=$(state_hash)
+          sudo env \
+            LC_VERSION=latest LC_ARCH=amd64 LC_HOST=must-not-overwrite.invalid \
+            LC_PORT=24443 LC_PANEL_PORT=22095 \
+            LC_BIN_DIR="$bin" LC_DATA_DIR="$work" LC_ENV_FILE="$env_file" \
+            LC_UNIT_FILE="$unit" LC_SERVICE_NAME="$service" \
+            LC_SERVICE_USER="$service_user" LC_SERVICE_GROUP="$admin_group" \
+            sh scripts/deploy.sh
+          grep -F '^LC_HOST=localhost$' "$env_file"
+          test "$(curl -fsS http://127.0.0.1:22095/api/health | grep -c '"status":"ok"')" = 1
+          test "$(systemctl is-active "$service.service")" = active
+          test "$(state_hash)" = "$state_before"
+          echo "Verified first install, systemd startup, loopback-only unauthenticated access control, health, and idempotent redeploy."
 
   compile-matrix:
     name: Compile-only ${{ matrix.goos }}/${{ matrix.goarch }}
