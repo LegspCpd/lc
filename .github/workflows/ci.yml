@@ -136,9 +136,13 @@ jobs:
           if [ "$GOARCH" = "arm" ]; then export GOARM=7; fi
           suffix=""
           if [ "$GOOS" = "windows" ]; then suffix=".exe"; fi
+          version="dev"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="$GITHUB_REF_NAME"; fi
+          build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          ldflags="-X main.version=${version} -X main.commit=${GITHUB_SHA} -X main.buildDate=${build_date}"
           mkdir -p cross
-          go build -trimpath -o "cross/lc-${GOOS}-${GOARCH}${suffix}" ./cmd/lc
-          go build -trimpath -o "cross/lcd-${GOOS}-${GOARCH}${suffix}" ./cmd/lcd
+          go build -trimpath -ldflags "$ldflags" -o "cross/lc-${GOOS}-${GOARCH}${suffix}" ./cmd/lc
+          go build -trimpath -ldflags "$ldflags" -o "cross/lcd-${GOOS}-${GOARCH}${suffix}" ./cmd/lcd
           go test -c -o "cross/lc-test-${GOOS}-${GOARCH}${suffix}" ./internal/lc
       - name: Upload release binary
         if: startsWith(github.ref, 'refs/tags/v')
@@ -186,3 +190,57 @@ jobs:
               "${release_flags[@]}" \
               --repo "${GITHUB_REPOSITORY}"
           fi
+
+  release-verify:
+    name: Published install smoke (${{ matrix.os }}/${{ matrix.arch }})
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64 }
+          - { os: windows-latest, arch: amd64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install release into temporary directory and smoke-test (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          LC_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/lc-install-$GITHUB_RUN_ID"
+          cleanup() { rm -rf "$install_dir"; }
+          trap cleanup EXIT HUP INT TERM
+          LC_VERSION="$GITHUB_REF_NAME" LC_INSTALL_DIR="$install_dir" sh scripts/install.sh
+          test "$("$install_dir/lc" version)" != ""
+          "$install_dir/lc" version | grep -F "lc $GITHUB_REF_NAME"
+          "$install_dir/lcd" -version | grep -F "lcd $GITHUB_REF_NAME"
+          cleanup
+          test ! -e "$install_dir/lc"
+      - name: Install release into temporary directory and smoke-test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LC_TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $installDir = Join-Path $env:RUNNER_TEMP "lc-install-$env:GITHUB_RUN_ID"
+          try {
+            & "$env:GITHUB_WORKSPACE\scripts\install.ps1" -Version $env:GITHUB_REF_NAME -Arch $env:LC_TARGET_ARCH -InstallDir $installDir
+            if ($LASTEXITCODE -ne 0) { throw "Windows installer exited with $LASTEXITCODE" }
+            $lcVersion = (& "$installDir\lc.exe" version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $lcVersion -notlike "lc $env:GITHUB_REF_NAME *") {
+              throw "Unexpected lc version output: $lcVersion"
+            }
+            $lcdVersion = (& "$installDir\lcd.exe" -version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $lcdVersion -notlike "lcd $env:GITHUB_REF_NAME *") {
+              throw "Unexpected lcd version output: $lcdVersion"
+            }
+            Write-Host "Installed Windows $env:LC_TARGET_ARCH release and verified both binaries."
+          } finally {
+            Remove-Item -Path $installDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path -Path $installDir) { throw "Temporary install directory was not removed" }
