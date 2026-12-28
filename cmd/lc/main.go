@@ -14,11 +14,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/LegspCpd/lc/internal/lc"
+	"github.com/LegspCpd/lc/internal/selfupdate"
 )
 
 var (
@@ -42,6 +44,8 @@ func main() {
 		err = runServer(os.Args[2:])
 	case "client":
 		err = runClient(os.Args[2:])
+	case "update":
+		err = runUpdate(os.Args[2:])
 	case "version", "--version", "-version":
 		fmt.Printf("lc %s (%s, built %s, %s)\n", version, commit, buildDate, runtime.Version())
 	case "help", "--help", "-h":
@@ -64,11 +68,66 @@ Usage:
   lc init    -dir DIR -host HOST [-url HTTPS_URL] [-listen :443] [-local 127.0.0.1:1080]
   lc server  -config server.json
   lc client  -config client.json
+  lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
   lc version
 
 The client exposes SOCKS5 with no authentication on the configured loopback
 address. Keep that listener private. Configuration files are strict JSON.
+
+update checks the latest stable GitHub release, verifies the SHA-256 of the
+archive for this Linux/Android architecture, validates both new binaries, and
+atomically replaces lc and lcd beside the running lc executable. A failed
+replacement restores the previous binaries. Restart a running lcd service
+after an update; configuration, identities and the web panel are not touched.
 `)
+}
+
+func runUpdate(args []string) error {
+	fs := flag.NewFlagSet("update", flag.ContinueOnError)
+	check := fs.Bool("check", false, "report whether a newer stable release exists without changing files")
+	requested := fs.String("version", "", "install this release tag instead of the latest stable (for example v2.6.0)")
+	repo := fs.String("repo", selfupdate.DefaultRepo, "GitHub owner/repository providing the release")
+	binDir := fs.String("bin-dir", "", "directory containing lc and lcd (default: directory of this executable)")
+	force := fs.Bool("force", false, "reinstall or downgrade to the requested release")
+	apiBase := fs.String("api-base", "", "release API base URL override for staging and tests")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("update takes no positional arguments")
+	}
+	dir := *binDir
+	if dir == "" {
+		executable, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("locate running lc executable: %w", err)
+		}
+		if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+			executable = resolved
+		}
+		dir = filepath.Dir(executable)
+	}
+	result, err := selfupdate.Run(context.Background(), selfupdate.Options{
+		CurrentVersion: version, RequestedVersion: *requested, Repo: *repo,
+		BinDir: dir, APIBase: *apiBase, CheckOnly: *check, Force: *force,
+	})
+	if result.RolledBack {
+		fmt.Fprintln(os.Stderr, "lc update: replacement failed; previous binaries were restored")
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case *check && result.Available:
+		fmt.Printf("update available: %s -> %s\n", result.CurrentVersion, result.TargetVersion)
+	case *check:
+		fmt.Printf("lc is up to date (%s; checked %s)\n", result.CurrentVersion, result.TargetVersion)
+	case result.Updated:
+		fmt.Printf("updated lc and lcd to %s; restart any running lcd service to use the new binaries\n", result.TargetVersion)
+	default:
+		fmt.Printf("lc is up to date (%s)\n", result.TargetVersion)
+	}
+	return nil
 }
 
 func runInit(args []string) error {
