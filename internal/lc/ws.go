@@ -303,7 +303,13 @@ func (c *Client) dialUpgrade(ticket string) (io.ReadWriteCloser, error) {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("lc: upgrade carrier returned HTTP %d", resp.StatusCode)
 	}
-	if !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Upgrade")), mode) {
+	// The public carrier name is "ws", while the HTTP Upgrade token defined
+	// by RFC 6455 is "websocket". httpupgrade uses its own mode name.
+	expectedUpgrade := mode
+	if mode == TransportWS {
+		expectedUpgrade = "websocket"
+	}
+	if !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Upgrade")), expectedUpgrade) {
 		_ = resp.Body.Close()
 		return nil, errors.New("lc: upgrade response selected the wrong protocol")
 	}
