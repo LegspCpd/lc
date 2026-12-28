@@ -3,7 +3,10 @@
 本笔记服务于本仓库的 LC-1 参考实现：先说明常见方案各自在解决什么问题，再对照
 本实现哪些已经做到、哪些没有做、哪些需要实测。它是工程层面的设计背景，不是
 对这些项目的基准评测，也不构成“无法被识别/无法被阻断”的结论。协议资料以文末
-列出的官方仓库、项目文档和 RFC 为准；查阅日期为 2026-12-28，项目状态可能变化。
+列出的官方仓库、项目文档和 RFC 为准；项目资料查阅于 2026-12-28，GFW 测量文献
+与安装器资料查阅于 2026-12-29，项目状态可能变化。第 6 节只报告论文作者在其
+数据集和实验环境中的发现，**不是**本仓库对 GFW 当前行为的复现，也不是对
+LC-1 的检测或抗检测结论。
 
 ## 1. 比较维度
 
@@ -66,8 +69,10 @@ REALITY 面向的是“服务器没有自己的域名/证书，或想让探测�
 
 QUIC（RFC 9000）把传输握手、加密和流多路复用放在 UDP 上。TUIC 是直接基于 QUIC
 的代理协议，强调简单的流映射；Hysteria 2 同样以 QUIC 为基础，并在项目文档中
-讨论弱网、带宽与伪装等目标。它们和“TCP 上 TLS + HTTP/2 + 自定义复用”的取舍
-不同：
+讨论弱网、带宽与伪装等目标。“QUIC 加密了传输”不等于路径观察者看不到任何
+握手元数据：Initial 包使用可由观察者从可见字段推导的初始密钥，USENIX
+Security 2025 的 GFW 测量还专门研究了基于 QUIC SNI 的阻断（见第 6 节）。
+QUIC 系和“TCP 上 TLS + HTTP/2 + 自定义复用”的取舍不同：
 
 | 维度 | QUIC 系 | 本实现 |
 | --- | --- | --- |
@@ -177,7 +182,71 @@ naiveproxy 等项目则强调借助 Chromium 网络栈，使 HTTP/2、HTTP/3 与
 5. **正式验证**：对握手、Finished、重放、记录序号/窗口边界与失败状态机写状态
    模型测试；条件允许时请独立密码学/协议审计，再谈生产部署。
 
-## 6. 参考资料
+## 6. GFW 测量与规避研究
+
+本节文献均从论文首页核对题名、作者与发表出处，并阅读原文（不只看搜索摘要）。
+原文是动态下载到本机临时目录的第三方资料，没有提交进仓库。下表按主题排列，
+结论只适用于作者报告的环境；尤其是 GFW 的规则会变化，论文中的检测器也不能
+直接当作对 LC-1 的运行结果。
+
+| 研究 | 观察位置与方法 | 论文报告的核心发现 | 与 LC-1 的关系和限度 |
+| --- | --- | --- | --- |
+| *How China Detects and Blocks Shadowsocks*，IMC 2020 | 对 Shadowsocks 流量的被动特征分析，再对疑似端点做主动探测 | 用每连接起始数据包的长度、熵等筛出疑似连接，再以历史流量重放、变长随机数据等多种探测识别实现；作者也讨论了减少被动泄露与抵抗主动探测的防御 | 提醒“看起来随机”本身可能是特征。LC-1 不是 Shadowsocks，外层有真实 TLS、内层握手也不是 Shadowsocks 密文；这里没有被用来推断 LC-1 可被或不可被检测 |
+| *Detecting Probe-resistant Proxies*，NDSS 2020 | 从 10 Gbps 校园 ISP 视点采集的流量及 ZMap 主动扫描；用少量特制连接比较代理与普通主机响应 | 研究 obfs4、Lampshade、Shadowsocks、MTProto、Obfuscated SSH；即使无秘密时不应返回数据，TCP 超时、复位或数据阈值等可观察行为仍可能与普通主机不同；作者随后与实现者改进防御 | LC-1 对无效请求常直接回 cover，而不是保持沉默。该文没有测 LC-1，也不能把“沉默”或“有 cover”任选其一就当成已解决问题；响应码、TLS/HTTP 行为、时序都值得单独审计 |
+| *Geneva: Evolving Censorship Evasion Strategies*，CCS 2019 | 自动演化对单个数据包的修改/丢弃/注入/分片等操作，在实验网络和真实审查环境中测试 | 无需目的服务器配合的客户端策略可以演化出来；系统重新发现了已知手法，也找到新变体 | 提供了“客户端包级策略可被自动搜索”的方法论，不是 GFW 专项测量，也不是密码协议；LC-1 没有集成 Geneva，线协议兼容性不能被这种修改想当然保持 |
+| *How the Great Firewall of China Detects and Blocks Fully Encrypted Traffic*，USENIX Security 2023 | 在真实分布中观察部署后行为，结合受控实验推断被动检测规则 | 报告自 2021 年末起对全加密代理流量的实时检测；规则涉及常见协议指纹、比特分布、可打印字符的数量/位置等启发式，作者明确表示规则是推断且可能误伤普通流量 | 直接相关于任何“加密后完全不透明”的假设。LC-1 的 TLS 外层、固定握手和粗略分桶不自动消除内层可观察形态；反过来，该文的全加密检测器不能直接当作对 LC-1 的实测结论 |
+| *TLS in TLS: Identifying and Circumventing Detection of Encrypted TLS Handshakes*，USENIX Security 2024 | 协议无关的流量分类，研究“代理协议里封装另一层 TLS 握手”留下的指纹；在 ISP 规模流量上评估 | 报道路由中的嵌套 TLS 握手可被指纹识别，随机填充、多层封装甚至部分复用并不自动消除该信号 | LC-1 内层是自定义 X25519/签名握手而不是嵌套 TLS，套用该文的特定检测器并不合适；可迁移的教训是封装层数本身不等于不可区分。本条来自论文题名与原文摘要的谨慎对应，未做 LC-1 分类实验 |
+| *Exposing and Circumventing SNI-based QUIC Censorship of the Great Firewall of China*，USENIX Security 2025 | 对 QUIC 握手的被动分析、派生初始保护密钥解密 Initial，以及受控网络实验 | 报告 2024 年起针对部分域名的 QUIC/SNI 阻断，分析阻断位置、部署与规避；说明 QUIC 的实现与可观察握手元数据同样进入审查面 | 对 Hysteria/TUIC 等 UDP/QUIC 方案是直接背景，对纯 TCP 的 LC-1 不是部署检测结果。它不支持“改用 QUIC 就自然隐蔽”的推论 |
+
+### 6.1 对本项目下一步的具体含义
+
+1. **把手上的性质说窄。** LC-1 已有的是真实 TLS 1.3、双向身份认证、票据
+   防重放、逐记录 AEAD、有界复用与粗略长度分桶；没有证据表明这些性质叠加后
+   能躲过被动分类或主动确认。固定握手字节数、Go TLS/HTTP2 协议栈、路径及
+   cover 的可区分性，都应作为可观察面单独记录，而不是用“有加密”一句带过。
+2. **主动探测测试要同时看“回什么”和“怎么回”。** 默认占位页、404、错误
+   票据、错误 SNI、半截 POST、有效票据但坏内层帧均应进入同一探测矩阵，
+   记录证书、状态行、头、正文、RST/FIN、超时与包数。NDSS 2020 的启发是：
+   被拒绝的方式本身也能成为特征，所以静默、统一错误页或反代都不应未经验证
+   就宣称抵抗主动探测。
+3. **区分被动分类、主动确认和集体封禁。** 首包指纹、周期性流量分类、对
+   服务端点主动探测、按 IP/端口/SNI 封禁是不同观测手段；一次 TLS 握手成功、
+   一次浏览器能打开 cover、或单元测试全绿并不意味着其中任一项已通过。
+4. **不做真网攻击性测量的替代。** 本节的工程实验可以继续停留在仓库控制的
+   回环与 CI 环境，先建立可重复基线和失败样本。现实网络测量需要另行设计
+   对照、伦理审查、样本量与变更记录，并受当地法律和网络条款约束；当前仓库
+   不包含这类测量结果。
+
+## 7. 参考资料
+
+### 7.1 GFW 测量、规避与主动探测
+
+- *How China Detects and Blocks Shadowsocks*，IMC 2020，
+  DOI [10.1145/3419394.3423644](https://doi.org/10.1145/3419394.3423644)；
+  [论文页面](https://gfw.report/publications/imc20/en/)，
+  [原文 PDF](https://gfw.report/publications/imc20/data/paper/shadowsocks.pdf)。
+- *Detecting Probe-resistant Proxies*，Sergey Frolov、Jack Wampler、Eric Wustrow，
+  NDSS 2020，DOI [10.14722/ndss.2020.23087](https://doi.org/10.14722/ndss.2020.23087)。
+- *Geneva: Evolving Censorship Evasion Strategies*，Kevin Bock、George Hughey、
+  Xiao Qiang、Dave Levin，CCS 2019，
+  DOI [10.1145/3319535.3363189](https://doi.org/10.1145/3319535.3363189)，
+  [原文 PDF](https://geneva.cs.umd.edu/papers/geneva_ccs19.pdf)。
+- *How the Great Firewall of China Detects and Blocks Fully Encrypted Traffic*，
+  Mingshi Wu 等，USENIX Security 2023，
+  [论文页面](https://www.usenix.org/conference/usenixsecurity23/presentation/wu-mingshi)，
+  [原文 PDF](https://www.usenix.org/system/files/usenixsecurity23-wu-mingshi.pdf)。
+- *TLS in TLS: Identifying and Circumventing Detection of Encrypted TLS
+  Handshakes*，Diwen Xue、Michalis Kallitsis、Amir Houmansadr、Roya Ensafi，
+  USENIX Security 2024，
+  [原文 PDF](https://www.usenix.org/system/files/usenixsecurity24-xue-fingerprinting.pdf)。
+- *Exposing and Circumventing SNI-based QUIC Censorship of the Great Firewall
+  of China*，Ali Zohaib 等，USENIX Security 2025，
+  [原文 PDF](https://www.usenix.org/system/files/usenixsecurity25-zohaib.pdf)。
+
+以上为动态上游资料；核对时下载的原件仅用于阅读，不随仓库分发。论文的贡献、
+数据与限制以作者原文为准，本笔记的摘要不应替代原文。
+
+### 7.2 协议、标准与项目资料
 
 - AnyTLS 官方仓库：<https://github.com/anytls/anytls-go>
 - REALITY：<https://github.com/XTLS/REALITY>；Xray-core：<https://github.com/XTLS/Xray-core>

@@ -16,19 +16,25 @@ Shadowsocks/REALITY/Hysteria 节点。
 记录层的原地加解密与发送缓冲复用；线协议仍为 LC-1 v1，与 `v2.1.0` 客户端/中继
 保持兼容。这些是记录层的工程实现优化，不代表端到端“百倍性能”或抗审查结论。
 
+`v2.2.1` 补充安装器与 GFW 测量文献调研，并把公开 Release 的 Linux 部署验证
+收紧为：标签流水线在发布后下载**该标签的精确版本**，真实安装为 systemd 服务，
+核对二进制版本、健康检查、未登录访问边界、最小权限与再次部署不覆盖状态。
+运行时功能与线协议没有变化；研究结论见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+与 [docs/RESEARCH.md](docs/RESEARCH.md)。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.2.0）
+## Web 控制台（v2.2.1）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（`latest` 已指向 `v2.2.0`，也可以显式固定）：
+先安装包含 Web 控制台的版本（`latest` 已指向 `v2.2.1`，也可以显式固定）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.1 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -83,6 +89,9 @@ lc client --config ./client.json
 - 这仍然是独立 LC-1 协议。Web 控制台不会把流量变成 Shadowsocks、Trojan 或
   AnyTLS，也不保证穿透特定网络；GFW 对抗研究见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 - 更完整的威胁边界、API 和运维说明见 [docs/DASHBOARD.md](docs/DASHBOARD.md)。
+- 安装器、systemd 服务化与 3x-ui、Hysteria、Docker 官方脚本的只读取证对照见
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)；正式 Release 的安装验证记录见
+  [docs/DEPLOYMENT_SMOKE.md](docs/DEPLOYMENT_SMOKE.md)。
 
 ## 安装
 
@@ -106,8 +115,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.2.0 或 2.2.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.0 sh
+# 固定版本；版本号可以写 v2.2.1 或 2.2.1
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.1 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -193,7 +202,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.2.1 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -341,7 +350,7 @@ go build -trimpath -o lc ./cmd/lc
    `httptest`、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显。记录层测试覆盖空、
    分桶边界和最大负载的原地加密往返；CI 另运行 `BenchmarkRecordWriteFrame` /
    `BenchmarkRecordReadFrame` 作为回归观测（输出分配数据，不设未经测量的性能门槛）。
-3. 独立的 `deploy-smoke` 作业在 Ubuntu runner 上对最新 Release 真正运行
+3. 独立的 `deploy-smoke` 作业在 Ubuntu runner 上对当时公开的 `latest` Release 真正运行
    `scripts/deploy.sh`，验证 systemd 启动、健康检查、未登录 `/api/overview` 返回
    401，以及第二次部署不覆盖环境文件和持久证书/身份；并在结束时清理服务、账户
    和临时目录。
@@ -357,12 +366,14 @@ go build -trimpath -o lc ./cmd/lc
    Linux 归档执行 `lc version` / `lcd -version` 核对标签版本；Android 归档只验证
    安装、归档内容及 `go version -m` 中的 `GOOS=android`、`GOARCH`、`CGO_ENABLED=1`，
    并核对二进制中已嵌入标签版本与提交（NDK 外部链接不会在构建元数据中保留
-   `-ldflags`），**不运行** Android 二进制。检查后删除临时安装目录；其余架构也只编译和打包，
-   不执行目标程序。
+   `-ldflags`），**不运行** Android 二进制。Linux 还会以固定标签运行
+   `scripts/verify-release-deploy.sh`，经 `deploy.sh` 安装刚发布的精确版本，
+   检查 systemd 启动、版本、认证边界、健康、幂等重部署与清理。检查后删除临时
+   安装目录；其余架构也只编译和打包，不执行目标程序。
 
 ```sh
-git tag v2.2.0
-git push origin v2.2.0
+git tag v2.2.1
+git push origin v2.2.1
 ```
 
 ## 许可证
