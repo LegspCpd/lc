@@ -40,6 +40,20 @@ func startTransportIntegration(t *testing.T, mode, fingerprint string, shaping .
 	ts.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
+	if mode == TransportQUIC {
+		quicServer, listenErr := relay.ListenQUIC(ts.Listener.Addr().String(), ts.TLS)
+		if listenErr != nil {
+			t.Fatalf("ListenQUIC: %v", listenErr)
+		}
+		serveCtx, cancelServe := context.WithCancel(context.Background())
+		serveDone := make(chan error, 1)
+		go func() { serveDone <- quicServer.Serve(serveCtx) }()
+		t.Cleanup(func() {
+			cancelServe()
+			_ = quicServer.Close()
+			<-serveDone
+		})
+	}
 
 	cc, err := LoadClientConfig(filepath.Join(dir, "client.json"))
 	if err != nil {
@@ -98,6 +112,7 @@ func TestAllTransportCarriersEndToEnd(t *testing.T) {
 		{TransportHTTPUpgrade, FingerprintSafari},
 		{TransportHTTPUpgrade, FingerprintEdge},
 		{TransportHTTPUpgrade, FingerprintIOS},
+		{TransportQUIC, FingerprintGo},
 	}
 	echoAddr := startTCPEcho(t)
 	payload := make([]byte, 147456+17)
@@ -157,9 +172,20 @@ func TestTrafficShapingAcrossCarriersEndToEnd(t *testing.T) {
 		payload[i] = byte((i*53 + 11) % 253)
 	}
 	shaping := TransportConfig{PaddingBlocks: MaxPaddingBlocks, IdleCoverMS: MinIdleCoverMS}
-	for _, mode := range []string{TransportHTTPS, TransportGRPC, TransportWS, TransportHTTPUpgrade} {
+	carriers := []struct {
+		mode string
+		fp   string
+	}{
+		{TransportHTTPS, FingerprintChrome},
+		{TransportGRPC, FingerprintChrome},
+		{TransportWS, FingerprintChrome},
+		{TransportHTTPUpgrade, FingerprintChrome},
+		{TransportQUIC, FingerprintGo},
+	}
+	for _, carrier := range carriers {
+		mode := carrier.mode
 		t.Run(mode, func(t *testing.T) {
-			proxyAddr, relay := startTransportIntegration(t, mode, FingerprintChrome, shaping)
+			proxyAddr, relay := startTransportIntegration(t, mode, carrier.fp, shaping)
 			conn, err := dialSOCKSConnect(proxyAddr, echoAddr, 15*time.Second)
 			if err != nil {
 				t.Fatalf("SOCKS CONNECT: %v", err)

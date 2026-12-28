@@ -5,7 +5,7 @@ export interface Traffic {
   last_seen?: string;
 }
 
-export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade";
+export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade" | "quic";
 export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios";
 
 export interface TransportConfig {

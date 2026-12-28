@@ -299,6 +299,8 @@ func (c *Client) dialSession() (*Session, error) {
 		raw, err = c.openH2Stream(ticket)
 	case TransportWS, TransportHTTPUpgrade:
 		raw, err = c.dialUpgrade(ticket)
+	case TransportQUIC:
+		raw, err = c.openQUIC(ticket)
 	default:
 		err = errors.New("lc: unsupported transport mode")
 	}

@@ -12,7 +12,8 @@ const MODES: { id: TransportMode; label: string; description: MessageKey }[] = [
   { id: "https", label: "HTTPS · H2", description: "transportModeHttpsDesc" },
   { id: "grpc", label: "gRPC · H2", description: "transportModeGrpcDesc" },
   { id: "ws", label: "WSS · WS", description: "transportModeWsDesc" },
-  { id: "httpupgrade", label: "HTTP Upgrade", description: "transportModeHttpupgradeDesc" }
+  { id: "httpupgrade", label: "HTTP Upgrade", description: "transportModeHttpupgradeDesc" },
+  { id: "quic", label: "QUIC · UDP", description: "transportModeQuicDesc" }
 ];
 
 const FINGERPRINTS: { id: TransportFingerprint; label: string }[] = [
@@ -28,7 +29,8 @@ export const MODE_LABELS: Record<TransportMode, string> = {
   https: "HTTPS",
   grpc: "gRPC",
   ws: "WebSocket",
-  httpupgrade: "HTTP Upgrade"
+  httpupgrade: "HTTP Upgrade",
+  quic: "QUIC"
 };
 
 interface TransportPanelProps {
@@ -124,7 +126,7 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
                   role="radio"
                   aria-checked={draft.mode === mode.id}
                   className={draft.mode === mode.id ? "transport-mode active" : "transport-mode"}
-                  onClick={() => edit({ mode: mode.id })}
+                  onClick={() => edit(mode.id === "quic" ? { mode: mode.id, fingerprint: "golang" } : { mode: mode.id })}
                   disabled={busy}
                 >
                   <span className="transport-mode-top"><code>{mode.label}</code><span className="transport-radio" /></span>
@@ -156,9 +158,9 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
                 onChange={event => edit({ fingerprint: event.target.value as TransportFingerprint })}
                 disabled={busy}
               >
-                {FINGERPRINTS.map(fp => <option key={fp.id} value={fp.id}>{fp.label}</option>)}
+                {FINGERPRINTS.map(fp => <option key={fp.id} value={fp.id} disabled={draft.mode === "quic" && fp.id !== "golang"}>{fp.label}</option>)}
               </select>
-              <small>{t("transportFingerprintHint")}</small>
+              <small>{t(draft.mode === "quic" ? "transportQuicFingerprintHint" : "transportFingerprintHint")}</small>
             </label>
           </div>
           <fieldset className="transport-fieldset shaping-fieldset">

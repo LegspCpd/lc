@@ -186,19 +186,42 @@ func runServer(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-		_ = srv.Close()
-	}()
-	log.Printf("relay listening on %s (TLS 1.3, HTTP/2, stream path %s)", addr, lc.StreamPath)
-	err = srv.ListenAndServeTLS("", "")
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	quicServer, err := relay.ListenQUIC(addr, tlsConfig)
+	if err != nil {
+		return fmt.Errorf("start relay QUIC listener: %w", err)
 	}
-	return err
+	errCh := make(chan error, 2)
+	go func() {
+		serveErr := srv.ListenAndServeTLS("", "")
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+		errCh <- serveErr
+	}()
+	go func() { errCh <- quicServer.Serve(ctx) }()
+	log.Printf("relay listening on %s (TLS 1.3 TCP and UDP/QUIC %s, stream path %s)", addr, lc.QUICALPN, lc.StreamPath)
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case runErr = <-errCh:
+		// A fatal TCP or UDP listener failure tears down the other listener.
+		stop()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_ = srv.Shutdown(shutdownCtx)
+	_ = srv.Close()
+	cancel()
+	_ = quicServer.Close()
+	// Each serving goroutine owns exactly one send on the buffered channel.
+	for i := 0; i < 2; i++ {
+		if serveErr := <-errCh; runErr == nil && serveErr != nil {
+			runErr = serveErr
+		}
+	}
+	if runErr != nil {
+		return fmt.Errorf("relay server: %w", runErr)
+	}
+	return nil
 }
 
 func runClient(args []string) error {

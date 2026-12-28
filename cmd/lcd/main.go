@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -15,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/LegspCpd/lc/internal/lc"
 	"github.com/LegspCpd/lc/internal/panel"
 )
 
@@ -73,17 +72,18 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	errCh := make(chan error, 2)
+	quicServer, err := app.ListenQUIC()
+	if err != nil {
+		log.Fatalf("lcd: relay QUIC startup failed: %v", err)
+	}
+	errCh := make(chan error, 3)
 	go func() {
-		tlsCfg := relayServer.TLSConfig
-		if tlsCfg == nil {
-			tlsCfg = &tls.Config{MinVersion: tls.VersionTLS13}
-		}
 		// Certificates are already installed in TLSConfig.
 		errCh <- relayServer.ListenAndServeTLS("", "")
 	}()
 	go func() { errCh <- panelServer.ListenAndServe() }()
-	log.Printf("lc relay %s listening on %s (TLS); dashboard http://%s", version, app.RelayListen(), *panelListen)
+	go func() { errCh <- quicServer.Serve(ctx) }()
+	log.Printf("lc relay %s listening on %s (TLS TCP and UDP/QUIC %s); dashboard http://%s", version, app.RelayListen(), lc.QUICALPN, *panelListen)
 	var runErr error
 	select {
 	case <-ctx.Done():
@@ -94,7 +94,16 @@ func main() {
 	defer cancel()
 	_ = relayServer.Shutdown(shutdownCtx)
 	_ = panelServer.Shutdown(shutdownCtx)
-	if runErr != nil && !errors.Is(runErr, http.ErrServerClosed) {
+	_ = quicServer.Close()
+	// relayServer and panelServer each send once; the first error may already
+	// have been received by the select above. Drain all serving goroutines so
+	// listener and session cleanup completes before the process exits.
+	for i := 0; i < 3; i++ {
+		if serveErr := <-errCh; runErr == nil && serveErr != nil {
+			runErr = serveErr
+		}
+	}
+	if runErr != nil {
 		log.Fatalf("lcd: server stopped: %v", runErr)
 	}
 }

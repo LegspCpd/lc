@@ -53,6 +53,11 @@ type transportUsage struct {
 	accepted atomic.Uint64
 }
 
+// transportModes is also the stable display order for the panel counters.
+var transportModes = []string{
+	TransportHTTPS, TransportGRPC, TransportWS, TransportHTTPUpgrade, TransportQUIC,
+}
+
 type ticketCache struct {
 	mu    sync.Mutex
 	seen  map[string]int64
@@ -108,9 +113,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		streamPath: streamPath,
 		transport:  tc,
 		tickets:    &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
-		usage: map[string]*transportUsage{
-			TransportHTTPS: {}, TransportGRPC: {}, TransportWS: {}, TransportHTTPUpgrade: {},
-		},
+		usage:      make(map[string]*transportUsage, len(transportModes)),
+	}
+	for _, mode := range transportModes {
+		s.usage[mode] = &transportUsage{}
 	}
 	allowed, allowedKeys, err := validateClients(cfg.Clients)
 	if err != nil {
@@ -210,11 +216,12 @@ func (s *Server) transportSnapshot() TransportConfig {
 	return s.transport
 }
 
-// TransportUsage returns a stable four-row snapshot in declaration order.
+// TransportUsage returns a stable snapshot in transportModes order.
 func (s *Server) TransportUsage() []TransportUsage {
-	modes := []string{TransportHTTPS, TransportGRPC, TransportWS, TransportHTTPUpgrade}
-	out := make([]TransportUsage, 0, len(modes))
-	for _, mode := range modes {
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
+	out := make([]TransportUsage, 0, len(transportModes))
+	for _, mode := range transportModes {
 		u := s.usage[mode]
 		out = append(out, TransportUsage{Mode: mode, Active: u.active.Load(), Accepted: u.accepted.Load()})
 	}
@@ -393,20 +400,14 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID s
 	if mode == TransportGRPC {
 		carrier = &grpcPayloadStream{raw: rw}
 	}
-	s.serveCarrier(carrier, clientID, mode)
+	s.serveCarrier(carrier, mode)
 }
 
-func (s *Server) serveCarrier(carrier io.ReadWriteCloser, clientID, mode string) {
-	defer s.beginTransport(mode)()
+func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 	counted := &countingReadWriteCloser{ReadWriteCloser: carrier}
 	s.mu.RLock()
 	allowedKeys := s.allowedKeys
-	observer := s.observer
 	s.mu.RUnlock()
-	if observer != nil {
-		observer.SessionOpened(clientID)
-		defer func() { observer.SessionClosed(clientID, counted.rx.Load(), counted.tx.Load()) }()
-	}
 	conn, err := serverHandshake(counted, ServerHandshakeConfig{
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
@@ -415,6 +416,18 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, clientID, mode string)
 	})
 	if err != nil {
 		return
+	}
+	// Count and publish a session only after the inner key exchange has named
+	// an allowed client. In particular, QUIC has no outer ticket: its outer TLS
+	// proves possession of the relay certificate, not the client's identity.
+	endTransport := s.beginTransport(mode)
+	defer endTransport()
+	s.mu.RLock()
+	observer := s.observer
+	s.mu.RUnlock()
+	if observer != nil {
+		observer.SessionOpened(conn.clientID)
+		defer func() { observer.SessionClosed(conn.clientID, counted.rx.Load(), counted.tx.Load()) }()
 	}
 	hooks := sessionHooks{onOpen: s.handleOpen, onOpenUDP: s.handleOpenUDP}
 	sess := newSession(conn, false, hooks)
@@ -463,7 +476,7 @@ func (s *Server) serveUpgrade(w http.ResponseWriter, r *http.Request, clientID, 
 		carrier = &bufferedUpgradeConn{raw: raw, br: rw.Reader}
 	}
 	defer carrier.Close()
-	s.serveCarrier(carrier, clientID, mode)
+	s.serveCarrier(carrier, mode)
 }
 
 func (s *Server) handleOpen(st *Stream, payload []byte) {

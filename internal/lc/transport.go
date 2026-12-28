@@ -21,7 +21,14 @@ const (
 	TransportGRPC        = "grpc"
 	TransportWS          = "ws"
 	TransportHTTPUpgrade = "httpupgrade"
+	TransportQUIC        = "quic"
 )
+
+// QUICALPN names the application protocol carried by an lc QUIC connection.
+// It is deliberately distinct from h3 so generic HTTP/3 clients never reach
+// the LC-1 handshake. QUIC uses Go's TLS stack and a pinned server certificate;
+// the inner LC-1 handshake separately authenticates the client and server.
+const QUICALPN = "lc-quic-v1"
 
 // Traffic-shaping bounds. Zero disables each feature. Extra padding is drawn
 // from 0..PaddingBlocks in whole 256-byte buckets, subject to record headroom.
@@ -77,6 +84,8 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		out.Mode = TransportWS
 	case "httpupgrade", "http-upgrade":
 		out.Mode = TransportHTTPUpgrade
+	case "quic":
+		out.Mode = TransportQUIC
 	default:
 		return TransportConfig{}, fmt.Errorf("lc: unsupported transport mode %q", in.Mode)
 	}
@@ -86,6 +95,9 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	case "chrome", "firefox", "safari", "edge", "ios":
 	default:
 		return TransportConfig{}, fmt.Errorf("lc: unsupported TLS fingerprint %q", in.Fingerprint)
+	}
+	if out.Mode == TransportQUIC && out.Fingerprint != FingerprintGo {
+		return TransportConfig{}, errors.New("lc: QUIC transport requires the golang TLS stack; browser uTLS fingerprints are only available to TCP carriers")
 	}
 	if out.Path == "" {
 		out.Path = legacyPath

@@ -2,6 +2,7 @@ package panel
 
 import (
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -73,6 +74,16 @@ func (a *App) TLSConfig() *tls.Config { return a.tlsConfig.Clone() }
 
 // RelayListen returns the persisted public relay listen address.
 func (a *App) RelayListen() string { return a.store.snapshot().Listen }
+
+// ListenQUIC binds the relay's UDP/QUIC listener on the same public address
+// as its TCP/TLS listener. The caller starts the returned server with Serve
+// and closes it during shutdown. The relay certificate is cloned internally.
+func (a *App) ListenQUIC() (*lc.QUICServer, error) {
+	if a == nil || a.relay == nil || a.tlsConfig == nil {
+		return nil, errors.New("panel: relay QUIC listener is unavailable")
+	}
+	return a.relay.ListenQUIC(a.RelayListen(), a.tlsConfig)
+}
 
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()

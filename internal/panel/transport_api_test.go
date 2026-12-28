@@ -45,7 +45,7 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	if updated.Transport != selection {
 		t.Fatalf("updated transport = %+v, want %+v", updated.Transport, selection)
 	}
-	if len(updated.TransportUsage) != 4 {
+	if len(updated.TransportUsage) != 5 {
 		t.Fatalf("transport usage rows = %d", len(updated.TransportUsage))
 	}
 	status, _, body = api.request(http.MethodGet, "/api/overview", nil)
@@ -123,5 +123,57 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	}
 	if sc.Transport != selection {
 		t.Fatalf("standalone relay config was not synchronized: %+v", sc.Transport)
+	}
+
+	quicSelection := lc.TransportConfig{Mode: lc.TransportQUIC, Path: "/v2/quic-session", Fingerprint: lc.FingerprintGo, PaddingBlocks: 13, IdleCoverMS: 30000}
+	status, _, body = restarted.request(http.MethodPut, "/api/transport", map[string]any{"transport": quicSelection})
+	if status != http.StatusOK {
+		t.Fatalf("select QUIC: %d %s", status, body)
+	}
+	quicUpdated := decodeBody[struct {
+		Transport      lc.TransportConfig  `json:"transport"`
+		TransportUsage []lc.TransportUsage `json:"transport_usage"`
+	}](t, body)
+	if quicUpdated.Transport != quicSelection || len(quicUpdated.TransportUsage) != 5 || quicUpdated.TransportUsage[4].Mode != lc.TransportQUIC {
+		t.Fatalf("QUIC update = %+v", quicUpdated)
+	}
+	status, _, bundle = restarted.request(http.MethodGet, "/api/clients/"+created.Client.ID+"/bundle", nil)
+	if status != http.StatusOK {
+		t.Fatalf("QUIC bundle: %d", status)
+	}
+	zr, err = zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var quicBundled *lc.ClientConfig
+	for _, f := range zr.File {
+		if f.Name != "client.json" {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		raw, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var decoded lc.ClientConfig
+		if err = json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("decode bundled QUIC client.json: %v", err)
+		}
+		quicBundled = &decoded
+	}
+	if quicBundled == nil || quicBundled.Transport != quicSelection || quicBundled.ServerURL != "https://relay.example.test"+quicSelection.Path {
+		t.Fatalf("QUIC bundle = %+v", quicBundled)
+	}
+	again := newTestAPI(t, dir)
+	if status, _, body = again.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after QUIC restart: %d %s", status, body)
+	}
+	status, _, body = again.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != quicSelection {
+		t.Fatalf("QUIC transport not persisted: %d %s", status, body)
 	}
 }

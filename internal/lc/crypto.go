@@ -288,7 +288,9 @@ func serverHandshake(rw io.ReadWriteCloser, cfg ServerHandshakeConfig) (*Conn, e
 		!hmac.Equal(clientFinished[5:], keys.clientFin) {
 		return nil, errors.New("client Finished verification failed")
 	}
-	return newConnWithShaping(rw, keys.serverAEAD, keys.clientAEAD, false, cfg.Shaping), nil
+	conn := newConnWithShaping(rw, keys.serverAEAD, keys.clientAEAD, false, cfg.Shaping)
+	conn.clientID = ClientID(clientPub)
+	return conn, nil
 }
 
 func writeAll(w io.Writer, p []byte) error {

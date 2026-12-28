@@ -59,7 +59,10 @@ type Frame struct {
 // a single reader consumes records in order. Any authentication or framing
 // failure is fatal to the session.
 type Conn struct {
-	rw        io.ReadWriteCloser
+	rw io.ReadWriteCloser
+	// clientID is set by the server after the inner handshake proves the
+	// client's key. It is never taken from an unauthenticated outer request.
+	clientID  string
 	send      cipher.AEAD
 	recv      cipher.AEAD
 	sendLabel []byte
