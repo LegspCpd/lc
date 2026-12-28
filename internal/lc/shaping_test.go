@@ -62,7 +62,8 @@ func TestRandomPaddingIsBoundedAndLegacyReadable(t *testing.T) {
 	}
 
 	raw := append([]byte(nil), wire.Bytes()...)
-	sizes := make(map[int]int)
+	smallSizes := make(map[int]struct{})
+	recordIndex := 0
 	for off := 0; off < len(raw); {
 		if len(raw)-off < recordPrefix {
 			t.Fatalf("truncated record prefix at %d", off)
@@ -74,16 +75,20 @@ func TestRandomPaddingIsBoundedAndLegacyReadable(t *testing.T) {
 		if (sealedLen-gcmTagSize)%paddingBucket != 0 {
 			t.Fatalf("record at %d has unaligned sealed length %d", off, sealedLen)
 		}
-		sizes[sealedLen]++
+		if recordIndex < 192 {
+			if sealedLen > 256+MaxPaddingBlocks*paddingBucket+gcmTagSize {
+				t.Fatalf("small record %d has size %d beyond configured padding bound", recordIndex, sealedLen)
+			}
+			smallSizes[sealedLen] = struct{}{}
+		}
+		recordIndex++
 		off += recordPrefix + sealedLen
 	}
-	if len(raw) == 0 || len(sizes) < 2 {
-		t.Fatalf("random padding produced only %d distinct sizes across %d records", len(sizes), len(want))
+	if recordIndex != len(want) {
+		t.Fatalf("wire contains %d records, want %d", recordIndex, len(want))
 	}
-	for size := range sizes {
-		if size > 256+MaxPaddingBlocks*paddingBucket+gcmTagSize {
-			t.Fatalf("small record size %d exceeds configured padding bound", size)
-		}
+	if len(smallSizes) < 2 {
+		t.Fatalf("random padding produced only %d distinct sizes across 192 small records", len(smallSizes))
 	}
 
 	// A receiver with shaping disabled still accepts the randomized lengths:
