@@ -47,6 +47,10 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
    `README.txt`、`ca.pem`、`client.json`、`client.key`，且不是空包或损坏文件。
 4. 在面板切换到 gRPC 载体、Firefox 指纹和有限整形参数，验证 API 成功提示、
    刷新后的值仍一致；复制连接命令并读回系统剪贴板；最后退出并再次登录。
+   同一场景还检查生命周期通知卡片：初始投递关闭、未保存更改状态、拒绝非
+   HTTPS 地址、保存带令牌的 `https://hooks.example.test/…` 后只显示脱敏端点、
+   刷新后仍保持启用且不回显令牌、停用后目标保留、移除后恢复未配置。浏览器
+   只访问本机管理面，不向该示例域名投递任何事件。
    测试监测 `pageerror`、控制台异常和意外的 5xx 响应，并在失败时保留
    Playwright 截图/trace 报告；trap 与“总是运行”的上传步骤负责清理默认
    systemd 服务、`lc` 账户、unit、环境、数据与临时二进制。
@@ -100,6 +104,39 @@ unit 日志和状态辅助诊断。
 测试覆盖。退出时临时目录与其余冒烟资源一并清除。
 
 ## 4. 已归档的公开运行
+
+### v2.8.0
+
+- 带说明的标签对象为 `2acdc5a300931653ca73a16dd67e6210e6914a93`，指向提交
+  `5d8f1f3d30c78490b5d33e2985760f27d2707e7a`。
+- [v2.8.0](https://github.com/LegspCpd/lc/releases/tag/v2.8.0) 是公开、非 draft、
+  非 prerelease 的 Release，仓库 `latest` 指向它。GitHub API 核验共有 36 个
+  `uploaded` 资产：17 个平台归档、17 个独立摘要、`SHA256SUMS` 和 `install.sh`。
+- 标签流水线：[Test 52378468721](https://github.com/LegspCpd/lc/actions/runs/52378468721)
+  3/3 个作业成功，包含 Dashboard 类型检查与 Vite 构建、Linux amd64 单元/回环
+  集成与 vet、竞态检查及格式/脚本校验；[Build 52378468821](https://github.com/LegspCpd/lc/actions/runs/52378468821)
+  18/18 个作业成功，即 Web 构建和 13 个 Linux + 4 个 Android 目标。
+- [Acceptance and Release 52378714929](https://github.com/LegspCpd/lc/actions/runs/52378714929)
+  是标签构建完成后的验收运行，`stage`、`browser-e2e`、`publish`、
+  `published-install` 4/4 成功。发布阶段在 `2026-12-28T20:28:07Z`
+  （Asia/Shanghai 为 2026-12-29 04:28:07）创建公开 Release；随后
+  `published-install` 才从公开资产重新下载并完成安装冒烟。
+- 真实 Chromium 日志记录 `tests/panel.spec.js:33:1` 的单场景
+  `1 passed (11.7s)`，其中已包含上述新增通知表单的保存、刷新、停用与移除断言。
+  该场景只操作本地面板及示例 HTTPS 地址，不验证真实第三方接收端。
+- 发布后冒烟日志显示以公开 `v2.8.0` Linux amd64 归档完成两次 systemd 安装，
+  版本为 `lc v2.8.0` / `lcd v2.8.0 (commit 5d8f1f3…, built 2026-12-28T20:24:52Z)`；
+  随后用公开 `v2.6.0` 种子在临时目录执行自更新，输出
+  `updated lc and lcd to v2.8.0`，并最终报告
+  `Verified published v2.8.0: pinned binaries, first install, systemd startup,
+  loopback auth boundary, health, idempotent redeploy and public-release self-update.`。
+- 同提交的 `main` 预验收也已成功：Test `52377608222` 为 3/3、Build
+  `52377608289` 为 18/18，未打标签的 Acceptance `52377852767` 的临时安装与
+  浏览器作业通过，发布相关作业按设计跳过。
+- 证据边界：通知单元/回环集成测试使用本地 TLS `httptest` 服务器验证投递、
+  重试、脱敏、拒绝重定向和队列状态；未用真实第三方 Webhook 或公网 DNS
+  验证端到端可达性。Linux 运行执行仍只在 Ubuntu amd64 runner，Android 及
+  其余 Linux 目标仍只编译和静态校验；没有新增性能倍数或抗审查保证。
 
 ### v2.2.1
 
