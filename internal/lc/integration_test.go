@@ -123,7 +123,7 @@ func readSOCKSReply(r io.Reader) (string, error) {
 	return net.JoinHostPort(host, strconv.Itoa(int(port))), nil
 }
 
-func socksConnect(proxyAddr, target string, timeout time.Duration) (net.Conn, error) {
+func dialSOCKSConnect(proxyAddr, target string, timeout time.Duration) (net.Conn, error) {
 	conn, err := dialSOCKSGreeting(proxyAddr, timeout)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func startTCPEcho(t *testing.T) string {
 func TestSOCKS5TCPEndToEnd(t *testing.T) {
 	proxyAddr := startIntegration(t)
 	echoAddr := startTCPEcho(t)
-	conn, err := socksConnect(proxyAddr, echoAddr, 15*time.Second)
+	conn, err := dialSOCKSConnect(proxyAddr, echoAddr, 15*time.Second)
 	if err != nil {
 		t.Fatalf("SOCKS CONNECT: %v", err)
 	}
