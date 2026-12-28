@@ -469,7 +469,7 @@ func backupBinaries(binDir, stage string) (backups map[string]string, modes map[
 
 func installBinaries(binDir string, candidates, backups map[string]string, modes map[string]os.FileMode, replace func(oldPath, newPath string) error) (rolledBack bool, err error) {
 	names := []string{"lc", "lcd"}
-	for i, name := range names {
+	for _, name := range names {
 		if mode := modes[name]; mode&0o111 == 0 {
 			mode |= 0o700
 			modes[name] = mode
