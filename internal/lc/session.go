@@ -106,6 +106,12 @@ func (s *Session) readLoop() {
 
 func (s *Session) handleFrame(f Frame) error {
 	switch f.Type {
+	case FrameChaff:
+		if f.Flags != 0 || f.StreamID != 0 {
+			return errors.New("lc: malformed CHAFF frame")
+		}
+		// Authenticated cover traffic has no effect on streams or flow credit.
+		return nil
 	case FrameOpen:
 		if s.roleClient || s.hooks.onOpen == nil {
 			return errors.New("lc: unexpected OPEN frame")

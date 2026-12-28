@@ -21,6 +21,11 @@ Docker、Node、数据库或面板代理，也不是第三方代理内核的管�
 `server.json`；这是传输外形选择，不是新增 LC 密码套件。详见
 [TRANSPORTS.md](TRANSPORTS.md)。
 
+`v2.4.0` 起同一面板还可设置每个记录随机追加的 256 字节块数
+（`padding_blocks`，0..64）与静默期 cover（`idle_cover_ms`，0 或
+100..60000 ms）。两者默认 0；与载体设置一起热应用到新会话并写入下载 bundle。
+空载/静默掩护不是恒定速率流量，详见 [TRANSPORTS.md](TRANSPORTS.md)。
+
 `v2.2.0` 起根用户可以运行 `scripts/deploy.sh`（通常经 `curl … | sudo env
 LC_HOST=relay.example.com sh`）完成 systemd 主机部署。它把发布版二进制装到
 `/usr/local/bin`，以无登录系统账户 `lc` 运行 `lc.service`，环境文件为
@@ -98,7 +103,7 @@ lcd -data-dir /var/lib/lc -host relay.example.com \
 
 | 文件 | 内容 |
 | --- | --- |
-| `client.json` | 监听 `127.0.0.1:1080`、服务器 URL、SNI、服务器 Ed25519 公钥、客户端 ID、相对密钥与 CA 路径，以及 `transport.mode`、`transport.path`、`transport.fingerprint` |
+| `client.json` | 监听 `127.0.0.1:1080`、服务器 URL、SNI、服务器 Ed25519 公钥、客户端 ID、相对密钥与 CA 路径，以及 `transport.mode`、`transport.path`、`transport.fingerprint`、`transport.padding_blocks`、`transport.idle_cover_ms` |
 | `client.key` | 当前客户端 Ed25519 私钥种子（0600 目标权限） |
 | `ca.pem` | 服务器当前 TLS 证书（默认自签情况下是信任锚） |
 | `README.txt` | 最小客户端启动提示 |
@@ -108,8 +113,8 @@ zip 是普通容器，不提供加密保护；bundle 是一组长期凭据。应
 部署可能需要调整 `ca_file` 或替换信任锚。修改服务器证书不会自动重新生成已下载
 bundle，证书续期后请重新下载或在客户端更新 CA 配置。
 
-切换传输模式或路径后，服务器公钥和客户端身份不变，但旧 bundle 的
-`client.json` 仍指向旧模式/路径，必须重新下载并替换客户端配置后重启客户端。
+切换传输模式、路径或整形参数后，服务器公钥和客户端身份不变，但旧 bundle 的
+`client.json` 仍保留旧设置，必须重新下载并替换客户端配置后重启客户端。
 切换不会主动中断已经建立的旧会话；新会话必须使用新配置。
 
 LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为无客户端，面板会将
@@ -153,7 +158,7 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 | `DELETE /api/clients/{id}` | 删除记录并撤销新会话资格 |
 | `POST /api/clients/{id}/rotate` | 轮换；响应包含新 DTO 与新种子 |
 | `GET /api/clients/{id}/bundle` | 下载当前身份 zip |
-| `PUT /api/transport` | 原子校验并切换 `{"transport":{"mode":"…","path":"…","fingerprint":"…"}}`；保存到 `server.json` 并热切换路由，失败恢复原配置 |
+| `PUT /api/transport` | 原子校验并切换 `{"transport":{"mode":"…","path":"…","fingerprint":"…","padding_blocks":0,"idle_cover_ms":0}}`；保存到 `server.json` 并热应用到新会话，失败恢复原配置 |
 
 `GET` 类查询不会改变状态。删除返回 204；创建返回 201。API 错误统一为
 `{"error":"..."}` 并使用适当 4xx/5xx。预览版没有 OpenAPI 描述、分页、审计日志
@@ -169,7 +174,8 @@ ClientHello 档；uTLS 只影响客户端 TLS 握手外形，六档不是六个�
 也没有 Android 指纹档。默认 cover 只有简单占位页和 404，可配置反向上游。
 
 它没有伪装成通用 Xray 面板，没有实现 REALITY 借用目标站点、Hysteria/Salamander
-混淆、QUIC、多级混淆、全链路流量整形或经证明的抗主动探测。服务端选择当前
+混淆、QUIC、多级混淆、自适应或全链路流量整形，也没有经证明的抗主动探测。
+服务端选择当前
 唯一的模式与路径，不能在同一路径同时复用多种协议；TLS 指纹由客户端选择，服务端
 不能强制或验证某一指纹，也不会因指纹改变而中断已有会话。
 
@@ -186,8 +192,10 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
 - 撤销仅限新会话；管理员会话重启丢失；密码没有找回/修改 UI 或锁定策略。
 - TLS 证书默认自签 10 年；bundle 中 CA 适配私有/公共 CA 需要人工核对。
 - 客户端不随 `lcd` 自动更新；轮换后需分发新 bundle 并重启旧客户端。
-- 传输模式或路径更改后需分发新 bundle；已有会话保留原载体直到关闭。TLS 指纹只
-  改变 ClientHello，不隐藏流量时序、包长或提供原生浏览器一致性保证。
+- “传输与指纹”中的随机记录加长和静默 cover 是可选粗粒度整形：不能隐藏活跃
+  突发、长期体积/方向/速率模式，也不保证抗流量分类。两端均需 `v2.4.0+` 才能
+  使用 CHAFF。TLS 指纹只改变 ClientHello，不提供原生浏览器一致性保证。
+- 传输模式、路径或整形参数更改后需分发新 bundle；已有会话保留原设置直到关闭。
 - gRPC 风格载体只有长度前缀分帧，不是完整 gRPC；WebSocket 只支持二进制帧；
   HTTP Upgrade 之后没有额外应用层子协议，均不等同于相应标准生态的通用服务。
 - 全量自动化由 GitHub Actions 执行；公开 Release 代表通过了当次流水线，不等同于第三方安全审计或生产适用性认证。

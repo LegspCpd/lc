@@ -411,6 +411,7 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, clientID, mode string)
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
 		AllowedClients: allowedKeys,
+		Shaping:        s.transportSnapshot(),
 	})
 	if err != nil {
 		return

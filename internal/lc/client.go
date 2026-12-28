@@ -309,6 +309,7 @@ func (c *Client) dialSession() (*Session, error) {
 		ServerName:    c.cfg.ServerName,
 		ServerPublic:  c.serverPub,
 		ClientPrivate: c.clientPriv,
+		Shaping:       c.transportCfg,
 	})
 	if err != nil {
 		_ = raw.Close()

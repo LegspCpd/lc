@@ -33,7 +33,7 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	}
 	created := decodeBody[createdResponse](t, body)
 
-	selection := lc.TransportConfig{Mode: lc.TransportWS, Path: "/v2/media-stream", Fingerprint: lc.FingerprintChrome}
+	selection := lc.TransportConfig{Mode: lc.TransportWS, Path: "/v2/media-stream", Fingerprint: lc.FingerprintChrome, PaddingBlocks: 17, IdleCoverMS: 30000}
 	status, _, body = api.request(http.MethodPut, "/api/transport", map[string]any{"transport": selection})
 	if status != http.StatusOK {
 		t.Fatalf("update transport: %d %s", status, body)
@@ -94,6 +94,10 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "chrome"}},
 		{"transport": map[string]any{"mode": "ws", "path": "/bad?query", "fingerprint": "chrome"}},
 		{"transport": map[string]any{"mode": "ws", "path": "/x", "fingerprint": "unknown"}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "padding_blocks": -1}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "padding_blocks": lc.MaxPaddingBlocks + 1}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "idle_cover_ms": lc.MinIdleCoverMS - 1}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "idle_cover_ms": lc.MaxIdleCoverMS + 1}},
 	} {
 		if status, _, _ = api.request(http.MethodPut, "/api/transport", invalid); status != http.StatusBadRequest {
 			t.Fatalf("invalid selection status = %d", status)

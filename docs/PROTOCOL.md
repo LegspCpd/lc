@@ -127,8 +127,9 @@ u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | pa
 ```
 
 - 每帧明文长度是 256 的正整数倍；`payload_len <= 65536`。
-- `type` 为 1..8；`reserved` 必须为 0；当前 `flags` 发送方写 0，接收方不据其
-  改变语义。载荷后的填充全为 0，接收时检查；载荷中任意字节值均允许。
+- `type` 为 1..9；`reserved` 必须为 0；当前 `flags` 发送方写 0，接收方不据其
+  改变语义（第 9 型另有下文约束）。载荷后的填充全为 0，接收时检查；载荷中
+  任意字节值均允许。
 - 12 字节 GCM nonce：前 4 字节为 0，后 8 字节为从 0 开始、每条记录递增 1 的
   方向独立序号。`uint64` 耗尽前拒绝继续使用，避免回绕复用 nonce。
 - AAD = 方向标签 `"LC1 record c2s\x00"` 或 `"LC1 record s2c\x00"`，接在 4 字节
@@ -138,7 +139,21 @@ u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | pa
 - 每个方向只有一条记录写路径（互斥串行化）；一个读循环按序认证。认证失败、
   长度非法、版式非法或序号耗尽都会终止整条会话，而不是跳过坏记录。
 
-256 字节分桶只让密文长度落在固定桶；不隐藏包的方向、时序、数量或长期流量模式。
+`v2.4.0` 起可在每个 256 字节桶之上随机追加 0..`padding_blocks` 个额外桶；这是
+每个端点的发送策略。每记录独立均匀抽样，受原最大记录尺寸约束，最大负载时不再
+追加。追加空间是认证加密的零填充，nonce、AAD 和序号规则不变；未开启端点行为
+与旧版一致，只随机加长的记录仍可被旧读取端接受。它只降低精确应用长度的可读性，
+不隐藏方向、包数量或长期流量模式，也不保证每次抽样都产生不同长度。
+
+`type=9` 是 `CHAFF`：`flags=0`、`stream_id=0`、载荷是被认证的不透明字节，仅用于
+填充静默区间，不创建流、不占信用、不改变会话数据和统计。接收端严格忽略合法
+CHAFF；其它未知类型或带流 ID/标志的 CHAFF 会使会话失败。空闲 cover 由
+`idle_cover_ms` 开启（关闭为 0，否则 100..60000 ms）：每方向在自己的发送连接
+上，若连续静默达到 `[idle_cover, 2×idle_cover)` 的随机时长则发送一条随机
+16..256 字节载荷的 CHAFF；真实写成功会重置静默计时。它是有界、可选的粗粒度
+掩护，不是伪装成浏览器流量或恒定速率传输；开启时两端都应使用 `v2.4.0+`，旧端
+不知道第 9 型，会将 CHAFF 视为未知帧。字段持久化、热切换与验证见
+[TRANSPORTS.md](TRANSPORTS.md)。
 
 实现备注（`v2.2.0` 起的 Go 记录层，不改变线上格式）：发送端从 `sync.Pool` 取一个
 足够容纳最大记录的缓冲，在四字节长度前缀后原地完成头部序列化、填充清零、GCM
@@ -222,7 +237,7 @@ u8 type | u8 flags | u16 reserved(=0) | u64be stream_id | u32be payload_len | pa
   RESET 都会结束关联。SOCKS5 用户名密码、UDP FRAG 分片、绑定到指定客户端地址
   的强制约束不在当前实现中。
 
-## 6. v2.3.0 外层载体
+## 6. v2.3.0 起的外层载体
 
 `transport` 在 `server.json` 和 `client.json` 中由 `mode`、`path`、
 `fingerprint` 组成；省略时归一化为 `https`、旧 `stream_path`、`golang`。
@@ -251,13 +266,15 @@ Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入
   TLS 1.3；H1 模式仅提供 ALPN `http/1.1`，不协商 h2。
 
 这些是可观察的传输外形，不是新的 LC 密码套件，也不是 REALITY、QUIC、多级
-混淆或通用 gRPC/WebSocket 服务。详细参数、六种 TLS ClientHello 档和热切换限制
-见 [TRANSPORTS.md](TRANSPORTS.md)。
+混淆或通用 gRPC/WebSocket 服务。`v2.4.0` 在同一传输配置中增加记录层随机
+填充与可选空闲 cover。详细参数、六种 TLS ClientHello 档和热切换限制见
+[TRANSPORTS.md](TRANSPORTS.md)。
 
 ## 7. 实现状态
 
-本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE，以及第 6 节
-的四种外层载体和六种客户端 TLS 指纹。未实现多路径调度、0-RTT、拥塞控制实验、
-REALITY 式借用站点或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
+本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE、第 6 节
+的四种外层载体和六种客户端 TLS 指纹，以及记录层随机额外填充与空闲 cover。
+未实现多路径调度、0-RTT、拥塞控制实验、REALITY 式借用站点、恒定速率流量、
+自适应整形或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
 原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构
 只做交叉编译与归档检查，真实硬件运行兼容性应在部署前自行验证。

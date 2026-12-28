@@ -6,8 +6,9 @@
 上的 HTTPS/HTTP/2、gRPC 兼容分帧、WebSocket 或 HTTP/1.1 Upgrade 到达中继，
 再在一条经过双向认证的加密会话里复用多条 TCP 流和 UDP 关联。`v2.3.0` 起外网
 传输层使用 uTLS、`golang.org/x/net/http2` 等第三方包；控制台使用内嵌的 React
-前端。这里的“混淆”指可选的传输外形和 TLS ClientHello 指纹，不是加密隐藏或
-不可检测承诺，细节与限制见 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
+前端。`v2.4.0` 另提供可选的记录随机加长和静默 cover。这里的“混淆”指这些有限
+的传输外形、TLS ClientHello 指纹与记录层整形，不是加密隐藏或不可检测承诺，
+细节与限制见 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
 
 从 `v2.1.0` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
 **`lcd`**（内置 Web 控制台的主机守护进程）。`lcd` 提供首次启动初始化、登录、
@@ -25,26 +26,37 @@ Shadowsocks/REALITY/Hysteria 节点。
 运行时功能与线协议没有变化；研究结论见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 与 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
-`v2.3.0` 增加可热切换的外层载体 `https`（HTTP/2）、`grpc`（HTTP/2 上的 gRPC
+`v2.3.0` 增加了可热切换的外层载体 `https`（HTTP/2）、`grpc`（HTTP/2 上的 gRPC
 风格长度前缀分帧）、`ws`（RFC 6455 二进制帧）和 `httpupgrade`（HTTP/1.1
-Upgrade），以及 `golang`、`chrome`、`firefox`、`safari`、`edge`、`ios`、
-`ios` 六个 TLS 指纹配置。控制台新增“传输与指纹”面板；旧配置省略
+Upgrade），以及 `golang`、`chrome`、`firefox`、`safari`、`edge`、`ios`
+六个 TLS 指纹配置。控制台新增“传输与指纹”面板；旧配置省略
 `transport` 时仍按原 HTTPS/HTTP2 与 Go TLS 方式工作。内层仍为 LC-1 v1，四种
 载体都不改变其身份校验、加密记录和多路复用。
+
+`v2.4.0` 在记录层加入 `padding_blocks`：每条写出的记录除原有 256 字节分桶外，
+随机追加 0..N 个已认证的 256 字节零块（默认 0，最大 64；接近最大记录时自动
+截断）。`idle_cover_ms` 可为每个发送方向开启静默掩护：连续无真实写入达到
+随机时长后发送一条认证的 `CHAFF`（第 9 型帧），不占信用、不创建代理流，真实
+写会推迟发送。两项均可在控制台“传输与指纹”、`PUT /api/transport`、服务端
+`server.json` 与下载的 `client.json` 中配置并随重启保留。随机记录加长可与旧
+端互通；CHAFF 需要两端 `v2.4.0+`。这些是有界、默认关闭的粗粒度整形，不隐藏
+活跃突发的体积/方向/时序，不是恒定速率通道、抗分类保证或新密码套件；剩余
+区别见 [docs/PROTOCOL.md](docs/PROTOCOL.md) 与
+[docs/RESEARCH.md](docs/RESEARCH.md)。
 
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。
 
-## Web 控制台（v2.3.0）
+## Web 控制台（v2.4.0）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（`v2.3.0` 发布后 `latest` 即指向它，也可以显式固定）：
+先安装包含 Web 控制台的版本（固定 `v2.4.0`，或在确认 `latest` 已指向该版后省略版本）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.4.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -129,8 +141,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.3.0 或 2.3.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.3.0 sh
+# 固定版本；版本号可以写 v2.4.0 或 2.4.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.4.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -216,7 +228,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.3.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.4.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -345,18 +357,20 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
   避免把票据转发给上游。默认首页只是占位，不是拟真网站。
 - **状态**：票据防重放表位于单进程内存，重启或部署多实例会失去跨实例防重放；
   票据有效期只有 ±90 秒且还受 TLS 保护。
-- **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello 和常见代理传输外形，
-  但没有 REALITY 式的真实目标站点借用、没有 QUIC/Hysteria、Salamander 或多层
-  混淆协议、没有流量时序整形/全链路填充或完整浏览器握手模拟；256 字节分桶只在
-  记录层减少长度泄露。主动探测、流量分类与抗封锁有效性未做外部实测，不能从
-  “可配置指纹”推导出匿名性、不可检测性或对 GFW 的有效性。
+- **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello、四种代理传输外形、
+  可选的每记录随机额外分桶和空闲 `CHAFF`；但没有 REALITY 式的真实目标站点借用、
+  没有 QUIC/Hysteria、Salamander 或多层混淆协议，没有自适应或恒定速率整形、
+  全链路填充或完整浏览器握手模拟。记录填充与空闲 CHAFF 只提供有限的粗粒度
+  掩护，首次握手、活跃突发与长期流量模式仍可观察；它们默认关闭、可能增加带宽
+  消耗。主动探测、流量分类与抗封锁有效性未做外部实测，不能从这些选项推导出
+  匿名性、不可检测性或对 GFW 的有效性。
 
 完整帧格式见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，与 AnyTLS/REALITY、QUIC 系
 协议及流量形态的对比研究见 [docs/RESEARCH.md](docs/RESEARCH.md)。
 
 ## 开发与 CI/CD
 
-仓库需要 Go 1.24.x。`v2.3.0` 的外层使用 uTLS 与 `x/net/http2`，依赖版本以
+仓库需要 Go 1.24.x。自 `v2.3.0` 起外层使用 uTLS 与 `x/net/http2`，依赖版本以
 [go.mod](go.mod) 与 [go.sum](go.sum) 为准；`go.mod` 中的间接依赖由它们引入。
 
 ```sh
@@ -372,7 +386,9 @@ go build -trimpath -o lc ./cmd/lc
 2. Ubuntu 另外执行 gofmt 检查与 `-race`；集成测试包含真实 TLS 1.3 上的全部四种
    载体、六种指纹适用组合、SOCKS5 TCP 回显与半关闭、UDP ASSOCIATE 回显；另有
    分帧边界、错误掩码与关闭竞态测试。记录层测试覆盖空、分桶边界和最大负载的
-   原地加密往返；CI 另运行 `BenchmarkRecordWriteFrame` /
+   原地加密往返、随机追加填充的尺寸界与旧读取端兼容、静默 CHAFF 和非法帧拒绝；
+   四种载体还以 `chrome` 指纹启用两项整形跑端到端回显，面板测试覆盖新字段校验、
+   持久化、bundle 导出与重启。CI 另运行 `BenchmarkRecordWriteFrame` /
    `BenchmarkRecordReadFrame` 作为回归观测（输出分配数据，不设未经测量的性能门槛）。
 3. 独立的 `deploy-smoke` 作业在 Ubuntu runner 上对当时公开的 `latest` Release 真正运行
    `scripts/deploy.sh`，验证 systemd 启动、健康检查、未登录 `/api/overview` 返回
@@ -396,8 +412,8 @@ go build -trimpath -o lc ./cmd/lc
    安装目录；其余架构也只编译和打包，不执行目标程序。
 
 ```sh
-git tag v2.3.0
-git push origin v2.3.0
+git tag v2.4.0
+git push origin v2.4.0
 ```
 
 ## 许可证

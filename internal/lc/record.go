@@ -2,12 +2,15 @@ package lc
 
 import (
 	"crypto/cipher"
+	cryptorand "crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // FrameType identifies a multiplexed LC-1 frame carried inside a record.
@@ -22,6 +25,11 @@ const (
 	FrameUDP          FrameType = 6
 	FrameOpened       FrameType = 7
 	FrameOpenUDP      FrameType = 8
+	// FrameChaff is an authenticated, ignored cover record emitted by the
+	// idle-cover loop when idle_cover_ms is enabled for this connection's
+	// outgoing direction. Older peers reject this extension instead of
+	// silently ignoring it.
+	FrameChaff FrameType = 9
 )
 
 const (
@@ -30,6 +38,7 @@ const (
 	gcmTagSize      = 16
 	paddingBucket   = 256
 	maxFramePayload = 64 * 1024
+	maxRecordPlain  = ((frameHeaderSize + maxFramePayload + paddingBucket - 1) / paddingBucket) * paddingBucket
 )
 
 var (
@@ -67,14 +76,33 @@ type Conn struct {
 	recvAAD   [32]byte
 	writeMu   sync.Mutex
 	closeOnce sync.Once
+	// paddingBlocks is the maximum number of extra 256-byte zero blocks added
+	// at random to each record. Zero preserves the original wire sizes.
+	paddingBlocks int
+	// idleCover is zero when chaff is disabled. lastWrite lets chaff fill only
+	// quiet periods; it is updated after every successfully written record.
+	idleCover time.Duration
+	lastWrite atomic.Int64
+	done      chan struct{}
+	coverWG   sync.WaitGroup
 }
 
 func newConn(rw io.ReadWriteCloser, send, recv cipher.AEAD, isClient bool) *Conn {
-	c := &Conn{rw: rw, send: send, recv: recv}
+	return newConnWithShaping(rw, send, recv, isClient, TransportConfig{})
+}
+
+func newConnWithShaping(rw io.ReadWriteCloser, send, recv cipher.AEAD, isClient bool, tc TransportConfig) *Conn {
+	c := &Conn{rw: rw, send: send, recv: recv, paddingBlocks: tc.PaddingBlocks, done: make(chan struct{})}
 	if isClient {
 		c.sendLabel, c.recvLabel = clientRecordLabel, serverRecordLabel
 	} else {
 		c.sendLabel, c.recvLabel = serverRecordLabel, clientRecordLabel
+	}
+	c.lastWrite.Store(time.Now().UnixNano())
+	if tc.IdleCoverMS > 0 {
+		c.idleCover = time.Duration(tc.IdleCoverMS) * time.Millisecond
+		c.coverWG.Add(1)
+		go c.idleCoverLoop()
 	}
 	return c
 }
@@ -87,7 +115,7 @@ func paddedRecordSize(n int) int {
 }
 
 func validFrameType(t FrameType) bool {
-	return t >= FrameOpen && t <= FrameOpenUDP
+	return t >= FrameOpen && t <= FrameChaff
 }
 
 // recordWritePool holds complete wire buffers. A frame is encrypted in place
@@ -102,8 +130,30 @@ var recordWritePool = sync.Pool{
 	},
 }
 
-// WriteFrame serializes, pads and encrypts exactly one frame. Padding makes
-// plaintext lengths before outer encryption multiples of 256 bytes.
+// randomPaddingBlocks returns a uniform value in [0, max] from the system CSPRNG.
+func randomPaddingBlocks(max int) (int, error) {
+	if max <= 0 {
+		return 0, nil
+	}
+	rangeSize := max + 1
+	// randomPaddingBlocks is only called with max <= MaxPaddingBlocks (64), so
+	// one byte is sufficient. Reject the incomplete tail to avoid modulo bias.
+	cutoff := 256 - 256%rangeSize
+	var b [1]byte
+	for {
+		if _, err := cryptorand.Read(b[:]); err != nil {
+			return 0, err
+		}
+		if int(b[0]) < cutoff {
+			return int(b[0]) % rangeSize, nil
+		}
+	}
+}
+
+// WriteFrame serializes, pads and encrypts exactly one frame. Plaintext
+// lengths are always padded to 256-byte buckets. A positive padding_blocks
+// setting adds a random number of whole empty blocks, bounded so every record
+// still fits the original LC-1 maximum ciphertext size.
 func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 	if !validFrameType(typ) {
 		return fmt.Errorf("lc: unknown frame type %d", typ)
@@ -116,7 +166,19 @@ func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 	if c.sendSeq == math.MaxUint64 {
 		return errors.New("lc: send sequence exhausted")
 	}
-	plainLen := paddedRecordSize(frameHeaderSize + len(payload))
+	basePlainLen := paddedRecordSize(frameHeaderSize + len(payload))
+	extraLimit := c.paddingBlocks
+	if headroom := (maxRecordPlain - basePlainLen) / paddingBucket; extraLimit > headroom {
+		extraLimit = headroom
+	}
+	if extraLimit > MaxPaddingBlocks {
+		extraLimit = MaxPaddingBlocks
+	}
+	extra, err := randomPaddingBlocks(extraLimit)
+	if err != nil {
+		return fmt.Errorf("lc: random record padding: %w", err)
+	}
+	plainLen := basePlainLen + extra*paddingBucket
 	sealedLen := plainLen + gcmTagSize
 	bufPtr := recordWritePool.Get().(*[]byte)
 	defer recordWritePool.Put(bufPtr)
@@ -144,7 +206,68 @@ func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 		return fmt.Errorf("lc: write record: %w", err)
 	}
 	c.sendSeq++
+	c.lastWrite.Store(time.Now().UnixNano())
 	return nil
+}
+
+// idleCoverLoop sends a single authenticated CHAFF frame after a randomized
+// quiet period in [idleCover, 2*idleCover). Any real write postpones it. Chaff
+// gives away no payload or stream state; it only reduces the observability of
+// completely idle intervals and is deliberately opt-in.
+func (c *Conn) idleCoverLoop() {
+	defer c.coverWG.Done()
+	for {
+		jittered := c.idleCover + randomDurationBelow(c.idleCover)
+		timer := time.NewTimer(jittered)
+		select {
+		case <-c.done:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		last := time.Unix(0, c.lastWrite.Load())
+		if wait := c.idleCover - time.Since(last); wait > 0 {
+			timer.Reset(wait)
+			select {
+			case <-c.done:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		// Random payload bytes prevent a recognisable all-zero chaff body.
+		// The length is independent of the application's real traffic.
+		var size [2]byte
+		if _, err := cryptorand.Read(size[:]); err != nil {
+			return
+		}
+		payload := make([]byte, 16+int(binary.BigEndian.Uint16(size[:]))%241)
+		if _, err := cryptorand.Read(payload); err != nil {
+			return
+		}
+		if err := c.WriteFrame(FrameChaff, 0, payload); err != nil {
+			return
+		}
+	}
+}
+
+// randomDurationBelow returns a pseudo-independent duration in [0, d) using
+// the system CSPRNG. The timing distribution is not a cryptographic secret;
+// using the CSPRNG merely avoids adding a second PRNG state to this package.
+func randomDurationBelow(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	var b [8]byte
+	if _, err := cryptorand.Read(b[:]); err != nil {
+		return 0
+	}
+	return time.Duration(binary.BigEndian.Uint64(b[:]) % uint64(d))
 }
 
 // ReadFrame reads and authenticates the next record.
@@ -207,6 +330,10 @@ func (c *Conn) ReadFrame() (Frame, error) {
 // Close closes the underlying outer stream and is safe to call repeatedly.
 func (c *Conn) Close() error {
 	var err error
-	c.closeOnce.Do(func() { err = c.rw.Close() })
+	c.closeOnce.Do(func() {
+		close(c.done)
+		err = c.rw.Close()
+		c.coverWG.Wait()
+	})
 	return err
 }

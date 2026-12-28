@@ -35,6 +35,7 @@ type ClientHandshakeConfig struct {
 	ServerName    string
 	ServerPublic  ed25519.PublicKey
 	ClientPrivate ed25519.PrivateKey
+	Shaping       TransportConfig
 }
 
 type ServerHandshakeConfig struct {
@@ -42,6 +43,7 @@ type ServerHandshakeConfig struct {
 	ServerPrivate ed25519.PrivateKey
 	// AllowedClients is keyed by the raw 32-byte Ed25519 public key.
 	AllowedClients map[string]ed25519.PublicKey
+	Shaping        TransportConfig
 }
 
 type trafficKeys struct {
@@ -218,7 +220,7 @@ func clientHandshake(rw io.ReadWriteCloser, cfg ClientHandshakeConfig) (*Conn, e
 		return nil, fmt.Errorf("send client Finished: %w", err)
 	}
 	_ = serverNonce // retained in the transcript through the signed ServerHello
-	return newConn(rw, keys.clientAEAD, keys.serverAEAD, true), nil
+	return newConnWithShaping(rw, keys.clientAEAD, keys.serverAEAD, true, cfg.Shaping), nil
 }
 
 // serverHandshake performs the server half of LC-1. Invalid, replayed, or
@@ -286,7 +288,7 @@ func serverHandshake(rw io.ReadWriteCloser, cfg ServerHandshakeConfig) (*Conn, e
 		!hmac.Equal(clientFinished[5:], keys.clientFin) {
 		return nil, errors.New("client Finished verification failed")
 	}
-	return newConn(rw, keys.serverAEAD, keys.clientAEAD, false), nil
+	return newConnWithShaping(rw, keys.serverAEAD, keys.clientAEAD, false, cfg.Shaping), nil
 }
 
 func writeAll(w io.Writer, p []byte) error {

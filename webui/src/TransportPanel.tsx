@@ -46,10 +46,17 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setDraft({ mode: transport.mode, path: transport.path, fingerprint: transport.fingerprint });
-  }, [transport.mode, transport.path, transport.fingerprint]);
+    setDraft({
+      mode: transport.mode,
+      path: transport.path,
+      fingerprint: transport.fingerprint,
+      padding_blocks: transport.padding_blocks ?? 0,
+      idle_cover_ms: transport.idle_cover_ms ?? 0
+    });
+  }, [transport.mode, transport.path, transport.fingerprint, transport.padding_blocks, transport.idle_cover_ms]);
 
-  const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint;
+  const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint
+    || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0);
 
   function edit(patch: Partial<TransportConfig>) {
     setDraft(current => ({ ...current, ...patch }));
@@ -65,11 +72,23 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
       setError(t("transportInvalid"));
       return;
     }
+    if (!Number.isInteger(draft.padding_blocks) || draft.padding_blocks < 0 || draft.padding_blocks > 64
+      || !Number.isInteger(draft.idle_cover_ms) || (draft.idle_cover_ms !== 0 && (draft.idle_cover_ms < 100 || draft.idle_cover_ms > 60000))) {
+      setNotice("");
+      setError(t("shapingInvalid"));
+      return;
+    }
     setBusy(true);
     setNotice("");
     setError("");
     try {
-      const next = await api.updateTransport({ mode: draft.mode, path, fingerprint: draft.fingerprint });
+      const next = await api.updateTransport({
+        mode: draft.mode,
+        path,
+        fingerprint: draft.fingerprint,
+        padding_blocks: draft.padding_blocks,
+        idle_cover_ms: draft.idle_cover_ms
+      });
       setDraft({ ...next.transport });
       onUpdated(next);
       setNotice(t("transportApplied"));
@@ -142,6 +161,42 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
               <small>{t("transportFingerprintHint")}</small>
             </label>
           </div>
+          <fieldset className="transport-fieldset shaping-fieldset">
+            <legend className="field-label">{t("shapingTitle")}</legend>
+            <p className="shaping-desc">{t("shapingDesc")}</p>
+            <div className="transport-inputs">
+              <label className="transport-control">
+                <span className="field-label">{t("shapingPadding")}</span>
+                <input
+                  className="text-input mono-value"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={64}
+                  step={1}
+                  value={draft.padding_blocks}
+                  onChange={event => edit({ padding_blocks: Number(event.target.value) })}
+                  disabled={busy}
+                />
+                <small>{t("shapingPaddingHint")}</small>
+              </label>
+              <label className="transport-control">
+                <span className="field-label">{t("shapingCover")}</span>
+                <input
+                  className="text-input mono-value"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={60000}
+                  step={100}
+                  value={draft.idle_cover_ms}
+                  onChange={event => edit({ idle_cover_ms: Number(event.target.value) })}
+                  disabled={busy}
+                />
+                <small>{t("shapingCoverHint")}</small>
+              </label>
+            </div>
+          </fieldset>
           <div className="transport-actions">
             <button type="submit" className="btn primary" disabled={busy}>
               {busy && <span className="spinner small dark" />}

@@ -12,6 +12,8 @@ export interface TransportConfig {
   mode: TransportMode;
   path: string;
   fingerprint: TransportFingerprint;
+  padding_blocks: number;
+  idle_cover_ms: number;
 }
 
 export interface TransportUsage {

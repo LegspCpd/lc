@@ -23,6 +23,14 @@ const (
 	TransportHTTPUpgrade = "httpupgrade"
 )
 
+// Traffic-shaping bounds. Zero disables each feature. Extra padding is drawn
+// from 0..PaddingBlocks in whole 256-byte buckets, subject to record headroom.
+const (
+	MaxPaddingBlocks = 64
+	MinIdleCoverMS   = 100
+	MaxIdleCoverMS   = 60000
+)
+
 // Fingerprints select the offered TLS ClientHello. "golang" uses the standard
 // library; all other values use uTLS presets. They are client-side personas,
 // not attestations of a real browser.
@@ -35,22 +43,30 @@ const (
 	FingerprintIOS     = "ios"
 )
 
-// TransportConfig controls the outer carrier and TLS fingerprint. It is
-// embedded in both server.json and client.json. Empty fields mean the legacy
-// HTTPS/HTTP2 carrier with the standard Go TLS stack and the configured path.
+// TransportConfig controls the outer carrier, TLS fingerprint, and optional
+// LC-1 traffic shaping. It is embedded in both server.json and client.json.
+// Empty fields mean the legacy HTTPS/HTTP2 carrier with the Go TLS stack, the
+// configured path, and no extra padding or chaff.
 type TransportConfig struct {
 	Mode        string `json:"mode,omitempty"`
 	Path        string `json:"path,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// PaddingBlocks adds 0..N random extra 256-byte zero blocks to each record.
+	PaddingBlocks int `json:"padding_blocks"`
+	// IdleCoverMS enables authenticated dummy frames after an idle period.
+	// Non-zero values must be between MinIdleCoverMS and MaxIdleCoverMS.
+	IdleCoverMS int `json:"idle_cover_ms"`
 }
 
 // NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
 // the existing stream_path (or URL path) used when Path is omitted.
 func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig, error) {
 	out := TransportConfig{
-		Mode:        strings.ToLower(strings.TrimSpace(in.Mode)),
-		Path:        strings.TrimSpace(in.Path),
-		Fingerprint: strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+		Mode:          strings.ToLower(strings.TrimSpace(in.Mode)),
+		Path:          strings.TrimSpace(in.Path),
+		Fingerprint:   strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+		PaddingBlocks: in.PaddingBlocks,
+		IdleCoverMS:   in.IdleCoverMS,
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -84,6 +100,12 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
 			return TransportConfig{}, errors.New("lc: transport path contains whitespace or a control character")
 		}
+	}
+	if out.PaddingBlocks < 0 || out.PaddingBlocks > MaxPaddingBlocks {
+		return TransportConfig{}, fmt.Errorf("lc: padding_blocks must be between 0 and %d", MaxPaddingBlocks)
+	}
+	if out.IdleCoverMS != 0 && (out.IdleCoverMS < MinIdleCoverMS || out.IdleCoverMS > MaxIdleCoverMS) {
+		return TransportConfig{}, fmt.Errorf("lc: idle_cover_ms must be 0 or between %d and %d", MinIdleCoverMS, MaxIdleCoverMS)
 	}
 	return out, nil
 }
