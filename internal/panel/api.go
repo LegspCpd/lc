@@ -160,20 +160,22 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 type overviewResponse struct {
-	Product                string      `json:"product"`
-	Version                string      `json:"version"`
-	Commit                 string      `json:"commit"`
-	BuildDate              string      `json:"build_date,omitempty"`
-	StartedAt              time.Time   `json:"started_at"`
-	UptimeSeconds          int64       `json:"uptime_seconds"`
-	Host                   string      `json:"host"`
-	Listen                 string      `json:"listen"`
-	StreamPath             string      `json:"stream_path"`
-	ServerPublicKey        string      `json:"server_public_key"`
-	CertificateFingerprint string      `json:"certificate_fingerprint"`
-	Traffic                trafficView `json:"traffic"`
-	ClientsTotal           int         `json:"clients_total"`
-	ClientsEnabled         int         `json:"clients_enabled"`
+	Product                string              `json:"product"`
+	Version                string              `json:"version"`
+	Commit                 string              `json:"commit"`
+	BuildDate              string              `json:"build_date,omitempty"`
+	StartedAt              time.Time           `json:"started_at"`
+	UptimeSeconds          int64               `json:"uptime_seconds"`
+	Host                   string              `json:"host"`
+	Listen                 string              `json:"listen"`
+	StreamPath             string              `json:"stream_path"`
+	Transport              lc.TransportConfig  `json:"transport"`
+	TransportUsage         []lc.TransportUsage `json:"transport_usage"`
+	ServerPublicKey        string              `json:"server_public_key"`
+	CertificateFingerprint string              `json:"certificate_fingerprint"`
+	Traffic                trafficView         `json:"traffic"`
+	ClientsTotal           int                 `json:"clients_total"`
+	ClientsEnabled         int                 `json:"clients_enabled"`
 }
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +202,8 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 		Host:                   st.Host,
 		Listen:                 st.Listen,
 		StreamPath:             st.StreamPath,
+		Transport:              st.Transport,
+		TransportUsage:         a.relay.TransportUsage(),
 		ServerPublicKey:        pub,
 		CertificateFingerprint: certificateFingerprint(cert),
 		Traffic:                a.traffic.Totals(),
@@ -434,6 +438,7 @@ func (a *App) handleBundle(w http.ResponseWriter, r *http.Request) {
 		ClientID:             rec.ID,
 		ClientPrivateKeyFile: "client.key",
 		CAFile:               "ca.pem",
+		Transport:            st.Transport,
 	}
 	cfgJSON, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

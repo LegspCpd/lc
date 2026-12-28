@@ -1,0 +1,137 @@
+package lc
+
+import (
+	"bytes"
+	"context"
+	"encoding/pem"
+	"io"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func startTransportIntegration(t *testing.T, mode, fingerprint string) (string, *Server) {
+	t.Helper()
+	dir := t.TempDir()
+	if _, err := InitState(dir, "example.com", "", "127.0.0.1:0", "127.0.0.1:0"); err != nil {
+		t.Fatalf("InitState: %v", err)
+	}
+	sc, err := LoadServerConfig(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatalf("LoadServerConfig: %v", err)
+	}
+	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo}
+	relay, err := NewServer(sc)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewUnstartedServer(relay.Handler())
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+
+	cc, err := LoadClientConfig(filepath.Join(dir, "client.json"))
+	if err != nil {
+		t.Fatalf("LoadClientConfig: %v", err)
+	}
+	cc.ServerURL = ts.URL + StreamPath
+	cc.ServerName = "example.com"
+	cc.CAFile = filepath.Join(dir, "test-ca.pem")
+	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
+		t.Fatalf("write test CA: %v", err)
+	}
+	client, err := NewClient(cc)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	proxyListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("SOCKS listener: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = client.Serve(ctx, proxyListener) }()
+	return proxyListener.Addr().String(), relay
+}
+
+func TestAllTransportCarriersEndToEnd(t *testing.T) {
+	cases := []struct {
+		mode string
+		fp   string
+	}{
+		{TransportHTTPS, FingerprintGo},
+		{TransportHTTPS, FingerprintChrome},
+		{TransportHTTPS, FingerprintFirefox},
+		{TransportHTTPS, FingerprintSafari},
+		{TransportHTTPS, FingerprintEdge},
+		{TransportHTTPS, FingerprintIOS},
+		{TransportHTTPS, FingerprintAndroid},
+		{TransportGRPC, FingerprintGo},
+		{TransportGRPC, FingerprintChrome},
+		{TransportGRPC, FingerprintFirefox},
+		{TransportGRPC, FingerprintSafari},
+		{TransportGRPC, FingerprintEdge},
+		{TransportGRPC, FingerprintIOS},
+		{TransportGRPC, FingerprintAndroid},
+		{TransportWS, FingerprintGo},
+		{TransportWS, FingerprintChrome},
+		{TransportHTTPUpgrade, FingerprintGo},
+		{TransportHTTPUpgrade, FingerprintChrome},
+	}
+	echoAddr := startTCPEcho(t)
+	payload := make([]byte, 147456+17)
+	for i := range payload {
+		payload[i] = byte((i*67 + 29) % 251)
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode+"/"+tc.fp, func(t *testing.T) {
+			proxyAddr, relay := startTransportIntegration(t, tc.mode, tc.fp)
+			conn, err := dialSOCKSConnect(proxyAddr, echoAddr, 15*time.Second)
+			if err != nil {
+				t.Fatalf("SOCKS CONNECT: %v", err)
+			}
+			defer conn.Close()
+			writeDone := make(chan error, 1)
+			go func() {
+				if _, writeErr := conn.Write(payload); writeErr != nil {
+					writeDone <- writeErr
+					return
+				}
+				if half, ok := conn.(interface{ CloseWrite() error }); ok {
+					writeDone <- half.CloseWrite()
+				} else {
+					writeDone <- nil
+				}
+			}()
+			if err := conn.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(conn)
+			if err != nil {
+				t.Fatalf("reading echo: %v (received %d of %d)", err, len(got), len(payload))
+			}
+			if err := <-writeDone; err != nil {
+				t.Fatalf("write/half-close: %v", err)
+			}
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("echo mismatch: got %d bytes, want %d", len(got), len(payload))
+			}
+			var accepted uint64
+			for _, usage := range relay.TransportUsage() {
+				if usage.Mode == tc.mode {
+					accepted = usage.Accepted
+				}
+			}
+			if accepted == 0 {
+				t.Fatalf("selected carrier %s recorded no accepted streams", tc.mode)
+			}
+		})
+	}
+}

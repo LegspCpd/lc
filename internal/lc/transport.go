@@ -1,0 +1,203 @@
+package lc
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+	"unicode"
+
+	utls "github.com/refraction-networking/utls"
+)
+
+// Transport modes. All of them still carry LC-1 inside a mutually
+// authenticated, encrypted stream. They differ only in how that stream is
+// framed on the wire.
+const (
+	TransportHTTPS       = "https"
+	TransportGRPC        = "grpc"
+	TransportWS          = "ws"
+	TransportHTTPUpgrade = "httpupgrade"
+)
+
+// Fingerprints select the offered TLS ClientHello. "golang" uses the standard
+// library; all other values use uTLS presets. They are client-side personas,
+// not attestations of a real browser.
+const (
+	FingerprintGo      = "golang"
+	FingerprintChrome  = "chrome"
+	FingerprintFirefox = "firefox"
+	FingerprintSafari  = "safari"
+	FingerprintEdge    = "edge"
+	FingerprintIOS     = "ios"
+	FingerprintAndroid = "android"
+)
+
+// TransportConfig controls the outer carrier and TLS fingerprint. It is
+// embedded in both server.json and client.json. Empty fields mean the legacy
+// HTTPS/HTTP2 carrier with the standard Go TLS stack and the configured path.
+type TransportConfig struct {
+	Mode        string `json:"mode,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
+// the existing stream_path (or URL path) used when Path is omitted.
+func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig, error) {
+	out := TransportConfig{
+		Mode:        strings.ToLower(strings.TrimSpace(in.Mode)),
+		Path:        strings.TrimSpace(in.Path),
+		Fingerprint: strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+	}
+	switch out.Mode {
+	case "", "https", "h2", "http2":
+		out.Mode = TransportHTTPS
+	case "grpc":
+		out.Mode = TransportGRPC
+	case "ws", "websocket":
+		out.Mode = TransportWS
+	case "httpupgrade", "http-upgrade":
+		out.Mode = TransportHTTPUpgrade
+	default:
+		return TransportConfig{}, fmt.Errorf("lc: unsupported transport mode %q", in.Mode)
+	}
+	switch out.Fingerprint {
+	case "", "go", "golang":
+		out.Fingerprint = FingerprintGo
+	case "chrome", "firefox", "safari", "edge", "ios", "android":
+	default:
+		return TransportConfig{}, fmt.Errorf("lc: unsupported TLS fingerprint %q", in.Fingerprint)
+	}
+	if out.Path == "" {
+		out.Path = legacyPath
+	}
+	if out.Path == "" {
+		out.Path = StreamPath
+	}
+	if len(out.Path) > 1024 || !strings.HasPrefix(out.Path, "/") || strings.ContainsAny(out.Path, "?#\\") {
+		return TransportConfig{}, errors.New("lc: transport path must start with / and contain no query, fragment, or backslash")
+	}
+	for _, r := range out.Path {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return TransportConfig{}, errors.New("lc: transport path contains whitespace or a control character")
+		}
+	}
+	return out, nil
+}
+
+type fingerprintProfile struct {
+	id        utls.ClientHelloID
+	userAgent string
+}
+
+func profileFor(name string) (fingerprintProfile, error) {
+	switch name {
+	case FingerprintChrome:
+		return fingerprintProfile{utls.HelloChrome_Auto, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"}, nil
+	case FingerprintFirefox:
+		return fingerprintProfile{utls.HelloFirefox_Auto, "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0"}, nil
+	case FingerprintSafari:
+		return fingerprintProfile{utls.HelloSafari_Auto, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Safari/605.1.15"}, nil
+	case FingerprintEdge:
+		return fingerprintProfile{utls.HelloEdge_Auto, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/85.0.4183.121 Safari/537.36 Edg/85.0.564.68"}, nil
+	case FingerprintIOS:
+		return fingerprintProfile{utls.HelloIOS_Auto, "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0 Mobile/15E148 Safari/604.1"}, nil
+	case FingerprintAndroid:
+		return fingerprintProfile{utls.HelloAndroid_11_OkHttp, "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36"}, nil
+	default:
+		return fingerprintProfile{}, fmt.Errorf("lc: unsupported TLS fingerprint %q", name)
+	}
+}
+
+func browserUserAgent(tc TransportConfig) string {
+	if tc.Fingerprint == FingerprintGo {
+		return UserAgent
+	}
+	if p, err := profileFor(tc.Fingerprint); err == nil {
+		return p.userAgent
+	}
+	return UserAgent
+}
+
+// dialUTLS opens a TCP connection and performs a preset TLS ClientHello with a
+// single forced ALPN protocol. Each connection gets a fresh ClientHelloSpec.
+func (c *Client) dialUTLS(ctx context.Context, network, addr string, alpn string) (net.Conn, error) {
+	profile, err := profileFor(c.transportCfg.Fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := utls.UTLSIdToSpec(profile.id)
+	if err != nil {
+		return nil, fmt.Errorf("lc: build TLS fingerprint: %w", err)
+	}
+	foundALPN := false
+	for _, ext := range spec.Extensions {
+		if a, ok := ext.(*utls.ALPNExtension); ok {
+			a.AlpnProtocols = []string{alpn}
+			foundALPN = true
+		}
+	}
+	if !foundALPN {
+		spec.Extensions = append(spec.Extensions, &utls.ALPNExtension{AlpnProtocols: []string{alpn}})
+	}
+	d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	raw, err := d.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = raw.SetDeadline(deadline)
+	u := utls.UClient(raw, &utls.Config{
+		ServerName: c.cfg.ServerName,
+		RootCAs:    c.tlsConfig.RootCAs,
+		NextProtos: []string{alpn},
+	}, utls.HelloCustom)
+	if err = u.ApplyPreset(&spec); err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("lc: apply TLS fingerprint: %w", err)
+	}
+	if err = u.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("lc: TLS fingerprint handshake: %w", err)
+	}
+	_ = raw.SetDeadline(time.Time{})
+	state := u.ConnectionState()
+	if !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != alpn {
+		_ = raw.Close()
+		return nil, fmt.Errorf("lc: TLS carrier negotiated version=%x alpn=%q, want TLS 1.3 and %q", state.Version, state.NegotiatedProtocol, alpn)
+	}
+	return u, nil
+}
+
+// dialRawTLS is used by the HTTP/1.1 Upgrade carriers. It always negotiates
+// only http/1.1 so the server never tries to interpret the upgrade as HTTP/2.
+func (c *Client) dialRawTLS(ctx context.Context) (net.Conn, error) {
+	if c.transportCfg.Fingerprint != FingerprintGo {
+		return c.dialUTLS(ctx, "tcp", c.endpointURL.Host, "http/1.1")
+	}
+	cfg := c.tlsConfig.Clone()
+	cfg.NextProtos = []string{"http/1.1"}
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}, Config: cfg}
+	conn, err := d.DialContext(ctx, "tcp", c.endpointURL.Host)
+	if err != nil {
+		return nil, err
+	}
+	tc, ok := conn.(*tls.Conn)
+	if !ok {
+		_ = conn.Close()
+		return nil, errors.New("lc: TLS dialer returned an unexpected connection type")
+	}
+	state := tc.ConnectionState()
+	if !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != "http/1.1" {
+		_ = conn.Close()
+		return nil, errors.New("lc: raw carrier did not negotiate TLS 1.3 with HTTP/1.1")
+	}
+	return conn, nil
+}

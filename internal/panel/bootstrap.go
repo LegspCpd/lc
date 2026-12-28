@@ -141,7 +141,7 @@ func ensureIdentity(path string) (string, error) {
 	return base64.StdEncoding.EncodeToString(pub), nil
 }
 
-func ensureRelayConfig(dataDir, host, listen, streamPath, certPath, keyPath string) (lc.ServerConfig, error) {
+func ensureRelayConfig(dataDir, host, listen, streamPath, certPath, keyPath string, transport lc.TransportConfig) (lc.ServerConfig, error) {
 	cfgPath := filepath.Join(dataDir, "server.json")
 	identityPath := filepath.Join(dataDir, "server.key")
 	pub, err := ensureIdentity(identityPath)
@@ -157,12 +157,26 @@ func ensureRelayConfig(dataDir, host, listen, streamPath, certPath, keyPath stri
 		if cfg.Clients == nil {
 			cfg.Clients = map[string]string{}
 		}
+		if cfg.StreamPath != streamPath || cfg.Transport != transport {
+			cfg.StreamPath = streamPath
+			cfg.Transport = transport
+			raw, marshalErr := json.MarshalIndent(cfg, "", "  ")
+			if marshalErr != nil {
+				return lc.ServerConfig{}, marshalErr
+			}
+			raw = append(raw, '\n')
+			if writeErr := writeFileAtomic(cfgPath, raw, 0o600); writeErr != nil {
+				return lc.ServerConfig{}, fmt.Errorf("panel: sync relay config: %w", writeErr)
+			}
+		}
+		cfg.Transport = transport
 		return cfg, nil
 	}
 	cfg := lc.ServerConfig{
 		Listen:       listen,
 		ServerName:   host,
 		StreamPath:   streamPath,
+		Transport:    transport,
 		TLSCertFile:  certPath,
 		TLSKeyFile:   keyPath,
 		IdentityFile: identityPath,
@@ -206,6 +220,7 @@ func NewApp(opts Options) (*App, error) {
 			Host:               host,
 			Listen:             listen,
 			StreamPath:         streamPath,
+			Transport:          lc.TransportConfig{Mode: lc.TransportHTTPS, Path: streamPath, Fingerprint: lc.FingerprintGo},
 			CertificatePath:    filepath.Join(dataDir, "fullchain.pem"),
 			CertificateKeyPath: filepath.Join(dataDir, "privkey.pem"),
 			IdentityPath:       filepath.Join(dataDir, "server.key"),
@@ -231,7 +246,7 @@ func NewApp(opts Options) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("panel: load TLS keypair: %w", err)
 	}
-	cfg, err := ensureRelayConfig(dataDir, st.Host, st.Listen, st.StreamPath, certPath, keyPath)
+	cfg, err := ensureRelayConfig(dataDir, st.Host, st.Listen, st.StreamPath, certPath, keyPath, st.Transport)
 	if err != nil {
 		return nil, err
 	}

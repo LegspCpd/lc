@@ -32,10 +32,25 @@ type Server struct {
 	allowed     map[string]ed25519.PublicKey // client id (hex) -> public key, for outer tickets
 	allowedKeys map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
 	streamPath  string
+	transport   TransportConfig
 	observer    Observer
 	tickets     *ticketCache
 	cover       http.Handler
 	dialTimeout time.Duration
+	usageMu     sync.Mutex
+	usage       map[string]*transportUsage
+}
+
+// TransportUsage is a lifetime counter for one outer carrier on this server.
+type TransportUsage struct {
+	Mode     string `json:"mode"`
+	Active   int64  `json:"active"`
+	Accepted uint64 `json:"accepted"`
+}
+
+type transportUsage struct {
+	active   atomic.Int64
+	accepted atomic.Uint64
 }
 
 type ticketCache struct {
@@ -76,6 +91,13 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if !strings.HasPrefix(streamPath, "/") || strings.ContainsAny(streamPath, "?# ") {
 		return nil, errors.New("lc: stream_path must be an absolute URL path without spaces, query, or fragment")
 	}
+	tc, err := NormalizeTransport(cfg.Transport, streamPath)
+	if err != nil {
+		return nil, err
+	}
+	streamPath = tc.Path
+	cfg.StreamPath = streamPath
+	cfg.Transport = tc
 	identity, err := decodeKeyFile(cfg.IdentityFile, nil)
 	if err != nil {
 		return nil, fmt.Errorf("lc: server identity: %w", err)
@@ -84,7 +106,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		cfg:        cfg,
 		identity:   identity,
 		streamPath: streamPath,
+		transport:  tc,
 		tickets:    &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
+		usage: map[string]*transportUsage{
+			TransportHTTPS: {}, TransportGRPC: {}, TransportWS: {}, TransportHTTPUpgrade: {},
+		},
 	}
 	allowed, allowedKeys, err := validateClients(cfg.Clients)
 	if err != nil {
@@ -104,7 +130,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		originalDirector := rp.Director
 		rp.Director = func(req *http.Request) {
 			originalDirector(req)
-			if strings.HasPrefix(req.Header.Get("Authorization"), ticketPrefix) {
+			if looksLikeTicket(req.Header.Get("Authorization")) {
 				req.Header.Del("Authorization")
 			}
 		}
@@ -156,6 +182,59 @@ func (s *Server) SetObserver(o Observer) {
 	s.mu.Unlock()
 }
 
+// ReloadTransport atomically selects the carrier accepted for new connections.
+// Existing authenticated streams finish under the carrier on which they began.
+func (s *Server) ReloadTransport(tc TransportConfig) (TransportConfig, error) {
+	legacy := StreamPath
+	s.mu.RLock()
+	if s.cfg.StreamPath != "" {
+		legacy = s.cfg.StreamPath
+	}
+	s.mu.RUnlock()
+	normalized, err := NormalizeTransport(tc, legacy)
+	if err != nil {
+		return TransportConfig{}, err
+	}
+	s.mu.Lock()
+	s.transport = normalized
+	s.streamPath = normalized.Path
+	s.cfg.Transport = normalized
+	s.cfg.StreamPath = normalized.Path
+	s.mu.Unlock()
+	return normalized, nil
+}
+
+func (s *Server) transportSnapshot() TransportConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.transport
+}
+
+// TransportUsage returns a stable four-row snapshot in declaration order.
+func (s *Server) TransportUsage() []TransportUsage {
+	modes := []string{TransportHTTPS, TransportGRPC, TransportWS, TransportHTTPUpgrade}
+	out := make([]TransportUsage, 0, len(modes))
+	for _, mode := range modes {
+		u := s.usage[mode]
+		out = append(out, TransportUsage{Mode: mode, Active: u.active.Load(), Accepted: u.accepted.Load()})
+	}
+	return out
+}
+
+func (s *Server) beginTransport(mode string) func() {
+	s.usageMu.Lock()
+	u := s.usage[mode]
+	if u == nil {
+		u = &transportUsage{}
+		s.usage[mode] = u
+	}
+	u.active.Add(1)
+	u.accepted.Add(1)
+	s.usageMu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { u.active.Add(-1) }) }
+}
+
 func coverFallback(w http.ResponseWriter, r *http.Request) {
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -203,10 +282,42 @@ func (s *Server) authenticateClient(header string) (string, bool) {
 // URL and is dispatched to the configured cover handler.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == s.streamPath {
-			if clientID, ok := s.authenticateClient(r.Header.Get("Authorization")); ok {
-				s.serveSession(w, r, clientID)
-				return
+		tc := s.transportSnapshot()
+		if r.URL.Path == tc.Path && r.ProtoMajor == 2 && r.Method == http.MethodPost {
+			switch tc.Mode {
+			case TransportHTTPS:
+				if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/octet-stream") {
+					if clientID, ok := s.authenticateClient(r.Header.Get("Authorization")); ok {
+						s.serveSession(w, r, clientID, tc.Mode)
+						return
+					}
+				}
+			case TransportGRPC:
+				if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/grpc") {
+					if clientID, ok := s.authenticateClient(r.Header.Get("Authorization")); ok {
+						s.serveSession(w, r, clientID, tc.Mode)
+						return
+					}
+				}
+			}
+		}
+		if r.URL.Path == tc.Path && r.ProtoMajor == 1 && r.Method == http.MethodGet {
+			upgrade := strings.ToLower(strings.TrimSpace(r.Header.Get("Upgrade")))
+			connection := strings.ToLower(r.Header.Get("Connection"))
+			if strings.Contains(connection, "upgrade") {
+				valid := false
+				switch tc.Mode {
+				case TransportWS:
+					valid = upgrade == "websocket" && r.Header.Get("Sec-WebSocket-Key") != "" && r.Header.Get("Sec-WebSocket-Version") == "13"
+				case TransportHTTPUpgrade:
+					valid = upgrade == "httpupgrade"
+				}
+				if valid {
+					if clientID, ok := s.authenticateClient(r.Header.Get("Authorization")); ok {
+						s.serveUpgrade(w, r, clientID, tc.Mode)
+						return
+					}
+				}
 			}
 		}
 		if s.cover == nil {
@@ -221,23 +332,14 @@ type serverHTTPStream struct {
 	r       io.ReadCloser
 	w       http.ResponseWriter
 	flusher http.Flusher
-	rx      atomic.Uint64
-	tx      atomic.Uint64
 }
 
 func (s *serverHTTPStream) Read(p []byte) (int, error) {
-	n, err := s.r.Read(p)
-	if n > 0 {
-		s.rx.Add(uint64(n))
-	}
-	return n, err
+	return s.r.Read(p)
 }
 
 func (s *serverHTTPStream) Write(p []byte) (int, error) {
 	n, err := s.w.Write(p)
-	if n > 0 {
-		s.tx.Add(uint64(n))
-	}
 	if s.flusher != nil {
 		s.flusher.Flush()
 	}
@@ -246,10 +348,39 @@ func (s *serverHTTPStream) Write(p []byte) (int, error) {
 
 func (s *serverHTTPStream) Close() error { return s.r.Close() }
 
-func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID string) {
+// countingReadWriteCloser measures bytes at the outer carrier boundary. It is
+// used for every carrier so observer traffic accounting does not depend on
+// which framing (HTTP/2, gRPC messages, WebSocket, or HTTP Upgrade) is active.
+type countingReadWriteCloser struct {
+	io.ReadWriteCloser
+	rx atomic.Uint64
+	tx atomic.Uint64
+}
+
+func (c *countingReadWriteCloser) Read(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Read(p)
+	if n > 0 {
+		c.rx.Add(uint64(n))
+	}
+	return n, err
+}
+
+func (c *countingReadWriteCloser) Write(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Write(p)
+	if n > 0 {
+		c.tx.Add(uint64(n))
+	}
+	return n, err
+}
+
+func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID string, mode string) {
 	// Sending response headers immediately lets the client's HTTP/2 RoundTrip
 	// return while the two CONNECT-like halves exchange the inner handshake.
-	w.Header().Set("Content-Type", "application/octet-stream")
+	contentType := "application/octet-stream"
+	if mode == TransportGRPC {
+		contentType = "application/grpc"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
@@ -258,15 +389,25 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID s
 		flusher.Flush()
 	}
 	rw := &serverHTTPStream{r: r.Body, w: w, flusher: flusher}
+	var carrier io.ReadWriteCloser = rw
+	if mode == TransportGRPC {
+		carrier = &grpcPayloadStream{raw: rw}
+	}
+	s.serveCarrier(carrier, clientID, mode)
+}
+
+func (s *Server) serveCarrier(carrier io.ReadWriteCloser, clientID, mode string) {
+	defer s.beginTransport(mode)()
+	counted := &countingReadWriteCloser{ReadWriteCloser: carrier}
 	s.mu.RLock()
 	allowedKeys := s.allowedKeys
 	observer := s.observer
 	s.mu.RUnlock()
 	if observer != nil {
 		observer.SessionOpened(clientID)
-		defer func() { observer.SessionClosed(clientID, rw.rx.Load(), rw.tx.Load()) }()
+		defer func() { observer.SessionClosed(clientID, counted.rx.Load(), counted.tx.Load()) }()
 	}
-	conn, err := serverHandshake(rw, ServerHandshakeConfig{
+	conn, err := serverHandshake(counted, ServerHandshakeConfig{
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
 		AllowedClients: allowedKeys,
@@ -282,6 +423,46 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID s
 	// Keep this handler alive until the record reader and all stream relays,
 	// including their nested UDP reader goroutines, have fully returned.
 	sess.wait()
+}
+
+func (s *Server) serveUpgrade(w http.ResponseWriter, r *http.Request, clientID, mode string) {
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "upgrade unavailable", http.StatusInternalServerError)
+		return
+	}
+	raw, rw, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	_ = raw.SetDeadline(time.Time{})
+	closeRaw := true
+	defer func() {
+		if closeRaw {
+			_ = raw.Close()
+		}
+	}()
+	if mode == TransportWS {
+		accept := wsAcceptKey(r.Header.Get("Sec-WebSocket-Key"))
+		_, err = fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
+	} else {
+		_, err = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: httpupgrade\r\nConnection: Upgrade\r\n\r\n")
+	}
+	if err == nil {
+		err = rw.Flush()
+	}
+	if err != nil {
+		return
+	}
+	closeRaw = false
+	var carrier io.ReadWriteCloser
+	if mode == TransportWS {
+		carrier = newWSConn(raw, rw.Reader, false)
+	} else {
+		carrier = &bufferedUpgradeConn{raw: raw, br: rw.Reader}
+	}
+	defer carrier.Close()
+	s.serveCarrier(carrier, clientID, mode)
 }
 
 func (s *Server) handleOpen(st *Stream, payload []byte) {

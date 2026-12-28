@@ -3,6 +3,7 @@ package panel
 import (
 	"crypto/tls"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/LegspCpd/lc/internal/lc"
@@ -11,16 +12,17 @@ import (
 
 // App is the management plane plus the in-process relay's runtime dependencies.
 type App struct {
-	store     *Store
-	relay     *lc.Server
-	sessions  *sessionManager
-	traffic   *trafficTracker
-	opts      Options
-	startedAt time.Time
-	certPath  string
-	keyPath   string
-	tlsConfig *tls.Config
-	mux       http.Handler
+	store       *Store
+	relay       *lc.Server
+	sessions    *sessionManager
+	traffic     *trafficTracker
+	opts        Options
+	startedAt   time.Time
+	certPath    string
+	keyPath     string
+	tlsConfig   *tls.Config
+	mux         http.Handler
+	transportMu sync.Mutex
 }
 
 func newApp(store *Store, relay *lc.Server, opts Options) *App {
@@ -56,6 +58,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", a.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
 	mux.HandleFunc("GET /api/overview", a.auth(a.handleOverview))
+	mux.HandleFunc("PUT /api/transport", a.auth(a.handleUpdateTransport))
 	mux.HandleFunc("GET /api/clients", a.auth(a.handleListClients))
 	mux.HandleFunc("POST /api/clients", a.auth(a.handleCreateClient))
 	mux.HandleFunc("PATCH /api/clients/{id}", a.auth(a.handleUpdateClient))

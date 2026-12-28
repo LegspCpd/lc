@@ -56,6 +56,10 @@ func makeTicket(priv ed25519.PrivateKey, clientID, serverName string, now time.T
 
 func parseTicketHeader(header string) (parsedTicket, error) {
 	var t parsedTicket
+	header = strings.TrimSpace(header)
+	if len(header) >= 7 && strings.EqualFold(header[:7], "bearer ") {
+		header = strings.TrimSpace(header[7:])
+	}
 	if !strings.HasPrefix(header, ticketPrefix) {
 		return t, errors.New("lc: missing ticket prefix")
 	}
@@ -84,6 +88,16 @@ func parseTicketHeader(header string) (parsedTicket, error) {
 	t.nonce = nonce
 	t.sig = sig
 	return t, nil
+}
+
+// looksLikeTicket is used by the cover proxy to avoid forwarding a credential
+// that was meant for lc, whether it used the legacy raw form or Bearer form.
+func looksLikeTicket(header string) bool {
+	header = strings.TrimSpace(header)
+	if len(header) >= 7 && strings.EqualFold(header[:7], "bearer ") {
+		header = strings.TrimSpace(header[7:])
+	}
+	return strings.HasPrefix(header, ticketPrefix)
 }
 
 func verifyTicketSignature(t parsedTicket, pub ed25519.PublicKey, serverName string) error {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LegspCpd/lc/internal/lc"
 )
 
 const stateVersion = 1
@@ -38,6 +40,7 @@ type State struct {
 	Host               string                   `json:"host"`
 	Listen             string                   `json:"listen"`
 	StreamPath         string                   `json:"stream_path"`
+	Transport          lc.TransportConfig       `json:"transport"`
 	CertificatePath    string                   `json:"certificate_path"`
 	CertificateKeyPath string                   `json:"certificate_key_path"`
 	IdentityPath       string                   `json:"identity_path"`
@@ -75,11 +78,35 @@ func newStore(dataDir string) (*Store, error) {
 	if st.Version != stateVersion {
 		return nil, fmt.Errorf("panel: unsupported state version %d", st.Version)
 	}
+	tc, err := lc.NormalizeTransport(st.Transport, st.StreamPath)
+	if err != nil {
+		return nil, fmt.Errorf("panel: normalize persisted transport: %w", err)
+	}
+	st.Transport = tc
+	st.StreamPath = tc.Path
 	if st.Clients == nil {
 		st.Clients = make(map[string]*ClientRecord)
 	}
 	s.state = st
 	return s, nil
+}
+
+// setTransport persists a carrier selection. The caller applies the returned
+// normalized value to the running relay. A failed disk write rolls back memory.
+func (s *Store) setTransport(in lc.TransportConfig) (lc.TransportConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	normalized, err := lc.NormalizeTransport(in, s.state.StreamPath)
+	if err != nil {
+		return lc.TransportConfig{}, err
+	}
+	oldTransport, oldPath := s.state.Transport, s.state.StreamPath
+	s.state.Transport, s.state.StreamPath = normalized, normalized.Path
+	if err = s.saveLocked(); err != nil {
+		s.state.Transport, s.state.StreamPath = oldTransport, oldPath
+		return lc.TransportConfig{}, err
+	}
+	return normalized, nil
 }
 
 func randomBytes(n int) ([]byte, error) {

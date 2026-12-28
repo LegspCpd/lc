@@ -43,6 +43,10 @@ export const api = {
   }),
   logout: () => request<void>("/api/auth/logout", { method: "POST", body: "{}" }),
   overview: () => request<import("./types").Overview>("/api/overview"),
+  updateTransport: (transport: import("./types").TransportConfig) =>
+    request<import("./types").TransportUpdate>("/api/transport", {
+      method: "PUT", body: JSON.stringify({ transport })
+    }),
   clients: async () => (await request<{ clients: import("./types").Client[] }>("/api/clients")).clients,
   createClient: (name: string) => request<import("./types").CreatedClient>("/api/clients", {
     method: "POST", body: JSON.stringify({ name })

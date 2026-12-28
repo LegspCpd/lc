@@ -5,6 +5,26 @@ export interface Traffic {
   last_seen?: string;
 }
 
+export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade";
+export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios" | "android";
+
+export interface TransportConfig {
+  mode: TransportMode;
+  path: string;
+  fingerprint: TransportFingerprint;
+}
+
+export interface TransportUsage {
+  mode: TransportMode;
+  active: number;
+  accepted: number;
+}
+
+export interface TransportUpdate {
+  transport: TransportConfig;
+  transport_usage: TransportUsage[];
+}
+
 export interface Overview {
   product: string;
   version: string;
@@ -17,6 +37,8 @@ export interface Overview {
   stream_path: string;
   server_public_key: string;
   certificate_fingerprint: string;
+  transport: TransportConfig;
+  transport_usage: TransportUsage[];
   traffic: Traffic;
   clients_total: number;
   clients_enabled: number;

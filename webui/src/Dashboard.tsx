@@ -9,6 +9,7 @@ import {
   IconRefresh, IconServer, IconShield, IconUsers, LogoMark
 } from "./icons";
 import { ClientsPage } from "./Clients";
+import { TransportPanel } from "./TransportPanel";
 
 export type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
 type View = "overview" | "clients" | "guide";
@@ -160,7 +161,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
         <section className="card endpoint-card">
           <div className="card-head">
             <div><div className="card-kicker"><IconGlobe size={16} />{t("endpointTitle")}</div><p>{t("endpointDesc")}</p></div>
-            <span className="soft-badge">HTTPS / TLS 1.3</span>
+            <span className="soft-badge">{data.transport.mode.toUpperCase()} / TLS 1.3</span>
           </div>
           <div className="endpoint-list">
             <CopyRow label={t("publicHost")} value={data.host} t={t} />
@@ -194,6 +195,18 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
           </section>
         </div>
       </div>
+      <TransportPanel
+        transport={data.transport}
+        usage={data.transport_usage ?? []}
+        t={t}
+        onUpdated={next => setData(current => current ? {
+          ...current,
+          transport: next.transport,
+          stream_path: next.transport.path,
+          transport_usage: next.transport_usage
+        } : current)}
+        onUnauthorized={onUnauthorized}
+      />
       <section className="runtime-strip">
         <div><span>{t("runtimeTitle")}</span><strong>{formatDuration(uptime, locale)}</strong><small>{t("runtimeUptime")}</small></div>
         <div><span>VERSION</span><strong>{data.version}</strong><small>{t("runtimeVersion")}</small></div>

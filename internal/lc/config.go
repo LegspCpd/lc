@@ -26,6 +26,7 @@ type ServerConfig struct {
 	Listen         string            `json:"listen"`
 	ServerName     string            `json:"server_name"`
 	StreamPath     string            `json:"stream_path,omitempty"`
+	Transport      TransportConfig   `json:"transport,omitempty"`
 	TLSCertFile    string            `json:"tls_cert_file"`
 	TLSKeyFile     string            `json:"tls_key_file"`
 	IdentityFile   string            `json:"identity_file"`
@@ -36,13 +37,14 @@ type ServerConfig struct {
 
 // ClientConfig is the on-disk configuration of an lc client.
 type ClientConfig struct {
-	Listen               string `json:"listen"`
-	ServerURL            string `json:"server_url"`
-	ServerName           string `json:"server_name"`
-	ServerPublicKey      string `json:"server_public_key"`
-	ClientID             string `json:"client_id"`
-	ClientPrivateKeyFile string `json:"client_private_key_file"`
-	CAFile               string `json:"ca_file,omitempty"`
+	Listen               string          `json:"listen"`
+	ServerURL            string          `json:"server_url"`
+	ServerName           string          `json:"server_name"`
+	ServerPublicKey      string          `json:"server_public_key"`
+	ClientID             string          `json:"client_id"`
+	ClientPrivateKeyFile string          `json:"client_private_key_file"`
+	CAFile               string          `json:"ca_file,omitempty"`
+	Transport            TransportConfig `json:"transport,omitempty"`
 }
 
 // InitResult lists the files created by InitState.
@@ -107,6 +109,7 @@ func InitState(dir, host, rawURL, listen, local string) (InitResult, error) {
 		TLSKeyFile:   "privkey.pem",
 		IdentityFile: "server.key",
 		Clients:      map[string]string{out.ClientID: pubText},
+		Transport:    TransportConfig{Mode: TransportHTTPS, Path: StreamPath, Fingerprint: FingerprintGo},
 	}
 	clientCfg := ClientConfig{
 		Listen:               local,
@@ -115,6 +118,7 @@ func InitState(dir, host, rawURL, listen, local string) (InitResult, error) {
 		ServerPublicKey:      base64.StdEncoding.EncodeToString(serverPub),
 		ClientID:             out.ClientID,
 		ClientPrivateKeyFile: "client.key",
+		Transport:            TransportConfig{Mode: TransportHTTPS, Path: StreamPath, Fingerprint: FingerprintGo},
 	}
 	serverJSON, err := json.MarshalIndent(serverCfg, "", "  ")
 	if err != nil {

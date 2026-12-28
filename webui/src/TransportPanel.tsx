@@ -1,0 +1,173 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { ApiError, api } from "./api";
+import { IconCheck, IconShield } from "./icons";
+import type { MessageKey } from "./i18n";
+import type {
+  TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
+} from "./types";
+
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+const MODES: { id: TransportMode; label: string; description: MessageKey }[] = [
+  { id: "https", label: "HTTPS · H2", description: "transportModeHttpsDesc" },
+  { id: "grpc", label: "gRPC · H2", description: "transportModeGrpcDesc" },
+  { id: "ws", label: "WSS · WS", description: "transportModeWsDesc" },
+  { id: "httpupgrade", label: "HTTP Upgrade", description: "transportModeHttpupgradeDesc" }
+];
+
+const FINGERPRINTS: { id: TransportFingerprint; label: string }[] = [
+  { id: "golang", label: "Go crypto/tls" },
+  { id: "chrome", label: "Chrome" },
+  { id: "firefox", label: "Firefox" },
+  { id: "safari", label: "Safari" },
+  { id: "edge", label: "Edge" },
+  { id: "ios", label: "iOS" },
+  { id: "android", label: "Android" }
+];
+
+const MODE_LABELS: Record<TransportMode, string> = {
+  https: "HTTPS",
+  grpc: "gRPC",
+  ws: "WebSocket",
+  httpupgrade: "HTTP Upgrade"
+};
+
+interface TransportPanelProps {
+  transport: TransportConfig;
+  usage: TransportUsage[];
+  t: Translate;
+  onUpdated: (next: TransportUpdate) => void;
+  onUnauthorized: () => void;
+}
+
+export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized }: TransportPanelProps) {
+  const [draft, setDraft] = useState<TransportConfig>(transport);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setDraft({ mode: transport.mode, path: transport.path, fingerprint: transport.fingerprint });
+  }, [transport.mode, transport.path, transport.fingerprint]);
+
+  const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint;
+
+  function edit(patch: Partial<TransportConfig>) {
+    setDraft(current => ({ ...current, ...patch }));
+    setNotice("");
+    setError("");
+  }
+
+  async function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const path = draft.path.trim();
+    if (!path.startsWith("/") || /\s|[?#]/.test(path)) {
+      setNotice("");
+      setError(t("transportInvalid"));
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      const next = await api.updateTransport({ mode: draft.mode, path, fingerprint: draft.fingerprint });
+      setDraft({ ...next.transport });
+      onUpdated(next);
+      setNotice(t("transportApplied"));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setError(err instanceof ApiError ? `${t("transportFailed")} ${err.message}` : t("networkError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card transport-card">
+      <div className="card-head transport-head">
+        <div>
+          <div className="card-kicker"><IconShield size={16} />{t("transportTitle")}</div>
+          <p>{t("transportDesc")}</p>
+        </div>
+        <span className="soft-badge">{t("transportLive", { mode: MODE_LABELS[transport.mode] })}</span>
+      </div>
+      <div className="transport-grid">
+        <form className="transport-form" onSubmit={event => void apply(event)}>
+          <fieldset className="transport-fieldset">
+            <legend className="field-label">{t("transportMode")}</legend>
+            <div className="transport-modes" role="radiogroup" aria-label={t("transportMode")}>
+              {MODES.map(mode => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={draft.mode === mode.id}
+                  className={draft.mode === mode.id ? "transport-mode active" : "transport-mode"}
+                  onClick={() => edit({ mode: mode.id })}
+                  disabled={busy}
+                >
+                  <span className="transport-mode-top"><code>{mode.label}</code><span className="transport-radio" /></span>
+                  <small>{t(mode.description)}</small>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="transport-inputs">
+            <label className="transport-control">
+              <span className="field-label">{t("transportPath")}</span>
+              <input
+                className="text-input mono-value"
+                value={draft.path}
+                onChange={event => edit({ path: event.target.value })}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                maxLength={128}
+                disabled={busy}
+              />
+              <small>{t("transportPathHint")}</small>
+            </label>
+            <label className="transport-control">
+              <span className="field-label">{t("transportFingerprint")}</span>
+              <select
+                className="text-input transport-select"
+                value={draft.fingerprint}
+                onChange={event => edit({ fingerprint: event.target.value as TransportFingerprint })}
+                disabled={busy}
+              >
+                {FINGERPRINTS.map(fp => <option key={fp.id} value={fp.id}>{fp.label}</option>)}
+              </select>
+              <small>{t("transportFingerprintHint")}</small>
+            </label>
+          </div>
+          <div className="transport-actions">
+            <button type="submit" className="btn primary" disabled={busy}>
+              {busy && <span className="spinner small dark" />}
+              {t(busy ? "transportApplying" : "transportApply")}
+            </button>
+            {dirty && !busy && <span className="transport-dirty">{t("transportUnsaved")}</span>}
+          </div>
+          {notice && <div className="transport-notice" role="status"><IconCheck size={15} /><span>{notice}</span></div>}
+          {error && <div className="inline-error transport-error" role="alert">{error}</div>}
+        </form>
+        <aside className="transport-side">
+          <div className="field-label">{t("transportUsageTitle")}</div>
+          <div className="transport-usage">
+            {usage.map(row => (
+              <div key={row.mode} className={row.mode === transport.mode ? "transport-usage-row active" : "transport-usage-row"}>
+                <span className="transport-usage-name">{MODE_LABELS[row.mode]}</span>
+                <strong>{row.accepted}</strong>
+                <span>{t("transportAccepted")}</span>
+                <small>{row.active} {t("transportActive")}</small>
+              </div>
+            ))}
+          </div>
+          <p className="transport-note">{t("transportNote")}</p>
+        </aside>
+      </div>
+    </section>
+  );
+}
