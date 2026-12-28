@@ -81,7 +81,7 @@ lc client --config ./client.json
 
 ## 安装
 
-Release 资产是**免安装的可执行档**：v2.1.0 起的归档包含 `lc` 与 `lcd`（Windows
+Release 资产是**免安装的可执行档**：v2.1.0-rc.2 起的归档包含 `lc` 与 `lcd`（Windows
 为 `.exe`）、许可证和文档，不包含安装器或运行时依赖。发布由推送 `v*` 标签自动
 触发，只有前端类型检查/构建、原生测试、竞态测试、格式检查和全部交叉编译均成功
 后才创建 Release。带 `-rc` 等预发布后缀的标签会创建 prerelease，不会覆盖稳定版
@@ -278,7 +278,10 @@ go build -trimpath -o lc ./cmd/lc
 3. 16 个 GOOS/GOARCH 组合只交叉编译 CLI 与测试二进制，**不执行**交叉二进制；
    测试运行只发生在对应的原生 amd64 runner 上。
 4. 推送 `v*` 标签且以上任务全部成功，`publish` 作业打包 16 个归档并创建/更新
-   GitHub Release。
+   GitHub Release；构建时会向 `lc` 与 `lcd` 注入标签版本、提交与构建时间。
+5. 发布后 `release-verify` 在 Ubuntu amd64 与 Windows amd64 runner 上运行仓库的
+   安装脚本，把该 Release 安装到临时目录，执行 `lc version` / `lcd -version`
+   核对标签版本，然后删除临时安装目录。其余架构只编译归档，不在本机执行。
 
 ```sh
 git tag v0.1.0
