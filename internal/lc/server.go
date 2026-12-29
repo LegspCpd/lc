@@ -61,6 +61,7 @@ type Server struct {
 	allowedKeys    map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
 	streamPath     string
 	transport      TransportConfig
+	quicServer     *QUICServer
 	observer       Observer
 	tickets        *ticketCache
 	cover          http.Handler
@@ -221,12 +222,20 @@ func (s *Server) ReloadTransport(tc TransportConfig) (TransportConfig, error) {
 	if err != nil {
 		return TransportConfig{}, err
 	}
+	packetObfuscator, err := newQUICPacketObfuscator(normalized)
+	if err != nil {
+		return TransportConfig{}, err
+	}
 	s.mu.Lock()
 	s.transport = normalized
 	s.streamPath = normalized.Path
 	s.cfg.Transport = normalized
 	s.cfg.StreamPath = normalized.Path
+	quicServer := s.quicServer
 	s.mu.Unlock()
+	if quicServer != nil {
+		quicServer.replacePacketObfuscator(packetObfuscator)
+	}
 	return normalized, nil
 }
 

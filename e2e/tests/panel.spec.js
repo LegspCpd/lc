@@ -393,6 +393,33 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   // Apply carrier/fingerprint/shaping through the dashboard and prove persistence.
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Overview", exact: true }).click();
   const transport = page.locator("form.transport-form");
+  // Exercise the experimental QUIC packet envelope in the real dashboard:
+  // first reject a short shared secret client-side, then persist a valid one.
+  await transport.getByRole("radio", { name: /QUIC/ }).click();
+  const packetEnvelope = transport.locator("select.quic-packet-select");
+  const packetSecret = transport.locator("input.quic-packet-password");
+  await expect(packetEnvelope).toBeVisible();
+  await expect(packetEnvelope).toHaveValue("none");
+  await expect(packetSecret).toBeDisabled();
+  await packetEnvelope.selectOption("salamander");
+  await expect(packetSecret).toBeEnabled();
+  await packetSecret.fill("too-short");
+  await transport.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(transport.getByRole("alert")).toContainText("16–128 UTF-8 bytes");
+  const quicSecret = "e2e-quic-envelope-shared-secret-2026";
+  await packetSecret.fill(quicSecret);
+  await transport.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(transport.getByRole("status")).toContainText("Enabling, disabling or changing the QUIC packet envelope closes old QUIC sessions");
+  await expect(transport.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".endpoint-card .soft-badge")).toContainText("QUIC / TLS 1.3");
+  await page.reload();
+  const persistedEnvelope = page.locator("form.transport-form");
+  await expect(persistedEnvelope.getByRole("radio", { name: /QUIC/ })).toHaveAttribute("aria-checked", "true");
+  await expect(persistedEnvelope.locator("select.quic-packet-select")).toHaveValue("salamander");
+  await expect(persistedEnvelope.locator("input.quic-packet-password")).toHaveValue(quicSecret);
+  await expect(persistedEnvelope.locator(".transport-dirty")).toHaveCount(0);
+  // Return to gRPC for the measured installed-client echo below. Selecting a
+  // non-QUIC carrier clears the packet envelope and secret in the draft.
   await transport.getByRole("radio", { name: /gRPC/ }).click();
   const pathInput = transport.locator("input.mono-value").nth(0);
   await pathInput.fill("/e2e-acceptance");

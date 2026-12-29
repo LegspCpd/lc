@@ -35,7 +35,8 @@ func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string,
 		t.Fatalf("LoadServerConfig: %v", err)
 	}
 	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
-		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount}
+		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount,
+		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword}
 	relay, err := NewServer(sc)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -70,7 +71,8 @@ func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string,
 	cc.ServerName = "example.com"
 	cc.CAFile = filepath.Join(dir, "test-ca.pem")
 	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
-		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount}
+		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount,
+		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
 	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
 		t.Fatalf("write test CA: %v", err)

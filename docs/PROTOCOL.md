@@ -301,13 +301,24 @@ Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入
 填充与可选空闲 cover。详细参数、六种 TLS ClientHello 档和热切换限制见
 [TRANSPORTS.md](TRANSPORTS.md)。
 
+`v2.13.0` 候选在 `quic` 模式下可选一层默认关闭的 lc 自有 UDP 包信封；它不是
+新的 LC 套件，也不改变 TLS/QUIC 的握手或流内记录。启用 `salamander` 时，
+BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外层数据报为
+`nonce(12) || ChaCha20Poly1305_ciphertext_and_tag`，内含
+`padding_len(1) || QUIC_datagram || random_padding(0..3)`；开销 29..32 字节，
+每次加密取随机 nonce，认证或长度检查失败的 UDP 数据报在交给 quic-go 前丢弃。
+该层不改变 LC-1 握手与记录，不提供额外身份、前向保密或独立防重放保证；TLS 与
+内层认证仍是安全边界。默认 `none` 保持普通 QUIC 线上格式。详见
+[TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130-候选)。
+
 ## 7. 实现状态
 
 本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE、第 6 节
 的四种 TCP 外层载体、`v2.9.0` 新增的 QUIC/UDP 载体，以及仅用于 TCP 载体的
 六种客户端 TLS 指纹；记录层随机额外填充与空闲 cover 对五种载体都生效。
 QUIC 只使用 Go TLS 指纹，SOCKS5 UDP 关联仍封装在 LC 可靠记录内，没有原生
-QUIC DATAGRAM。未实现多路径调度、0-RTT、自有拥塞控制实验、REALITY 式借用
+QUIC DATAGRAM；可选 lc 包信封只包裹外层数据报，不是原生 Salamander。未实现
+多路径调度、0-RTT、自有拥塞控制实验、REALITY 式借用
 站点、恒定速率流量、自适应整形或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
 原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构
 只做交叉编译与归档检查，真实硬件运行兼容性应在部署前自行验证。

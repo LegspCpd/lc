@@ -30,6 +30,17 @@ const (
 // the inner LC-1 handshake separately authenticates the client and server.
 const QUICALPN = "lc-quic-v1"
 
+// Experimental outer UDP packet envelopes for QUIC. "salamander" applies a
+// fresh-nonce XChaCha20-Poly1305 envelope with random padding to each UDP
+// datagram. It is an lc-specific, Salamander-inspired design, not a claim of
+// wire compatibility with Hysteria or sing-box.
+const (
+	QUICPacketObfuscationNone       = "none"
+	QUICPacketObfuscationSalamander = "salamander"
+	MinQUICPacketPasswordBytes      = 16
+	MaxQUICPacketPasswordBytes      = 128
+)
+
 // Traffic-shaping bounds. Zero disables each feature. Extra padding is drawn
 // from 0..PaddingBlocks in whole 256-byte buckets, subject to record headroom.
 const (
@@ -80,21 +91,30 @@ type TransportConfig struct {
 	// IdleCoverMS enables authenticated dummy frames after an idle period.
 	// Non-zero values must be between MinIdleCoverMS and MaxIdleCoverMS.
 	IdleCoverMS int `json:"idle_cover_ms"`
+	// QUICPacketObfuscation selects the experimental outer UDP envelope for a
+	// QUIC carrier. Empty or "none" keeps ordinary QUIC packets.
+	QUICPacketObfuscation string `json:"lc_quic_packet_obfuscation,omitempty"`
+	// QUICPacketPassword is a pre-shared packet-envelope secret, never a
+	// replacement for TLS or LC-1 authentication. Leading/trailing whitespace
+	// is trimmed. It is intentionally included in authenticated panel bundles.
+	QUICPacketPassword string `json:"lc_quic_packet_password,omitempty"`
 }
 
 // NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
 // the existing stream_path (or URL path) used when Path is omitted.
 func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig, error) {
 	out := TransportConfig{
-		Mode:            strings.ToLower(strings.TrimSpace(in.Mode)),
-		Path:            strings.TrimSpace(in.Path),
-		Fingerprint:     strings.ToLower(strings.TrimSpace(in.Fingerprint)),
-		TrafficProfile:  strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
-		PaddingBlocks:   in.PaddingBlocks,
-		IdleCoverMS:     in.IdleCoverMS,
-		JitterMS:        in.JitterMS,
-		ChaffBurst:      in.ChaffBurst,
-		OpeningPadCount: in.OpeningPadCount,
+		Mode:                  strings.ToLower(strings.TrimSpace(in.Mode)),
+		Path:                  strings.TrimSpace(in.Path),
+		Fingerprint:           strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+		TrafficProfile:        strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
+		PaddingBlocks:         in.PaddingBlocks,
+		IdleCoverMS:           in.IdleCoverMS,
+		JitterMS:              in.JitterMS,
+		ChaffBurst:            in.ChaffBurst,
+		OpeningPadCount:       in.OpeningPadCount,
+		QUICPacketObfuscation: strings.ToLower(strings.TrimSpace(in.QUICPacketObfuscation)),
+		QUICPacketPassword:    strings.TrimSpace(in.QUICPacketPassword),
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -119,6 +139,24 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	}
 	if out.Mode == TransportQUIC && out.Fingerprint != FingerprintGo {
 		return TransportConfig{}, errors.New("lc: QUIC transport requires the golang TLS stack; browser uTLS fingerprints are only available to TCP carriers")
+	}
+	switch out.QUICPacketObfuscation {
+	case "", QUICPacketObfuscationNone:
+		out.QUICPacketObfuscation = ""
+	case QUICPacketObfuscationSalamander:
+	default:
+		return TransportConfig{}, fmt.Errorf("lc: unsupported lc_quic_packet_obfuscation %q", in.QUICPacketObfuscation)
+	}
+	if out.QUICPacketObfuscation != "" && out.Mode != TransportQUIC {
+		return TransportConfig{}, errors.New("lc: lc_quic_packet_obfuscation requires the QUIC carrier")
+	}
+	if out.QUICPacketObfuscation == "" && out.QUICPacketPassword != "" {
+		return TransportConfig{}, errors.New("lc: lc_quic_packet_password requires lc_quic_packet_obfuscation=salamander")
+	}
+	if out.QUICPacketObfuscation == QUICPacketObfuscationSalamander {
+		if size := len(out.QUICPacketPassword); size < MinQUICPacketPasswordBytes || size > MaxQUICPacketPasswordBytes {
+			return TransportConfig{}, fmt.Errorf("lc: QUIC packet password must be %d-%d bytes after trimming whitespace", MinQUICPacketPasswordBytes, MaxQUICPacketPasswordBytes)
+		}
 	}
 	if out.Path == "" {
 		out.Path = legacyPath

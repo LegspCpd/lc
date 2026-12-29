@@ -11,6 +11,7 @@ export interface Traffic {
 
 export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade" | "quic";
 export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios";
+export type QUICPacketObfuscation = "none" | "salamander";
 
 export interface TransportConfig {
   mode: TransportMode;
@@ -18,6 +19,8 @@ export interface TransportConfig {
   fingerprint: TransportFingerprint;
   padding_blocks: number;
   idle_cover_ms: number;
+  lc_quic_packet_obfuscation?: QUICPacketObfuscation;
+  lc_quic_packet_password?: string;
 }
 
 export interface TransportUsage {

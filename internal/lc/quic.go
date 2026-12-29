@@ -99,9 +99,14 @@ func (c *quicCarrier) Close() error {
 // QUICServer owns the relay's UDP listener and the QUIC connections accepted
 // from it. The relay may change its selected carrier at runtime; existing
 // QUIC sessions continue with the shaping parameters they authenticated with.
+// Changing only the inner LC-1 shaping leaves the outer session alone.
+// Enabling, disabling, or changing the outer packet-envelope key closes old
+// QUIC sessions so peers reconnect with a fresh bundle.
 type QUICServer struct {
 	relay      *Server
 	listener   *quic.Listener
+	transport  *quic.Transport
+	packetConn *quicPacketConn
 	mu         sync.Mutex
 	conns      map[*quic.Conn]struct{}
 	closing    bool
@@ -120,15 +125,30 @@ func (s *Server) ListenQUIC(addr string, tlsConfig *tls.Config) (*QUICServer, er
 	if err != nil {
 		return nil, err
 	}
-	listener, err := quic.ListenAddr(addr, cfg, serverQUICConfig())
+	rawConn, err := net.ListenPacket("udp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("lc: listen QUIC/UDP: %w", err)
 	}
-	return &QUICServer{
-		relay:    s,
-		listener: listener,
-		conns:    make(map[*quic.Conn]struct{}),
-	}, nil
+	packetConn, err := newQUICPacketConn(rawConn, s.transportSnapshot())
+	if err != nil {
+		_ = rawConn.Close()
+		return nil, err
+	}
+	transport := &quic.Transport{Conn: packetConn}
+	listener, err := transport.Listen(cfg, serverQUICConfig())
+	if err != nil {
+		_ = transport.Close()
+		_ = rawConn.Close()
+		return nil, fmt.Errorf("lc: listen QUIC/UDP: %w", err)
+	}
+	server := &QUICServer{
+		relay: s, listener: listener, transport: transport, packetConn: packetConn,
+		conns: make(map[*quic.Conn]struct{}),
+	}
+	s.mu.Lock()
+	s.quicServer = server
+	s.mu.Unlock()
+	return server, nil
 }
 
 // Addr reports the bound UDP address, including an ephemeral port when the
@@ -163,7 +183,10 @@ func (q *QUICServer) Serve(ctx context.Context) error {
 		q.closing = true
 		q.mu.Unlock()
 		_ = q.listener.Close()
-		q.closeRegistered()
+		if q.transport != nil {
+			_ = q.transport.Close()
+		}
+		q.closeSessions("lc: relay shutting down")
 		// Serve is the only goroutine that calls wg.Add. No more Adds can
 		// happen after the accept loop has returned, so waiting here is safe.
 		q.wg.Wait()
@@ -203,7 +226,7 @@ func (q *QUICServer) Serve(ctx context.Context) error {
 	}
 }
 
-func (q *QUICServer) closeRegistered() {
+func (q *QUICServer) closeSessions(reason string) {
 	q.mu.Lock()
 	conns := make([]*quic.Conn, 0, len(q.conns))
 	for conn := range q.conns {
@@ -211,7 +234,20 @@ func (q *QUICServer) closeRegistered() {
 	}
 	q.mu.Unlock()
 	for _, conn := range conns {
-		_ = conn.CloseWithError(quicNoError, "lc: relay shutting down")
+		_ = conn.CloseWithError(quicNoError, reason)
+	}
+}
+
+// replacePacketObfuscator updates the complete outer datagram key profile.
+// Existing QUIC sessions cannot continue across an enable/disable/key change,
+// so those sessions are closed. Re-applying the same key (for example after
+// changing only LC-1 padding) preserves live outer connections.
+func (q *QUICServer) replacePacketObfuscator(next *quicPacketObfuscator) {
+	if q == nil || q.packetConn == nil {
+		return
+	}
+	if q.packetConn.replaceObfuscator(next) {
+		q.closeSessions("lc: QUIC packet obfuscation changed; reconnect with a fresh bundle")
 	}
 }
 
@@ -229,7 +265,10 @@ func (q *QUICServer) Close() error {
 		if err := q.listener.Close(); err != nil && !errors.Is(err, quic.ErrServerClosed) {
 			q.closeError = err
 		}
-		q.closeRegistered()
+		if q.transport != nil {
+			_ = q.transport.Close()
+		}
+		q.closeSessions("lc: relay shutting down")
 		q.mu.Lock()
 		serving, done := q.serving, q.serveDone
 		q.mu.Unlock()
@@ -288,7 +327,12 @@ func (c *Client) openQUIC(_ string) (io.ReadWriteCloser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lc: open QUIC UDP socket: %w", err)
 	}
-	transport := &quic.Transport{Conn: packetConn}
+	wrappedConn, err := newQUICPacketConn(packetConn, c.transportCfg)
+	if err != nil {
+		_ = packetConn.Close()
+		return nil, err
+	}
+	transport := &quic.Transport{Conn: wrappedConn}
 	cleanup := func() {
 		_ = transport.Close()
 		_ = packetConn.Close()

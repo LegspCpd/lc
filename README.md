@@ -98,7 +98,8 @@ Webhook 或零丢失事件总线；接口、负载、限制与验证方式见
 `v2.9.0` 增加第五种外层载体 `quic`：中继在同一个公开监听端口上同时接收 TCP/TLS
 与 UDP，QUIC 使用 TLS 1.3 和专用 ALPN `lc-quic-v1`，每条连接的一条双向流承载
 一条 LC-1 会话。它使用 Go `crypto/tls`，因此浏览器 uTLS 指纹档只适用于此前的
-TCP 载体；没有 0-RTT、HTTP/3 伪装、Salamander 混淆或 QUIC DATAGRAM。SOCKS5
+TCP 载体；没有 0-RTT、HTTP/3 伪装、原生 Salamander 兼容或 QUIC DATAGRAM。
+另有默认关闭的实验性 lc 自有 UDP 包信封，见下文。SOCKS5
 UDP 关联仍由 LC-1 封装在 QUIC 可靠流内，保留 lc 自己的尽力而为中继语义，不会
 因外层改用 QUIC 就获得 Hysteria2 的原生 UDP 数据报调度或丢包容忍特性。所有载体
 的会话计数和观察者统计现在只在内层客户端身份认证成功后开始；细节与部署要求见
@@ -131,6 +132,17 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 重置或重启不会抹掉后者，轮换保留最后成功落盘的配额基线而不迁移旧身份的
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
+
+**`v2.13.0` 的实验增量**为 `quic` 载体增加默认关闭的 lc 自有包信封：
+`transport.lc_quic_packet_obfuscation` 可选 `none` 或 `salamander`，后者用
+16–128 字节的 `lc_quic_packet_password` 经 BLAKE2b-256 派生密钥，对每份 UDP
+数据报做随机 nonce 的 ChaCha20-Poly1305 认证加密和 0–3 字节随机填充。它只伪装
+UDP 负载外形，报文开销 29–32 字节，适配 IPv6 最小 MTU；TLS 1.3 证书校验和
+LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salamander 实现或
+线兼容**，不提供独立防重放、流量分类抗性、GSO/PMTU/ECN 优化或性能提升；共享
+密钥会进入受保护的配置、bundle 与导出，默认普通 QUIC 完全不变。启用、关闭或
+换密钥会关闭旧 QUIC 会话，客户端需重新下载 bundle。格式、校验、热切换与验证边界见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的-quic-包信封v2130-候选)。
 
 **`v2.11.0` 的实验增量**先交付了统一链接与浏览器启发式整形：
 新 `lc init` 生成 `lc_traffic_profile: "browser"`，每记录随机追加最多 12 个
@@ -641,9 +653,10 @@ lc client -config ./imported/client.json
 - **外网**：真实 TLS 1.3；默认 HTTPS 使用 HTTP/2 双向 POST，`grpc` 在 HTTP/2
   数据流里用 5 字节消息头分帧，`ws` 使用 RFC 6455 二进制帧，`httpupgrade`
   使用 HTTP/1.1 Upgrade 后的原始双向字节流，`quic` 在 UDP 上以 QUIC 双向流承载
-  LC-1。每条外层流只承载一条 LC-1 会话，
+  LC-1；可选实验性 lc 包信封另在 UDP 外包裹 QUIC 数据报，默认关闭。每条外层流只承载一条 LC-1 会话，
   其正文始终是长度前缀的 AES-256-GCM 记录。服务器一次只接受配置的一个载体，
-  已有会话不被热切换强制中断。
+  已有会话通常不被热切换强制中断；启用、关闭或更换 QUIC 包信封会关闭旧 QUIC
+  会话，需用新 bundle 重连。
 - **指纹**：`golang` 使用标准库；其余五个配置通过 uTLS 预设构造 ClientHello，
   并设置对应的浏览器 UA。ALPN、TLS 1.3 和内层证书/公钥校验仍强制；只改变
   ClientHello，不是完整浏览器自动化，也不伪装 HTTP 头部时序或证书链。
@@ -663,8 +676,9 @@ lc client -config ./imported/client.json
 - **状态**：票据防重放表位于单进程内存，重启或部署多实例会失去跨实例防重放；
   票据有效期只有 ±90 秒且还受 TLS 保护。
 - **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello、五种代理传输外形、
-  可选的每记录随机额外分桶和空闲 `CHAFF`；但没有 REALITY 式的真实目标站点借用、
-  没有 Hysteria 的原生协议/UDP 数据报与拥塞调优、Salamander 或多层混淆协议，
+  可选的每记录随机额外分桶和空闲 `CHAFF`，以及实验性 lc QUIC 包信封；但没有
+  REALITY 式的真实目标站点借用、Hysteria 的原生协议/UDP 数据报与拥塞调优、
+  原生 Salamander 或多层混淆协议，
   没有自适应或恒定速率整形、
   全链路填充或完整浏览器握手模拟。记录填充与空闲 CHAFF 只提供有限的粗粒度
   掩护，首次握手、活跃突发与长期流量模式仍可观察；它们在新模板中开启、可显著

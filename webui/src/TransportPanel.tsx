@@ -43,24 +43,31 @@ interface TransportPanelProps {
   onUnauthorized: () => void;
 }
 
+function draftFromTransport(transport: TransportConfig): TransportConfig {
+  return {
+    ...transport,
+    padding_blocks: transport.padding_blocks ?? 0,
+    idle_cover_ms: transport.idle_cover_ms ?? 0,
+    lc_quic_packet_obfuscation: transport.lc_quic_packet_obfuscation ?? "none",
+    lc_quic_packet_password: transport.lc_quic_packet_password ?? ""
+  };
+}
+
 export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnauthorized }: TransportPanelProps) {
-  const [draft, setDraft] = useState<TransportConfig>(transport);
+  const [draft, setDraft] = useState<TransportConfig>(() => draftFromTransport(transport));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setDraft({
-      mode: transport.mode,
-      path: transport.path,
-      fingerprint: transport.fingerprint,
-      padding_blocks: transport.padding_blocks ?? 0,
-      idle_cover_ms: transport.idle_cover_ms ?? 0
-    });
-  }, [transport.mode, transport.path, transport.fingerprint, transport.padding_blocks, transport.idle_cover_ms]);
+    setDraft(draftFromTransport(transport));
+  }, [transport.mode, transport.path, transport.fingerprint, transport.padding_blocks, transport.idle_cover_ms,
+    transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password]);
 
   const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint
-    || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0);
+    || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0)
+    || draft.lc_quic_packet_obfuscation !== (transport.lc_quic_packet_obfuscation ?? "none")
+    || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "");
 
   function edit(patch: Partial<TransportConfig>) {
     setDraft(current => ({ ...current, ...patch }));
@@ -82,6 +89,16 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
       setError(t("shapingInvalid"));
       return;
     }
+    const envelope = draft.mode === "quic" ? (draft.lc_quic_packet_obfuscation ?? "none") : "none";
+    const packetPassword = envelope === "salamander" ? (draft.lc_quic_packet_password ?? "").trim() : "";
+    if (envelope === "salamander") {
+      const passwordBytes = new TextEncoder().encode(packetPassword).length;
+      if (passwordBytes < 16 || passwordBytes > 128) {
+        setNotice("");
+        setError(t("quicPacketInvalid"));
+        return;
+      }
+    }
     setBusy(true);
     setNotice("");
     setError("");
@@ -91,9 +108,11 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         path,
         fingerprint: draft.fingerprint,
         padding_blocks: draft.padding_blocks,
-        idle_cover_ms: draft.idle_cover_ms
+        idle_cover_ms: draft.idle_cover_ms,
+        lc_quic_packet_obfuscation: envelope,
+        lc_quic_packet_password: packetPassword
       });
-      setDraft({ ...next.transport });
+      setDraft(draftFromTransport(next.transport));
       onUpdated(next);
       setNotice(t("transportApplied"));
     } catch (err) {
@@ -128,7 +147,9 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   role="radio"
                   aria-checked={draft.mode === mode.id}
                   className={draft.mode === mode.id ? "transport-mode active" : "transport-mode"}
-                  onClick={() => edit(mode.id === "quic" ? { mode: mode.id, fingerprint: "golang" } : { mode: mode.id })}
+                  onClick={() => edit(mode.id === "quic"
+                    ? { mode: mode.id, fingerprint: "golang" }
+                    : { mode: mode.id, lc_quic_packet_obfuscation: "none", lc_quic_packet_password: "" })}
                   disabled={busy}
                 >
                   <span className="transport-mode-top"><code>{mode.label}</code><span className="transport-radio" /></span>
@@ -165,6 +186,47 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
               <small>{t(draft.mode === "quic" ? "transportQuicFingerprintHint" : "transportFingerprintHint")}</small>
             </label>
           </div>
+          {draft.mode === "quic" && (
+            <fieldset className="transport-fieldset quic-packet-fieldset">
+              <legend className="field-label">{t("quicPacketTitle")}</legend>
+              <p className="shaping-desc">{t("quicPacketDesc")}</p>
+              <div className="transport-inputs">
+                <label className="transport-control">
+                  <span className="field-label">{t("quicPacketEnvelope")}</span>
+                  <select
+                    className="text-input transport-select quic-packet-select"
+                    value={draft.lc_quic_packet_obfuscation ?? "none"}
+                    onChange={event => {
+                      const envelope = event.target.value as "none" | "salamander";
+                      edit(envelope === "none"
+                        ? { lc_quic_packet_obfuscation: envelope, lc_quic_packet_password: "" }
+                        : { lc_quic_packet_obfuscation: envelope });
+                    }}
+                    disabled={busy}
+                  >
+                    <option value="none">{t("quicPacketNone")}</option>
+                    <option value="salamander">{t("quicPacketSalamander")}</option>
+                  </select>
+                  <small>{t("quicPacketEnvelopeHint")}</small>
+                </label>
+                <label className="transport-control">
+                  <span className="field-label">{t("quicPacketPassword")}</span>
+                  <input
+                    className="text-input mono-value quic-packet-password"
+                    type="password"
+                    value={draft.lc_quic_packet_password ?? ""}
+                    onChange={event => edit({ lc_quic_packet_password: event.target.value })}
+                    placeholder={t("quicPacketPasswordPlaceholder")}
+                    spellCheck={false}
+                    autoComplete="new-password"
+                    maxLength={128}
+                    disabled={busy || (draft.lc_quic_packet_obfuscation ?? "none") === "none"}
+                  />
+                  <small>{t("quicPacketPasswordHint")}</small>
+                </label>
+              </div>
+            </fieldset>
+          )}
           <fieldset className="transport-fieldset shaping-fieldset">
             <legend className="field-label">{t("shapingTitle")}</legend>
             <p className="shaping-desc">{t("shapingDesc")}</p>

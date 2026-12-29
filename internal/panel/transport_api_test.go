@@ -98,6 +98,9 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "padding_blocks": lc.MaxPaddingBlocks + 1}},
 		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "idle_cover_ms": lc.MinIdleCoverMS - 1}},
 		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "chrome", "idle_cover_ms": lc.MaxIdleCoverMS + 1}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander", "lc_quic_packet_password": "too-short"}},
+		{"transport": map[string]any{"mode": "grpc", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander", "lc_quic_packet_password": "seventeen-bytes!!"}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "none", "lc_quic_packet_password": "seventeen-bytes!!"}},
 	} {
 		if status, _, _ = api.request(http.MethodPut, "/api/transport", invalid); status != http.StatusBadRequest {
 			t.Fatalf("invalid selection status = %d", status)
@@ -125,7 +128,8 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		t.Fatalf("standalone relay config was not synchronized: %+v", sc.Transport)
 	}
 
-	quicSelection := lc.TransportConfig{Mode: lc.TransportQUIC, Path: "/v2/quic-session", Fingerprint: lc.FingerprintGo, PaddingBlocks: 13, IdleCoverMS: 30000}
+	quicSelection := lc.TransportConfig{Mode: lc.TransportQUIC, Path: "/v2/quic-session", Fingerprint: lc.FingerprintGo, PaddingBlocks: 13, IdleCoverMS: 30000,
+		QUICPacketObfuscation: lc.QUICPacketObfuscationSalamander, QUICPacketPassword: "panel-persistence-test-secret"}
 	status, _, body = restarted.request(http.MethodPut, "/api/transport", map[string]any{"transport": quicSelection})
 	if status != http.StatusOK {
 		t.Fatalf("select QUIC: %d %s", status, body)
