@@ -106,9 +106,16 @@ func TestTrafficTrackerReconcilesActiveSessions(t *testing.T) {
 	tracker := newTrafficTracker()
 	now := time.Date(2035, 1, 2, 3, 4, 5, 0, time.UTC)
 	tracker.now = func() time.Time { return now }
+	configured := clientAccessLimits{Enabled: true}
 	tracker.setAccessPolicy(func(string) (clientAccessLimits, bool) {
-		return clientAccessLimits{Enabled: true}, true
+		return configured, true
 	})
+	apply := func(limits clientAccessLimits) {
+		// The production store persists the update before reconciling active
+		// permits. Keep this scripted policy in step with that same ordering.
+		configured = limits
+		tracker.ApplyClientLimits("client-a", limits)
+	}
 
 	var permits []lc.SessionPermit
 	for i := 0; i < 3; i++ {
@@ -119,13 +126,13 @@ func TestTrafficTrackerReconcilesActiveSessions(t *testing.T) {
 		permits = append(permits, permit)
 	}
 	firstExpiry := now.Add(time.Hour)
-	tracker.ApplyClientLimits("client-a", clientAccessLimits{Enabled: true, ExpiresAt: &firstExpiry})
+	apply(clientAccessLimits{Enabled: true, ExpiresAt: &firstExpiry})
 	firstConcrete := permits[0].(*sessionPermit)
 	tracker.mu.Lock()
 	staleGeneration := firstConcrete.generation
 	tracker.mu.Unlock()
 	extended := now.Add(2 * time.Hour)
-	tracker.ApplyClientLimits("client-a", clientAccessLimits{Enabled: true, ExpiresAt: &extended})
+	apply(clientAccessLimits{Enabled: true, ExpiresAt: &extended})
 	// A timer callback queued before the extension must not revoke the permit.
 	tracker.revokeAtDeadline(firstConcrete, staleGeneration)
 	select {
@@ -134,7 +141,7 @@ func TestTrafficTrackerReconcilesActiveSessions(t *testing.T) {
 	default:
 	}
 
-	tracker.ApplyClientLimits("client-a", clientAccessLimits{Enabled: true, ExpiresAt: &extended, MaxDevices: 2})
+	apply(clientAccessLimits{Enabled: true, ExpiresAt: &extended, MaxDevices: 2})
 	for i, permit := range permits {
 		select {
 		case <-permit.Revoked():
@@ -150,7 +157,7 @@ func TestTrafficTrackerReconcilesActiveSessions(t *testing.T) {
 	if _, ok := tracker.AcquireSession("client-a"); ok {
 		t.Fatal("a new session was admitted while still at the lowered limit")
 	}
-	tracker.ApplyClientLimits("client-a", clientAccessLimits{Enabled: true, ExpiresAt: &extended})
+	apply(clientAccessLimits{Enabled: true, ExpiresAt: &extended})
 	fourth, ok := tracker.AcquireSession("client-a")
 	if !ok {
 		t.Fatal("raising the limit did not admit a new session")
@@ -158,7 +165,7 @@ func TestTrafficTrackerReconcilesActiveSessions(t *testing.T) {
 
 	// Pausing, clearing a deadline and rotating/deleting policy paths never
 	// revoke already-admitted sessions; only explicit expiry/limit changes do.
-	tracker.ApplyClientLimits("client-a", clientAccessLimits{Enabled: false})
+	apply(clientAccessLimits{Enabled: false})
 	for _, permit := range []lc.SessionPermit{permits[0], permits[1], fourth} {
 		select {
 		case <-permit.Revoked():
@@ -166,7 +173,7 @@ func TestTrafficTrackerReconcilesActiveSessions(t *testing.T) {
 		default:
 		}
 	}
-	tracker.ApplyClientLimits("client-a", clientAccessLimits{Enabled: true, MaxDevices: 0, ExpiresAt: &now})
+	apply(clientAccessLimits{Enabled: true, MaxDevices: 0, ExpiresAt: &now})
 	for _, permit := range []lc.SessionPermit{permits[0], permits[1], fourth} {
 		waitPermitClosed(t, permit)
 	}
