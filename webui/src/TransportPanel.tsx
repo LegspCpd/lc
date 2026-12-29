@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, api } from "./api";
+import { formatBytes } from "./format";
 import { IconCheck, IconShield } from "./icons";
 import type { MessageKey } from "./i18n";
 import type {
-  TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
+  Locale, TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
 } from "./types";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -34,6 +35,7 @@ export const MODE_LABELS: Record<TransportMode, string> = {
 };
 
 interface TransportPanelProps {
+  locale: Locale;
   transport: TransportConfig;
   usage: TransportUsage[];
   t: Translate;
@@ -41,7 +43,7 @@ interface TransportPanelProps {
   onUnauthorized: () => void;
 }
 
-export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized }: TransportPanelProps) {
+export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnauthorized }: TransportPanelProps) {
   const [draft, setDraft] = useState<TransportConfig>(transport);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -214,13 +216,26 @@ export function TransportPanel({ transport, usage, t, onUpdated, onUnauthorized 
           <div className="transport-usage">
             {usage.map(row => (
               <div key={row.mode} className={row.mode === transport.mode ? "transport-usage-row active" : "transport-usage-row"}>
-                <span className="transport-usage-name">{MODE_LABELS[row.mode]}</span>
-                <strong>{row.accepted}</strong>
-                <span>{t("transportAccepted")}</span>
-                <small>{row.active} {t("transportActive")}</small>
+                <div className="transport-usage-head">
+                  <span className="transport-usage-name">{MODE_LABELS[row.mode]}</span>
+                  <span className="transport-usage-sessions"><strong>{row.accepted}</strong> {t("transportAccepted")}<i aria-hidden="true">·</i><b>{row.active}</b> {t("transportActive")}</span>
+                </div>
+                <div className="transport-usage-measures">
+                  <div className="transport-usage-measure is-payload">
+                    <span>{t("transportPayloadMetric")}</span>
+                    <b title={`${t("trafficToClients")} · ${t("trafficPayload")}`} aria-label={`${t("trafficToClients")} ${formatBytes(row.payload_tx_bytes ?? 0, locale)}`}><i aria-hidden="true">↓</i>{formatBytes(row.payload_tx_bytes ?? 0, locale)}</b>
+                    <b title={`${t("trafficFromClients")} · ${t("trafficPayload")}`} aria-label={`${t("trafficFromClients")} ${formatBytes(row.payload_rx_bytes ?? 0, locale)}`}><i aria-hidden="true">↑</i>{formatBytes(row.payload_rx_bytes ?? 0, locale)}</b>
+                  </div>
+                  <div className="transport-usage-measure is-overhead">
+                    <span>{t("transportOverheadMetric")}</span>
+                    <b title={`${t("trafficToClients")} · ${t("trafficOverhead")}`} aria-label={`${t("trafficToClients")} ${formatBytes(row.overhead_tx_bytes ?? 0, locale)}`}><i aria-hidden="true">↓</i>{formatBytes(row.overhead_tx_bytes ?? 0, locale)}</b>
+                    <b title={`${t("trafficFromClients")} · ${t("trafficOverhead")}`} aria-label={`${t("trafficFromClients")} ${formatBytes(row.overhead_rx_bytes ?? 0, locale)}`}><i aria-hidden="true">↑</i>{formatBytes(row.overhead_rx_bytes ?? 0, locale)}</b>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
+          <p className="transport-accounting-note">{t("transportAccountingHint")}</p>
           <p className="transport-note">{t("transportNote")}</p>
         </aside>
       </div>

@@ -46,9 +46,20 @@ const en = {
   activeSessions: "Active sessions",
   enabledClients: "Enabled clients",
   ofEnrolled: "of {total} enrolled",
-  delivered: "Delivered to clients",
-  received: "Received from clients",
-  sinceRestart: "Since last restart",
+  delivered: "Effective payload to clients",
+  received: "Effective payload from clients",
+  sinceRestart: "Since this process started",
+  trafficLedgerTitle: "Payload vs. protocol overhead",
+  trafficLedgerBadge: "LC-1 accounting",
+  trafficToClients: "To clients · downlink",
+  trafficFromClients: "From clients · uplink",
+  trafficPayload: "Effective application payload",
+  trafficOverhead: "LC-1 encapsulation overhead",
+  trafficRecord: "Authenticated record bytes",
+  trafficPayloadHint: "Bytes actually transferred between SOCKS5 sessions and their destinations.",
+  trafficOverheadHint: "Record bytes minus effective payload: LC-1 authentication and handshake, frame headers, authentication tags, padding, control records and idle cover. This is never counted as payload.",
+  trafficOuterHint: "Record bytes stop at the carrier boundary. TLS, TCP/UDP, HTTP/2, WebSocket, gRPC message, HTTP Upgrade and QUIC framing are outside this ledger.",
+  trafficWindowNote: "Counter window starts with the relay process at {time}. A restart or upgrade opens a fresh, zeroed window; these counters live in relay memory and are not a durable traffic history.",
   endpointTitle: "Relay endpoint",
   endpointDesc: "Connection details for this node. The path and ports are private deployment values.",
   publicHost: "Public host",
@@ -92,7 +103,11 @@ const en = {
   createFirst: "Create first client",
   colIdentity: "Identity",
   colStatus: "Status",
-  colTraffic: "Session traffic",
+  colTraffic: "Payload / overhead",
+  clientPayloadLabel: "Payload",
+  clientOverheadLabel: "LC-1 overhead",
+  clientPayloadHint: "Effective bytes forwarded for this client since process start: downlink to the client, uplink from the client.",
+  clientOverheadHint: "Authenticated LC-1 record bytes for this client minus effective payload since process start. Outer carrier and TLS overhead are not included.",
   colEnrolled: "Enrolled",
   colActions: "Actions",
   statusOnline: "Online",
@@ -205,9 +220,12 @@ const en = {
   ,transportInvalid: "Enter a valid carrier, fingerprint and ingress path."
   ,transportFailed: "The relay rejected this carrier update."
   ,transportUnsaved: "Unsaved carrier changes"
-  ,transportUsageTitle: "Authenticated sessions since start"
+  ,transportUsageTitle: "Sessions & traffic since process start"
   ,transportAccepted: "accepted"
   ,transportActive: "active"
+  ,transportPayloadMetric: "Payload"
+  ,transportOverheadMetric: "LC-1 overhead"
+  ,transportAccountingHint: "LC-1 record totals, not outer-carrier bytes. Downlink ↓ is sent to clients; uplink ↑ is received from them. Restarting or upgrading resets these counters."
   ,shapingTitle: "Traffic shaping"
   ,shapingDesc: "Optional randomization stays inside the authenticated LC-1 records and TLS carrier. It does not change the server pin or add a new transport."
   ,shapingPadding: "Random record padding (blocks)"
@@ -301,9 +319,20 @@ const zh: Record<MessageKey, string> = {
   activeSessions: "活跃会话",
   enabledClients: "已启用客户端",
   ofEnrolled: "共登记 {total} 个",
-  delivered: "发往客户端的流量",
-  received: "来自客户端的流量",
-  sinceRestart: "自上次重启累计",
+  delivered: "实际有效载荷 · 发往客户端",
+  received: "实际有效载荷 · 来自客户端",
+  sinceRestart: "自本进程启动以来",
+  trafficLedgerTitle: "有效载荷与协议开销",
+  trafficLedgerBadge: "LC-1 计量",
+  trafficToClients: "发往客户端 · 下行",
+  trafficFromClients: "来自客户端 · 上行",
+  trafficPayload: "实际有效载荷",
+  trafficOverhead: "LC-1 封装开销",
+  trafficRecord: "认证记录字节",
+  trafficPayloadHint: "SOCKS5 会话与目标之间实际转发的有效字节数。",
+  trafficOverheadHint: "认证记录字节减去有效载荷，包含 LC-1 认证与握手、帧头、认证标签、填充、控制记录和空闲覆盖；绝不计入有效载荷。",
+  trafficOuterHint: "记录字节只统计到外层传输的边界。TLS、TCP/UDP、HTTP/2、WebSocket、gRPC 消息、HTTP Upgrade 和 QUIC 分帧均不在此账本内。",
+  trafficWindowNote: "计数窗口从中继进程启动的 {time} 开始。重启或升级会开启新的零起点窗口；这些计数只驻留中继内存，不是持久化流量历史。",
   endpointTitle: "中继端点",
   endpointDesc: "此节点的连接信息。路径与端口属于私有部署参数。",
   publicHost: "公网主机",
@@ -347,7 +376,11 @@ const zh: Record<MessageKey, string> = {
   createFirst: "创建首个客户端",
   colIdentity: "身份",
   colStatus: "状态",
-  colTraffic: "会话流量",
+  colTraffic: "有效载荷 / 开销",
+  clientPayloadLabel: "有效载荷",
+  clientOverheadLabel: "LC-1 开销",
+  clientPayloadHint: "自进程启动以来为该客户端实际转发的有效字节：下行发往客户端，上行来自客户端。",
+  clientOverheadHint: "自进程启动以来该客户端的认证 LC-1 记录字节减去有效载荷；不含外层传输与 TLS 开销。",
   colEnrolled: "登记时间",
   colActions: "操作",
   statusOnline: "在线",
@@ -460,9 +493,12 @@ const zh: Record<MessageKey, string> = {
   ,transportInvalid: "请选择有效的传输模式、指纹及以 / 开头的入口路径。"
   ,transportFailed: "中继拒绝了此次传输配置更新。"
   ,transportUnsaved: "传输设置有未应用的更改"
-  ,transportUsageTitle: "启动以来通过认证的会话"
+  ,transportUsageTitle: "会话与流量 · 自进程启动"
   ,transportAccepted: "已接受"
   ,transportActive: "活跃"
+  ,transportPayloadMetric: "有效载荷"
+  ,transportOverheadMetric: "LC-1 开销"
+  ,transportAccountingHint: "按 LC-1 记录统计，不含外层传输字节。下行 ↓ 发往客户端，上行 ↑ 来自客户端；重启或升级后计数归零。"
   ,shapingTitle: "流量整形"
   ,shapingDesc: "可选随机化只在已认证的 LC-1 记录和现有 TLS 载体内部生效，不改变中继公钥固定，也不引入新的外层协议。"
   ,shapingPadding: "每记录随机填充（块）"

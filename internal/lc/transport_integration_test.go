@@ -16,6 +16,12 @@ import (
 
 func startTransportIntegration(t *testing.T, mode, fingerprint string, shaping ...TransportConfig) (string, *Server) {
 	t.Helper()
+	proxyAddr, relay, _ := startTransportIntegrationWithClient(t, mode, fingerprint, shaping...)
+	return proxyAddr, relay
+}
+
+func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string, shaping ...TransportConfig) (string, *Server, *Client) {
+	t.Helper()
 	var shapingConfig TransportConfig
 	if len(shaping) > 0 {
 		shapingConfig = shaping[0]
@@ -82,7 +88,7 @@ func startTransportIntegration(t *testing.T, mode, fingerprint string, shaping .
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = client.Serve(ctx, proxyListener) }()
-	return proxyListener.Addr().String(), relay
+	return proxyListener.Addr().String(), relay, client
 }
 
 func TestAllTransportCarriersEndToEnd(t *testing.T) {

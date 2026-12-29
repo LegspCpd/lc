@@ -198,6 +198,7 @@ jobs:
             cd e2e
             E2E_BASE_URL=http://127.0.0.1:2095 \
             E2E_EXPECTED_VERSION="$STAGED_VERSION" \
+            E2E_LC_BINARY=/usr/local/bin/lc \
             E2E_ADMIN_PASSWORD="$password" \
               npx playwright test --reporter=line,html
           )
@@ -349,6 +350,7 @@ jobs:
             E2E_BASE_URL=http://127.0.0.1:2096 \
             E2E_EXPECTED_VERSION="$STAGED_VERSION" \
             E2E_EXPECTED_PROFILE=rootless \
+            E2E_LC_BINARY="$bin_dir/lc" \
             E2E_ADMIN_PASSWORD="$password" \
               npx playwright test --reporter=line,html
           )

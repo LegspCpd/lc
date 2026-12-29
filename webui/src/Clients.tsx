@@ -226,7 +226,18 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                       </div>
                     </td>
                     <td data-label={t("colTraffic")}>
-                      <div className="traffic-cell"><span title={t("download")}><IconDownload size={14} /><b>{formatBytes(c.tx_bytes, locale)}</b></span><span title={t("upload")}><IconUpload size={14} /><b>{formatBytes(c.rx_bytes, locale)}</b></span></div>
+                      <div className="traffic-stack">
+                        <div className="traffic-cell" title={t("clientPayloadHint")}>
+                          <span className="traffic-kind">{t("clientPayloadLabel")}</span>
+                          <span title={t("trafficToClients")} aria-label={`${t("trafficToClients")} ${formatBytes(c.payload_tx_bytes ?? 0, locale)}`}><IconDownload size={14} /><b>{formatBytes(c.payload_tx_bytes ?? 0, locale)}</b></span>
+                          <span title={t("trafficFromClients")} aria-label={`${t("trafficFromClients")} ${formatBytes(c.payload_rx_bytes ?? 0, locale)}`}><IconUpload size={14} /><b>{formatBytes(c.payload_rx_bytes ?? 0, locale)}</b></span>
+                        </div>
+                        <div className="traffic-overhead" title={t("clientOverheadHint")}>
+                          <span className="traffic-kind">{t("clientOverheadLabel")}</span>
+                          <span aria-label={`${t("trafficToClients")} ${formatBytes(c.overhead_tx_bytes ?? 0, locale)}`}><IconDownload size={11} /><b>{formatBytes(c.overhead_tx_bytes ?? 0, locale)}</b></span>
+                          <span aria-label={`${t("trafficFromClients")} ${formatBytes(c.overhead_rx_bytes ?? 0, locale)}`}><IconUpload size={11} /><b>{formatBytes(c.overhead_rx_bytes ?? 0, locale)}</b></span>
+                        </div>
+                      </div>
                       <div className="traffic-when">{c.last_seen ? t("lastSeen", { time: formatClock(c.last_seen, locale) }) : t("neverConnected")}</div>
                     </td>
                     <td data-label={t("colEnrolled")}><span className="date-cell">{formatDate(c.created_at, locale)}</span></td>

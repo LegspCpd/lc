@@ -43,31 +43,21 @@ type SessionAccess interface {
 
 // Server is an authenticated LC-1 relay exposed as an ordinary HTTPS origin.
 type Server struct {
-	mu          sync.RWMutex
-	cfg         ServerConfig
-	identity    ed25519.PrivateKey
-	allowed     map[string]ed25519.PublicKey // client id (hex) -> public key, for outer tickets
-	allowedKeys map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
-	streamPath  string
-	transport   TransportConfig
-	observer    Observer
-	tickets     *ticketCache
-	cover       http.Handler
-	dialTimeout time.Duration
-	usageMu     sync.Mutex
-	usage       map[string]*transportUsage
-}
-
-// TransportUsage is a lifetime counter for one outer carrier on this server.
-type TransportUsage struct {
-	Mode     string `json:"mode"`
-	Active   int64  `json:"active"`
-	Accepted uint64 `json:"accepted"`
-}
-
-type transportUsage struct {
-	active   atomic.Int64
-	accepted atomic.Uint64
+	mu             sync.RWMutex
+	cfg            ServerConfig
+	identity       ed25519.PrivateKey
+	allowed        map[string]ed25519.PublicKey // client id (hex) -> public key, for outer tickets
+	allowedKeys    map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
+	streamPath     string
+	transport      TransportConfig
+	observer       Observer
+	tickets        *ticketCache
+	cover          http.Handler
+	dialTimeout    time.Duration
+	usageMu        sync.Mutex
+	usage          map[string]*transportUsage
+	clientUsage    map[string]map[string]*transportUsage
+	liveTransports map[*transportSession]struct{}
 }
 
 // transportModes is also the stable display order for the panel counters.
@@ -125,12 +115,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, fmt.Errorf("lc: server identity: %w", err)
 	}
 	s := &Server{
-		cfg:        cfg,
-		identity:   identity,
-		streamPath: streamPath,
-		transport:  tc,
-		tickets:    &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
-		usage:      make(map[string]*transportUsage, len(transportModes)),
+		cfg:            cfg,
+		identity:       identity,
+		streamPath:     streamPath,
+		transport:      tc,
+		tickets:        &ticketCache{seen: make(map[string]int64), nowFn: time.Now},
+		usage:          make(map[string]*transportUsage, len(transportModes)),
+		clientUsage:    make(map[string]map[string]*transportUsage),
+		liveTransports: make(map[*transportSession]struct{}),
 	}
 	for _, mode := range transportModes {
 		s.usage[mode] = &transportUsage{}
@@ -231,32 +223,6 @@ func (s *Server) transportSnapshot() TransportConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.transport
-}
-
-// TransportUsage returns a stable snapshot in transportModes order.
-func (s *Server) TransportUsage() []TransportUsage {
-	s.usageMu.Lock()
-	defer s.usageMu.Unlock()
-	out := make([]TransportUsage, 0, len(transportModes))
-	for _, mode := range transportModes {
-		u := s.usage[mode]
-		out = append(out, TransportUsage{Mode: mode, Active: u.active.Load(), Accepted: u.accepted.Load()})
-	}
-	return out
-}
-
-func (s *Server) beginTransport(mode string) func() {
-	s.usageMu.Lock()
-	u := s.usage[mode]
-	if u == nil {
-		u = &transportUsage{}
-		s.usage[mode] = u
-	}
-	u.active.Add(1)
-	u.accepted.Add(1)
-	s.usageMu.Unlock()
-	var once sync.Once
-	return func() { once.Do(func() { u.active.Add(-1) }) }
 }
 
 func coverFallback(w http.ResponseWriter, r *http.Request) {
@@ -413,19 +379,31 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, clientID s
 		flusher.Flush()
 	}
 	rw := &serverHTTPStream{r: r.Body, w: w, flusher: flusher}
-	var carrier io.ReadWriteCloser = rw
 	if mode == TransportGRPC {
-		carrier = &grpcPayloadStream{raw: rw}
+		// Strip gRPC's five-byte message prefix before counting, as the
+		// original Observer wrapper did. Both the compatibility totals and
+		// transport telemetry therefore measure LC-1 record bytes, not gRPC
+		// message framing.
+		records := &countingReadWriteCloser{ReadWriteCloser: &grpcPayloadStream{raw: rw}}
+		s.serveCarrierCounted(records, mode)
+		return
 	}
-	s.serveCarrier(carrier, mode)
+	s.serveCarrier(rw, mode)
 }
 
 func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 	counted := &countingReadWriteCloser{ReadWriteCloser: carrier}
+	s.serveCarrierCounted(counted, mode)
+}
+
+// serveCarrierCounted runs one admitted-carrier candidate. records counts
+// LC-1 bytes at the record boundary for both telemetry and the compatible
+// Observer totals.
+func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode string) {
 	s.mu.RLock()
 	allowedKeys := s.allowedKeys
 	s.mu.RUnlock()
-	conn, err := serverHandshake(counted, ServerHandshakeConfig{
+	conn, err := serverHandshake(records, ServerHandshakeConfig{
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
 		AllowedClients: allowedKeys,
@@ -437,8 +415,6 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 	// Count and publish a session only after the inner key exchange has named
 	// an allowed client. In particular, QUIC has no outer ticket: its outer TLS
 	// proves possession of the relay certificate, not the client's identity.
-	endTransport := s.beginTransport(mode)
-	defer endTransport()
 	s.mu.RLock()
 	observer := s.observer
 	s.mu.RUnlock()
@@ -455,12 +431,18 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 		defer access.ReleaseSession(permit)
 		revoked = permit.Revoked()
 	}
+	// Only authenticated, admitted sessions contribute transport usage.
+	// Finish the meter before releasing the admission permit so a rapid next
+	// session never overlaps this one in the live snapshot.
+	meter := s.beginTransport(mode, conn.clientID, records)
+	defer s.finishTransport(meter)
 	if observer != nil {
 		observer.SessionOpened(conn.clientID)
-		defer func() { observer.SessionClosed(conn.clientID, counted.rx.Load(), counted.tx.Load()) }()
+		defer func() { observer.SessionClosed(conn.clientID, records.rx.Load(), records.tx.Load()) }()
 	}
 	hooks := sessionHooks{onOpen: s.handleOpen, onOpenUDP: s.handleOpenUDP}
 	sess := newSession(conn, false, hooks)
+	sess.telemetry = meter
 	sess.start()
 	if revoked == nil {
 		<-sess.Closed()
@@ -569,6 +551,9 @@ func (s *Server) handleOpenUDP(st *Stream) {
 			if writeErr := st.sess.conn.WriteFrame(FrameUDP, st.id, payload); writeErr != nil {
 				return
 			}
+			if meter := st.sess.telemetry; meter != nil {
+				meter.payloadTx.Add(uint64(n))
+			}
 		}
 	}()
 	// Defers run in reverse: stop the relay, unblock the UDP reader, join it.
@@ -587,7 +572,12 @@ func (s *Server) handleOpenUDP(st *Stream) {
 				continue
 			}
 			// Datagram boundaries are retained; a full send buffer may drop.
-			_, _ = udp.WriteToUDP(payload[used:], dst)
+			written, _ := udp.WriteToUDP(payload[used:], dst)
+			if written > 0 {
+				if meter := st.sess.telemetry; meter != nil {
+					meter.payloadRx.Add(uint64(written))
+				}
+			}
 		case <-st.Done():
 			return
 		case <-st.sess.Closed():
@@ -604,7 +594,12 @@ func relayTCP(conn net.Conn, st *Stream) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err := io.Copy(st, conn)
+		var err error
+		if meter := st.sess.telemetry; meter != nil {
+			_, err = copyPayload(st, conn, &meter.payloadTx)
+		} else {
+			_, err = io.Copy(st, conn)
+		}
 		if err != nil {
 			_ = st.Close()
 			_ = conn.Close()
@@ -614,7 +609,12 @@ func relayTCP(conn net.Conn, st *Stream) {
 	}()
 	go func() {
 		defer wg.Done()
-		_, err := io.Copy(conn, st)
+		var err error
+		if meter := st.sess.telemetry; meter != nil {
+			_, err = copyPayload(conn, st, &meter.payloadRx)
+		} else {
+			_, err = io.Copy(conn, st)
+		}
 		if err != nil {
 			_ = st.Close()
 			_ = conn.Close()

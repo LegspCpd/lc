@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -212,6 +214,9 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 			enabled++
 		}
 	}
+	transportUsage := a.relay.TransportUsage()
+	traffic := a.traffic.Totals()
+	traffic.PayloadRxBytes, traffic.PayloadTxBytes, traffic.OverheadRxBytes, traffic.OverheadTxBytes = sumTransportUsage(transportUsage)
 	writeJSON(w, http.StatusOK, overviewResponse{
 		Product:                "lc",
 		Profile:                a.opts.Profile,
@@ -224,43 +229,55 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 		Listen:                 st.Listen,
 		StreamPath:             st.StreamPath,
 		Transport:              st.Transport,
-		TransportUsage:         a.relay.TransportUsage(),
+		TransportUsage:         transportUsage,
 		ServerPublicKey:        pub,
 		CertificateFingerprint: certificateFingerprint(cert),
-		Traffic:                a.traffic.Totals(),
+		Traffic:                traffic,
 		ClientsTotal:           len(st.Clients),
 		ClientsEnabled:         enabled,
 	})
 }
 
 type clientDTO struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	PublicKey  string     `json:"public_key"`
-	Enabled    bool       `json:"enabled"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	MaxDevices int        `json:"max_devices"`
-	Expired    bool       `json:"expired"`
-	Online     int        `json:"online"`
-	RxBytes    uint64     `json:"rx_bytes"`
-	TxBytes    uint64     `json:"tx_bytes"`
-	LastSeen   *time.Time `json:"last_seen,omitempty"`
+	ID               string              `json:"id"`
+	Name             string              `json:"name"`
+	PublicKey        string              `json:"public_key"`
+	Enabled          bool                `json:"enabled"`
+	CreatedAt        time.Time           `json:"created_at"`
+	ExpiresAt        *time.Time          `json:"expires_at,omitempty"`
+	MaxDevices       int                 `json:"max_devices"`
+	Expired          bool                `json:"expired"`
+	Online           int                 `json:"online"`
+	RxBytes          uint64              `json:"rx_bytes"`
+	TxBytes          uint64              `json:"tx_bytes"`
+	PayloadRxBytes   uint64              `json:"payload_rx_bytes"`
+	PayloadTxBytes   uint64              `json:"payload_tx_bytes"`
+	OverheadRxBytes  uint64              `json:"overhead_rx_bytes"`
+	OverheadTxBytes  uint64              `json:"overhead_tx_bytes"`
+	TransportTraffic []lc.TransportUsage `json:"transport_traffic"`
+	LastSeen         *time.Time          `json:"last_seen,omitempty"`
 }
 
 func (a *App) dto(rec ClientRecord) clientDTO {
 	tv := a.traffic.ForClient(rec.ID)
+	transportTraffic := a.relay.ClientTransportUsage(rec.ID)
+	payloadRx, payloadTx, overheadRx, overheadTx := sumTransportUsage(transportTraffic)
 	out := clientDTO{
-		ID:         rec.ID,
-		Name:       rec.Name,
-		PublicKey:  rec.PublicKey,
-		Enabled:    rec.Enabled,
-		CreatedAt:  rec.CreatedAt,
-		MaxDevices: rec.MaxDevices,
-		Online:     tv.Online,
-		RxBytes:    tv.RxBytes,
-		TxBytes:    tv.TxBytes,
-		LastSeen:   tv.LastSeen,
+		ID:               rec.ID,
+		Name:             rec.Name,
+		PublicKey:        rec.PublicKey,
+		Enabled:          rec.Enabled,
+		CreatedAt:        rec.CreatedAt,
+		MaxDevices:       rec.MaxDevices,
+		Online:           tv.Online,
+		RxBytes:          tv.RxBytes,
+		TxBytes:          tv.TxBytes,
+		PayloadRxBytes:   payloadRx,
+		PayloadTxBytes:   payloadTx,
+		OverheadRxBytes:  overheadRx,
+		OverheadTxBytes:  overheadTx,
+		TransportTraffic: transportTraffic,
+		LastSeen:         tv.LastSeen,
 	}
 	if rec.ExpiresAt != nil {
 		expires := rec.ExpiresAt.UTC()
@@ -268,6 +285,16 @@ func (a *App) dto(rec ClientRecord) clientDTO {
 		out.Expired = !time.Now().Before(expires)
 	}
 	return out
+}
+
+func sumTransportUsage(rows []lc.TransportUsage) (payloadRx, payloadTx, overheadRx, overheadTx uint64) {
+	for _, row := range rows {
+		payloadRx += row.PayloadRxBytes
+		payloadTx += row.PayloadTxBytes
+		overheadRx += row.OverheadRxBytes
+		overheadTx += row.OverheadTxBytes
+	}
+	return
 }
 
 func (a *App) handleListClients(w http.ResponseWriter, r *http.Request) {
@@ -526,6 +553,22 @@ func (a *App) handleRotateClient(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// relayAuthority is the externally reachable HTTPS authority for a downloaded
+// client bundle. Non-default relay ports must be present in the URL, while
+// the bare hostname (or IP literal) stays the TLS ServerName and certificate
+// identity. Default-port URLs remain unchanged for existing installations.
+func relayAuthority(host, listen string) (authority, serverName string) {
+	serverName = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+	authority = serverName
+	if strings.Contains(serverName, ":") {
+		authority = "[" + serverName + "]"
+	}
+	if _, port, err := net.SplitHostPort(listen); err == nil && port != "" && port != "443" {
+		authority = net.JoinHostPort(serverName, port)
+	}
+	return authority, serverName
+}
+
 func (a *App) handleBundle(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	st := a.store.snapshot()
@@ -544,10 +587,11 @@ func (a *App) handleBundle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server certificate unavailable")
 		return
 	}
+	authority, serverName := relayAuthority(st.Host, st.Listen)
 	cfg := lc.ClientConfig{
 		Listen:               "127.0.0.1:1080",
-		ServerURL:            "https://" + st.Host + st.StreamPath,
-		ServerName:           st.Host,
+		ServerURL:            "https://" + authority + st.StreamPath,
+		ServerName:           serverName,
 		ServerPublicKey:      serverPub,
 		ClientID:             rec.ID,
 		ClientPrivateKeyFile: "client.key",

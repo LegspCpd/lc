@@ -2,6 +2,10 @@ export interface Traffic {
   online: number;
   rx_bytes: number;
   tx_bytes: number;
+  payload_rx_bytes: number;
+  payload_tx_bytes: number;
+  overhead_rx_bytes: number;
+  overhead_tx_bytes: number;
   last_seen?: string;
 }
 
@@ -20,6 +24,12 @@ export interface TransportUsage {
   mode: TransportMode;
   active: number;
   accepted: number;
+  record_rx_bytes: number;
+  record_tx_bytes: number;
+  payload_rx_bytes: number;
+  payload_tx_bytes: number;
+  overhead_rx_bytes: number;
+  overhead_tx_bytes: number;
 }
 
 export interface TransportUpdate {
@@ -59,6 +69,11 @@ export interface Client {
   online: number;
   rx_bytes: number;
   tx_bytes: number;
+  payload_rx_bytes: number;
+  payload_tx_bytes: number;
+  overhead_rx_bytes: number;
+  overhead_tx_bytes: number;
+  transport_traffic: TransportUsage[];
   last_seen?: string;
 }
 

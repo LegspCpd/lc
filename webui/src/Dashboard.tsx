@@ -5,8 +5,8 @@ import { ApiError, api } from "./api";
 import { formatBytes, formatClock, formatDuration, formatNumber, middleTruncate } from "./format";
 import { LanguageButton } from "./Auth";
 import {
-  IconArrow, IconBook, IconCheck, IconCopy, IconGlobe, IconLogout, IconOverview, IconPulse,
-  IconRefresh, IconServer, IconShield, IconUsers, LogoMark
+  IconArrow, IconBook, IconCheck, IconCopy, IconDownload, IconGlobe, IconLogout, IconOverview, IconPulse,
+  IconRefresh, IconServer, IconShield, IconUpload, IconUsers, LogoMark
 } from "./icons";
 import { ClientsPage } from "./Clients";
 import { NotificationsPanel } from "./NotificationsPanel";
@@ -158,6 +158,31 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
         <MetricCard tone="violet" icon={<IconArrow size={20} />} label={t("delivered")} value={formatBytes(data.traffic.tx_bytes, locale)} foot={t("sinceRestart")} />
         <MetricCard tone="amber" icon={<IconArrow size={20} className="flip-x" />} label={t("received")} value={formatBytes(data.traffic.rx_bytes, locale)} foot={t("sinceRestart")} />
       </section>
+      <section className="card traffic-ledger" aria-label={t("trafficLedgerTitle")}>
+        <div className="card-head">
+          <div>
+            <div className="card-kicker"><IconPulse size={16} />{t("trafficLedgerTitle")}</div>
+            <p>{t("trafficPayloadHint")}</p>
+          </div>
+          <span className="soft-badge">{t("trafficLedgerBadge")}</span>
+        </div>
+        <div className="ledger-grid">
+          <LedgerDirection
+            tone="mint" icon={<IconDownload size={19} />} title={t("trafficToClients")}
+            payload={data.traffic.payload_tx_bytes ?? 0} overhead={data.traffic.overhead_tx_bytes ?? 0}
+            record={data.traffic.tx_bytes} locale={locale} t={t}
+          />
+          <LedgerDirection
+            tone="sky" icon={<IconUpload size={19} />} title={t("trafficFromClients")}
+            payload={data.traffic.payload_rx_bytes ?? 0} overhead={data.traffic.overhead_rx_bytes ?? 0}
+            record={data.traffic.rx_bytes} locale={locale} t={t}
+          />
+        </div>
+        <div className="ledger-notes">
+          <p><IconShield size={15} /><span>{t("trafficOverheadHint")} {t("trafficOuterHint")}</span></p>
+        </div>
+        <p className="ledger-window">{t("trafficWindowNote", { time: formatClock(data.started_at, locale) })}</p>
+      </section>
       <div className="overview-grid">
         <section className="card endpoint-card">
           <div className="card-head">
@@ -197,6 +222,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
         </div>
       </div>
       <TransportPanel
+        locale={locale}
         transport={data.transport}
         usage={data.transport_usage ?? []}
         t={t}
@@ -226,6 +252,27 @@ function MetricCard({ tone, icon, label, value, foot }: { tone: string; icon: Re
       <div className="metric-top"><span className="metric-icon">{icon}</span><span>{label}</span></div>
       <div className="metric-value">{value}</div>
       <div className="metric-foot">{foot}</div>
+    </article>
+  );
+}
+
+function LedgerDirection({ tone, icon, title, payload, overhead, record, locale, t }: {
+  tone: string; icon: ReactNode; title: string; payload: number; overhead: number; record: number; locale: Locale; t: T;
+}) {
+  const payloadShare = record > 0 ? Math.min(100, Math.max(0, payload / record * 100)) : 0;
+  return (
+    <article className={`ledger-direction tone-${tone}`}>
+      <div className="ledger-direction-head"><span className="ledger-icon">{icon}</span><h3>{title}</h3></div>
+      <div className="ledger-primary">
+        <span>{t("trafficPayload")}</span>
+        <strong>{formatBytes(payload, locale)}</strong>
+        <small>{`${payloadShare.toFixed(payloadShare > 0 && payloadShare < 1 ? 2 : 1)}% ${t("trafficRecord").toLowerCase()}`}</small>
+      </div>
+      <div className="ledger-meter" aria-hidden="true"><span style={{ width: `${payloadShare}%` }} /></div>
+      <dl className="ledger-breakdown">
+        <div><dt title={t("trafficOverheadHint")}>{t("trafficOverhead")}</dt><dd>{formatBytes(overhead, locale)}</dd></div>
+        <div><dt>{t("trafficRecord")}</dt><dd>{formatBytes(record, locale)}</dd></div>
+      </dl>
     </article>
   );
 }

@@ -223,10 +223,14 @@ func (t *trafficTracker) SessionClosed(clientID string, rxBytes, txBytes uint64)
 }
 
 type trafficView struct {
-	Online   int        `json:"online"`
-	RxBytes  uint64     `json:"rx_bytes"`
-	TxBytes  uint64     `json:"tx_bytes"`
-	LastSeen *time.Time `json:"last_seen,omitempty"`
+	Online          int        `json:"online"`
+	RxBytes         uint64     `json:"rx_bytes"`
+	TxBytes         uint64     `json:"tx_bytes"`
+	PayloadRxBytes  uint64     `json:"payload_rx_bytes"`
+	PayloadTxBytes  uint64     `json:"payload_tx_bytes"`
+	OverheadRxBytes uint64     `json:"overhead_rx_bytes"`
+	OverheadTxBytes uint64     `json:"overhead_tx_bytes"`
+	LastSeen        *time.Time `json:"last_seen,omitempty"`
 }
 
 func (t *trafficTracker) ForClient(id string) trafficView {

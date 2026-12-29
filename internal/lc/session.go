@@ -46,14 +46,18 @@ type Session struct {
 	conn       *Conn
 	roleClient bool
 	hooks      sessionHooks
-	mu         sync.Mutex
-	streams    map[uint64]*Stream
-	nextID     uint64
-	closed     bool
-	closeErr   error
-	closedCh   chan struct{}
-	closeOnce  sync.Once
-	wg         sync.WaitGroup // record reader and server-side stream handlers
+	// telemetry is set by the server before the session starts and is
+	// immutable afterwards. Client sessions and direct library users leave
+	// it nil; stream relaying then takes the original uncounted path.
+	telemetry *transportSession
+	mu        sync.Mutex
+	streams   map[uint64]*Stream
+	nextID    uint64
+	closed    bool
+	closeErr  error
+	closedCh  chan struct{}
+	closeOnce sync.Once
+	wg        sync.WaitGroup // record reader and server-side stream handlers
 }
 
 func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {

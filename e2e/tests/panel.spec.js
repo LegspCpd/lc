@@ -1,6 +1,9 @@
 import { test, expect, request as playwrightRequest } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { baseURL } from "../playwright.config.js";
 
 const password = process.env.E2E_ADMIN_PASSWORD || "E2E-correct-horse-battery-staple-2026";
@@ -9,6 +12,10 @@ const expectedProfile = process.env.E2E_EXPECTED_PROFILE || "root";
 if (!["root", "rootless"].includes(expectedProfile)) throw new Error(`Unknown E2E_EXPECTED_PROFILE: ${expectedProfile}`);
 const expectedProfileLabel = expectedProfile === "root" ? "Root-assisted" : "Rootless user";
 const zipMembers = ["README.txt", "ca.pem", "client.json", "client.key"];
+const lcBinary = process.env.E2E_LC_BINARY || (expectedProfile === "root"
+  ? "/usr/local/bin/lc"
+  : join(process.env.HOME || "", ".local", "bin", "lc"));
+if (!existsSync(lcBinary)) throw new Error(`Installed lc client not found at ${lcBinary}; set E2E_LC_BINARY`);
 
 function inspectZip(archivePath) {
   expect(archivePath).toBeTruthy();
@@ -33,7 +40,160 @@ async function downloadZip(page, trigger) {
   return download;
 }
 
-test("default-installed relay: real browser setup, identity lifecycle, bundle, carrier, auth and cleanup boundary", async ({ page }) => {
+function unpackClient(archivePath, directory) {
+  execFileSync("python3", [
+    "-c",
+    "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])",
+    archivePath, directory
+  ]);
+}
+
+function delay(milliseconds) {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+async function freeLoopbackPort() {
+  return await new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+}
+
+async function startEchoServer() {
+  const sockets = new Set();
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.on("data", chunk => {
+      if (!socket.destroyed) socket.write(chunk);
+    });
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    port: server.address().port,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise(resolve => server.close(resolve));
+    }
+  };
+}
+
+function socketReader(socket) {
+  let buffered = Buffer.alloc(0);
+  let wake = null;
+  let failure = null;
+  let closed = false;
+  const notify = () => {
+    const ready = wake;
+    wake = null;
+    if (ready) ready();
+  };
+  socket.on("data", chunk => {
+    buffered = Buffer.concat([buffered, chunk]);
+    notify();
+  });
+  socket.on("error", error => {
+    failure ||= error;
+    notify();
+  });
+  socket.on("close", () => {
+    closed = true;
+    notify();
+  });
+  return async function readExactly(length) {
+    const deadline = Date.now() + 20_000;
+    while (buffered.length < length) {
+      if (failure) throw failure;
+      if (closed) throw new Error(`SOCKS connection closed with ${buffered.length}/${length} bytes`);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`timed out reading ${length} SOCKS bytes`);
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (wake === ready) wake = null;
+          reject(new Error(`timed out reading ${length} SOCKS bytes`));
+        }, remaining);
+        function ready() {
+          clearTimeout(timer);
+          resolve();
+        }
+        wake = ready;
+        notify();
+      });
+    }
+    const result = buffered.subarray(0, length);
+    buffered = buffered.subarray(length);
+    return result;
+  };
+}
+
+async function socksEcho(proxyPort, targetPort, payload) {
+  const socket = createConnection({ host: "127.0.0.1", port: proxyPort });
+  try {
+    const read = socketReader(socket);
+    await new Promise((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    socket.write(Buffer.from([5, 1, 0]));
+    expect([...await read(2)]).toEqual([5, 0]);
+    const portBytes = Buffer.alloc(2);
+    portBytes.writeUInt16BE(targetPort);
+    socket.write(Buffer.concat([Buffer.from([5, 1, 0, 1, 127, 0, 0, 1]), portBytes]));
+    const reply = await read(4);
+    expect([...reply.subarray(0, 2)]).toEqual([5, 0]);
+    if (reply[3] === 1) await read(6);
+    else if (reply[3] === 4) await read(18);
+    else if (reply[3] === 3) await read((await read(1))[0] + 2);
+    else throw new Error(`unknown SOCKS reply address type ${reply[3]}`);
+    await new Promise((resolve, reject) => socket.write(payload, error => error ? reject(error) : resolve()));
+    const echoed = await read(payload.length);
+    expect(echoed.equals(payload)).toBe(true);
+  } finally {
+    socket.destroy();
+  }
+}
+
+async function waitForProxy(port, child, processLog) {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`lc client exited before its SOCKS proxy was ready: ${processLog()}`);
+    }
+    try {
+      await new Promise((resolve, reject) => {
+        const socket = createConnection({ host: "127.0.0.1", port });
+        socket.once("connect", () => { socket.destroy(); resolve(); });
+        socket.once("error", reject);
+      });
+      return;
+    } catch {
+      await delay(100);
+    }
+  }
+  throw new Error(`lc client SOCKS proxy did not listen on ${port}: ${processLog()}`);
+}
+
+async function stopClient(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  const stopped = await Promise.race([exited.then(() => true), delay(5_000).then(() => false)]);
+  if (!stopped && child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGKILL");
+    await Promise.race([exited, delay(2_000)]);
+  }
+}
+
+test("default-installed relay: real browser setup, identity lifecycle, bundle, carrier, measured traffic, auth and cleanup boundary", async ({ page }) => {
+  test.setTimeout(120_000);
   const jsErrors = [];
   const serverErrors = [];
   page.on("pageerror", error => jsErrors.push(String(error)));
@@ -235,6 +395,102 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persisted.locator("select.transport-select")).toHaveValue("firefox");
   await expect(persisted.locator('input[type="number"]').nth(0)).toHaveValue("3");
   await expect(persisted.locator('input[type="number"]').nth(1)).toHaveValue("500");
+
+  // Use a newly downloaded bundle and the installed lc binary to prove that
+  // the advertised relay address really carries SOCKS5 traffic, then check
+  // the exact backend accounting and the measurements rendered in Chromium.
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
+  const measuredLaptop = page.getByRole("row", { name: /E2E laptop/ });
+  const measuredArchive = await downloadZip(page, measuredLaptop.getByRole("button", { name: /Download bundle/ }));
+  const clientHome = mkdtempSync(join(tmpdir(), "lc-e2e-client-"));
+  let child = null;
+  let echo = null;
+  const processLog = [];
+  const readProcessLog = () => processLog.join("").slice(-6000);
+  try {
+    unpackClient(await measuredArchive.path(), clientHome);
+    const configPath = join(clientHome, "client.json");
+    const clientConfig = JSON.parse(readFileSync(configPath, "utf8"));
+    const relayURL = new URL(clientConfig.server_url);
+    expect(relayURL.protocol).toBe("https:");
+    expect(relayURL.port).toBe(expectedProfile === "rootless" ? "8443" : "");
+    expect(clientConfig.server_name).toBe(relayURL.hostname.replace(/^\[|\]$/g, ""));
+    expect(clientConfig.transport.mode).toBe("grpc");
+    const proxyPort = await freeLoopbackPort();
+    clientConfig.listen = `127.0.0.1:${proxyPort}`;
+    writeFileSync(configPath, `${JSON.stringify(clientConfig, null, 2)}\n`);
+
+    child = spawn(lcBinary, ["client", "--config", configPath], { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", chunk => processLog.push(chunk.toString()));
+    child.stderr.on("data", chunk => processLog.push(chunk.toString()));
+    echo = await startEchoServer();
+    await waitForProxy(proxyPort, child, readProcessLog);
+    const payload = Buffer.alloc(32 * 1024 + 19);
+    for (let index = 0; index < payload.length; index++) payload[index] = (index * 37 + 11) % 251;
+    await socksEcho(proxyPort, echo.port, payload);
+    expect(child.exitCode, `installed lc client exited during traffic transfer: ${readProcessLog()}`).toBeNull();
+
+    let snapshot;
+    await expect.poll(async () => {
+      snapshot = await page.evaluate(async () => {
+        const response = await fetch("/api/overview");
+        if (!response.ok) throw new Error(`overview returned ${response.status}`);
+        return response.json();
+      });
+      const row = (snapshot.transport_usage || []).find(item => item.mode === "grpc");
+      return Boolean(row && row.accepted === 1 && row.active >= 1 &&
+        row.payload_rx_bytes === payload.length && row.payload_tx_bytes === payload.length &&
+        row.record_rx_bytes > payload.length && row.record_tx_bytes > payload.length);
+    }, { timeout: 30_000, message: "live relay did not account for the real installed-client echo" }).toBe(true);
+    const measured = snapshot.transport_usage.find(item => item.mode === "grpc");
+    expect(measured.record_rx_bytes - measured.payload_rx_bytes).toBe(measured.overhead_rx_bytes);
+    expect(measured.record_tx_bytes - measured.payload_tx_bytes).toBe(measured.overhead_tx_bytes);
+    expect(measured.overhead_rx_bytes).toBeGreaterThan(0);
+    expect(measured.overhead_tx_bytes).toBeGreaterThan(0);
+    expect(snapshot.traffic.payload_rx_bytes).toBe(payload.length);
+    expect(snapshot.traffic.payload_tx_bytes).toBe(payload.length);
+    expect(snapshot.traffic.overhead_rx_bytes).toBe(measured.overhead_rx_bytes);
+    expect(snapshot.traffic.overhead_tx_bytes).toBe(measured.overhead_tx_bytes);
+
+    // Refresh updates in place without reloading the browser session.
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const ledger = page.locator("section.traffic-ledger");
+    await expect(ledger).toBeVisible();
+    const directions = ledger.locator(".ledger-direction");
+    await expect(directions).toHaveCount(2);
+    for (let index = 0; index < 2; index++) {
+      await expect(directions.nth(index).locator(".ledger-primary strong")).toHaveText("32 KB");
+      const breakdown = directions.nth(index).locator(".ledger-breakdown dd");
+      await expect(breakdown.nth(0)).not.toHaveText("0 B");
+      await expect(breakdown.nth(1)).not.toHaveText("0 B");
+    }
+    const activeTransport = page.locator(".transport-usage-row.active");
+    await expect(activeTransport.locator(".transport-usage-name")).toHaveText("gRPC");
+    const transportPayload = activeTransport.locator(".transport-usage-measure.is-payload b");
+    await expect(transportPayload).toHaveCount(2);
+    await expect(transportPayload.nth(0)).toContainText("32 KB");
+    await expect(transportPayload.nth(1)).toContainText("32 KB");
+    const transportOverhead = activeTransport.locator(".transport-usage-measure.is-overhead b");
+    await expect(transportOverhead).toHaveCount(2);
+    await expect(transportOverhead.nth(0)).not.toHaveText(/^[↓↑]0 B$/);
+    await expect(transportOverhead.nth(1)).not.toHaveText(/^[↓↑]0 B$/);
+
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
+    const measuredRow = page.getByRole("row", { name: /E2E laptop/ });
+    await expect(measuredRow.locator(".traffic-cell b")).toHaveText(["32 KB", "32 KB"]);
+    const clientOverhead = measuredRow.locator(".traffic-overhead b");
+    await expect(clientOverhead).toHaveCount(2);
+    await expect(clientOverhead.nth(0)).not.toHaveText("0 B");
+    await expect(clientOverhead.nth(1)).not.toHaveText("0 B");
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Overview", exact: true }).click();
+    await expect(page.locator("section.traffic-ledger")).toBeVisible();
+  } finally {
+    if (child) await stopClient(child);
+    if (echo) await echo.close();
+    rmSync(clientHome, { recursive: true, force: true });
+  }
 
   // Lifecycle webhook settings: write-only URL, explicit enablement, persistence
   // and removal. No external destination is contacted by this UI scenario.
