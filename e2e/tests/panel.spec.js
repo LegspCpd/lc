@@ -458,8 +458,10 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     expect(snapshot.traffic.overhead_tx_bytes).toBe(measured.overhead_tx_bytes);
 
     // Refresh updates in place without reloading the browser session.
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Overview", exact: true }).click();
     const ledger = page.locator("section.traffic-ledger");
+    await expect(ledger).toBeVisible();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(ledger).toBeVisible();
     const directions = ledger.locator(".ledger-direction");
     await expect(directions).toHaveCount(2);
