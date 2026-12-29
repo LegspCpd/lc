@@ -70,8 +70,30 @@ Brutal、第三方 Salamander 互操作、ECH、后量子迁移、订阅与 REAL
   而无法绑定 `:443`，不是产品测试断言失败，也没有把该次失败改写为通过。
   重跑拿到无冲突 runner 后，**不传任何端口或服务覆盖**的默认安装与归档
   Chromium 场景于 26.7 秒通过。该次由 `main` push 触发，因此发布和公网安装
-  作业按设计跳过；正式标签的发布结果在完成后归档至
+ 作业按设计跳过；正式标签的发布结果在完成后归档至
   [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md)。
+
+验证后的文档提交 `0faa7588eaa770fcb8dbc0ae9588101151f12433` 在 `main`
+push 上再次完整通过 [Test 52638665847](https://github.com/LegspCpd/lc/actions/runs/52638665847)
+（3/3）、[Build 52638666055](https://github.com/LegspCpd/lc/actions/runs/52638666055)
+（18/18）与 [Acceptance 52638855150](https://github.com/LegspCpd/lc/actions/runs/52638855150)
+的暂存、默认及 rootless 真实 Chromium 验收。随后才创建带说明的正式标签，
+对象为 `bc46e0e599478114a0e10fd1caa91f180f959374`，指向该提交。
+[Test 52639357062](https://github.com/LegspCpd/lc/actions/runs/52639357062)
+3/3、[Build 52639357051](https://github.com/LegspCpd/lc/actions/runs/52639357051)
+18/18 与 [Acceptance and Release 52639557078](https://github.com/LegspCpd/lc/actions/runs/52639557078)
+6/6 均于 attempt 1 成功；两档标签内 Chromium 场景分别用时 22.9 秒和
+27.6 秒，发布及两项从公开 Release 实际安装的根档/无 root 冒烟均完成。
+
+[v2.14.0](https://github.com/LegspCpd/lc/releases/tag/v2.14.0) 已于
+`2026-12-29T23:51:33Z` 公开，GitHub `releases/latest` 指向该版本，36 个资产
+全部上传。工作区从公开地址匿名下载的 `SHA256SUMS` 含 17 个归档摘要，与
+API 记录逐项一致；实际下载的 `lc-linux-amd64.tar.gz`（15972834 字节）哈希
+`8ad023cd7c91a95acf38591b93e4626f2788756091b8b846005fc2db27d8335a`
+通过摘要文件校验。账本自身的 SHA-256 为
+`db1c8a04ce7903d2e038927590784cfb1e859d14635d64722c0b94f619e5445f`。
+这些是下载及哈希核对，本机没有执行发布二进制；运行证据来自上述临时
+Ubuntu runner 和真实 Chromium，不构成第三方审计或公网性能测量。
 
 新增 Go 单测覆盖正值/不限的运行行为、TCP 切片和等待、整 UDP 数据报边界、
 超大单包的有限债务、取消不污染同身份信用、共享桶跨会话/上下行/TCP+UDP

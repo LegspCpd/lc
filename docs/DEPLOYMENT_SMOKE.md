@@ -188,7 +188,46 @@ unit 日志和状态辅助诊断。
   这次重跑证明第二次执行通过，不证明默认 443 在任意共享主机上可用；项目
   没有终止运行器的代理，也没有放宽或伪造默认端口断言。两档日志均只归档
   功能验收结果，不是吞吐、线速精度或抗审查测量。
-- 正式标签、公开资产、下载哈希和两档公网安装冒烟在发布完成后补记于此。
+- 验证后的文档提交 `0faa7588eaa770fcb8dbc0ae9588101151f12433`
+  又由 `main` push 完整验证：[Test 52638665847](https://github.com/LegspCpd/lc/actions/runs/52638665847)
+  attempt 1 **3/3 成功**、[Build 52638666055](https://github.com/LegspCpd/lc/actions/runs/52638666055)
+  attempt 1 **18/18 成功**、[Acceptance 52638855150](https://github.com/LegspCpd/lc/actions/runs/52638855150)
+  attempt 1 的暂存、默认和 rootless 真实 Chromium 验收均成功，发布与公网安装
+  作业仍按 `main` 事件设计跳过。打标签前最终提交三档全绿后，才用带说明标签
+  对象 `bc46e0e599478114a0e10fd1caa91f180f959374` 指向该提交。远端引用核对
+  确认标签对象、peeled commit 与 `refs/heads/main` 一致。
+- 标签触发的 [Test 52639357062](https://github.com/LegspCpd/lc/actions/runs/52639357062)
+  attempt 1 **3/3 成功**、[Build 52639357051](https://github.com/LegspCpd/lc/actions/runs/52639357051)
+  attempt 1 **18/18 成功**、[Acceptance and Release 52639557078](https://github.com/LegspCpd/lc/actions/runs/52639557078)
+  attempt 1 **6/6 成功**。标签验收的暂存作业 `162897665032`、默认安装与
+  Chromium 作业 `162898423719`、rootless 安装与 Chromium 作业
+  `162898423880`、发布作业 `162900003211`、公开归档两项冒烟作业
+  `162900626702` 和 `162900626797` 均成功。两档标签内 Chromium 日志分别
+  记录 `1 passed (22.9s)` 和 `1 passed (27.6s)`；这是功能验收用时，不是
+  吞吐或精确速率基准。该次发布链一次通过，没有重跑。
+- [v2.14.0](https://github.com/LegspCpd/lc/releases/tag/v2.14.0)
+  于 `2026-12-29T23:51:33Z`（Asia/Shanghai 为 2026-12-30 07:51:33）公开。
+  GitHub API 的 `releases/latest` 返回 `v2.14.0`，非 draft、非 prerelease；
+  36 个资产全部为 `uploaded`：13 个 Linux 归档、4 个 Android 归档、17 个
+  独立摘要、`SHA256SUMS` 和 `install.sh`。从公网匿名下载的 `SHA256SUMS`
+  有 17 行，逐项与 GitHub API 为对应归档记录的 SHA-256 一致。实际匿名下载
+  的 `lc-linux-amd64.tar.gz` 为 15972834 字节，哈希为
+  `8ad023cd7c91a95acf38591b93e4626f2788756091b8b846005fc2db27d8335a`，
+  对公布的摘要实际校验为 `OK`。`SHA256SUMS` 自身的 SHA-256 为
+  `db1c8a04ce7903d2e038927590784cfb1e859d14635d64722c0b94f619e5445f`，
+  与 GitHub API 和实际下载文件都一致。这些是本机对公开文件的下载与哈希
+  核验，没有在主机上执行归档中的程序。
+- 正式标签的 [公开安装冒烟日志](https://github.com/LegspCpd/lc/actions/runs/52639557078)
+  记录了两档从公开 Release 实际下载安装。rootful 作业从公开归档安装并以
+  root profile、v2.14.0 启动 systemd，核对鉴权边界、健康及重复部署，再以
+  公开 Release 自更新同版并验证，最终日志为
+  `Verified published v2.14.0: pinned binaries, first install, systemd startup,
+  loopback auth boundary, health, idempotent redeploy and public-release
+  self-update.`。rootless 作业以普通 runner 身份从公开归档下载安装，
+  systemd --user 启动、profile/version 健康、鉴权边界与清理后记录
+  `Verified published v2.14.0 without root: public download, checksum,
+  rootless startup, profile/version health, auth boundary and cleanup.`。
+  两条冒烟均结束并完成清理；不将安装健康检查外推为公网性能或抗审查实测。
 
 ### v2.13.1
 
