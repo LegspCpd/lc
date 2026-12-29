@@ -337,7 +337,10 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-CapabilityBoundingSet=
+# Do not add an explicit CapabilityBoundingSet= here. On a non-root systemd
+# --user manager that attempts PR_CAPBSET_DROP and can fail before exec with
+# status=218/CAPABILITIES. The invoking user starts without elevated caps;
+# NoNewPrivileges and RestrictSUIDSGID prevent gaining them through exec.
 ReadWritePaths=${DATA_DIR}
 
 [Install]

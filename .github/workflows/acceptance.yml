@@ -318,8 +318,11 @@ jobs:
               systemctl --user is-active --quiet lc.service
               grep -Fx "ExecStart=$bin_dir/lcd -profile rootless" "$unit_file"
               grep -Fx 'NoNewPrivileges=true' "$unit_file"
-              grep -Fx 'CapabilityBoundingSet=' "$unit_file"
-              ! grep -Eq '^(User|Group|AmbientCapabilities|CapabilityBoundingSet=.)' "$unit_file"
+              grep -Fx 'RestrictSUIDSGID=true' "$unit_file"
+              # An unprivileged user manager cannot reliably set an explicit
+              # capability bounding set (systemd status 218/CAPABILITIES).
+              # The unit must not request any capabilities or a root identity.
+              ! grep -Eq '^(User|Group|AmbientCapabilities|CapabilityBoundingSet)=' "$unit_file"
               ;;
             *) echo "unexpected rootless manager: $manager" >&2; exit 1 ;;
           esac
