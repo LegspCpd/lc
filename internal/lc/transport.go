@@ -136,7 +136,11 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	}
 	switch out.TrafficProfile {
 	case "", TrafficLegacy:
-		out.TrafficProfile = TrafficLegacy
+		// Keep the canonical legacy spelling empty. Older panel tests compare
+		// normalized configs structurally, and the persisted shape must remain
+		// stable across non-browser carriers. An explicit legacy input becomes
+		// empty too; both have exactly the same opt-in behavior.
+		out.TrafficProfile = ""
 		if out.JitterMS != 0 || out.ChaffBurst != 0 || out.OpeningPadCount != 0 {
 			return TransportConfig{}, errors.New("lc: jitter, chaff bursts and opening padding require lc_traffic_profile=browser; legacy preserves the opt-in wire format")
 		}
@@ -166,9 +170,6 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	}
 	if out.IdleCoverMS != 0 && (out.IdleCoverMS < MinIdleCoverMS || out.IdleCoverMS > MaxIdleCoverMS) {
 		return TransportConfig{}, fmt.Errorf("lc: idle_cover_ms must be 0 or between %d and %d", MinIdleCoverMS, MaxIdleCoverMS)
-	}
-	if out.TrafficProfile == TrafficLegacy && (out.PaddingBlocks > 0 || out.IdleCoverMS > 0) && out.JitterMS != 0 {
-		return TransportConfig{}, errors.New("lc: legacy profile cannot combine enhanced shaping")
 	}
 	if out.JitterMS < 0 || out.JitterMS > MaxJitterMS {
 		return TransportConfig{}, fmt.Errorf("lc: lc_jitter_ms must be between 0 and %d", MaxJitterMS)

@@ -20,9 +20,13 @@ func TestBrowserProfileDefaultsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if legacy.TrafficProfile != TrafficLegacy || legacy.PaddingBlocks != 4 || legacy.IdleCoverMS != 350 ||
+	if legacy.TrafficProfile != "" || legacy.PaddingBlocks != 4 || legacy.IdleCoverMS != 350 ||
 		legacy.JitterMS != 0 || legacy.ChaffBurst != 0 || legacy.OpeningPadCount != 0 {
 		t.Fatalf("legacy shaping was changed: %+v", legacy)
+	}
+	explicitLegacy, err := NormalizeTransport(TransportConfig{TrafficProfile: TrafficLegacy}, "/legacy")
+	if err != nil || explicitLegacy.TrafficProfile != "" {
+		t.Fatalf("explicit legacy did not canonicalize to the historical empty value: %+v, %v", explicitLegacy, err)
 	}
 	for _, bad := range []TransportConfig{
 		{TrafficProfile: "unknown"},
@@ -55,7 +59,7 @@ func TestBrowserOpeningPaddingJitterAndBurst(t *testing.T) {
 		}
 	}
 	elapsed := time.Since(started)
-	// Ten-plus uniform [0,120ms) waits have mean 0.66s. A 20ms lower bound is
+	// Twelve uniform [0,120ms) waits have mean 0.66s. A 20ms lower bound is
 	// deliberately generous to avoid flakiness while still detecting a no-op.
 	if elapsed < 20*time.Millisecond {
 		t.Fatalf("browser writes completed in %v; jitter did not delay real records", elapsed)
