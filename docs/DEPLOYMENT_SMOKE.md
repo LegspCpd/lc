@@ -169,6 +169,63 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.13.1
+
+- 带说明的标签对象为 `eb2a1c827776db4cfd1960b83d772430ba595121`，指向提交
+  `fa70eefc4df7ed8d6c7023ebf1bcf389b513a6a1`。[v2.13.1](https://github.com/LegspCpd/lc/releases/tag/v2.13.1)
+  于 `2026-12-29T22:27:23Z`（Asia/Shanghai 为 2026-12-30 06:27:23）公开。
+  GitHub API 的 `releases/latest` 返回 `v2.13.1`，非 draft、非 prerelease；
+  36 个资产全部为 `uploaded`：13 个 Linux 归档、4 个 Android 归档、17 个独立
+  摘要、`SHA256SUMS` 和 `install.sh`。从公网匿名下载的 `SHA256SUMS` 有
+  17 行，逐项与 GitHub API 为对应归档记录的 SHA-256 一致；实际匿名下载的
+  `lc-linux-amd64.tar.gz` 经本地校验为 `OK`，哈希为
+  `1e076f8db76a502498486af4b53e45b2adcd398b45b76fe86458be0b95b553c2`。
+  `SHA256SUMS` 自身的 SHA-256 为
+  `1002f97985184d1b558469975e139c66b8856edcd4e9d4a3396a2a45b4e976f4`，
+  与 GitHub API 和实际下载文件都一致。这些是本机对公开文件的下载与哈希核验，
+  没有在本机执行归档中的程序。
+- 打标签前的两轮托管主分支验证均全绿。先验证代码提交
+  `cfde96155b6af8e1810ad6330d56bd19a95664dc`：[Test 52625200207](https://github.com/LegspCpd/lc/actions/runs/52625200207)
+  3/3、[Build 52625200314](https://github.com/LegspCpd/lc/actions/runs/52625200314)
+  18/18、[Acceptance 52625411691](https://github.com/LegspCpd/lc/actions/runs/52625411691)
+  的暂存和两档 Chromium 成功。再把说明与用法提交为 `fa70eef` 后重新完整
+  验证：[Test 52626014819](https://github.com/LegspCpd/lc/actions/runs/52626014819)
+  3/3、[Build 52626014734](https://github.com/LegspCpd/lc/actions/runs/52626014734)
+  18/18、[Acceptance 52626202281](https://github.com/LegspCpd/lc/actions/runs/52626202281)
+  的暂存、默认 systemd 与 rootless 真实 Chromium 成功。两轮均未提前发布；
+  等 `fa70eef` 的上述结果完整后再创建标签。
+- 正式标签的 [Test 52626746324](https://github.com/LegspCpd/lc/actions/runs/52626746324)
+  3/3、[Build 52626746331](https://github.com/LegspCpd/lc/actions/runs/52626746331)
+  18/18 成功。[Acceptance and Release 52626939850](https://github.com/LegspCpd/lc/actions/runs/52626939850)
+  在 attempt 1 即 **6/6 成功**：暂存、默认和 rootless 两档浏览器、正式发布、
+  默认档和 rootless 档的公网安装冒烟全部通过，没有重跑或跳过失败作业。默认
+  Chromium 日志报告 `1 passed (23.3s)`，rootless 报告 `1 passed (21.2s)`；
+  它们执行与 `v2.13.0` 相同的 QUIC 包信封和既有数据面/控制面回归，不因本次
+  仅改自更新元数据而省略真实安装。
+- 发布后默认档的冒烟日志先记录公开安装归档校验 `lc-linux-amd64.tar.gz: OK`、
+  健康返回 `{"product":"lc","profile":"root","status":"ok","version":"v2.13.1"}`，
+  再次核对归档、重复部署与认证边界后，以旧版种子检验新二进制自更新：
+  `lc is up to date (v2.13.1; checked v2.13.1)`，随后输出
+  `updated lc and lcd to v2.13.1; restart any running lcd service to use the new binaries`，
+  最终报告 `Verified published v2.13.1: pinned binaries, first install, systemd
+  startup, loopback auth boundary, health, idempotent redeploy and
+  public-release self-update.`。与 `v2.13.0` 两次在元数据查询处 HTTP 403 失败
+  不同，这次真实公开自更新在作业首次尝试就成功。该作业经
+  `sudo --preserve-env=LC_VERSION,GH_TOKEN` 启动验收脚本；补丁后的二进制优先
+  选用该认证令牌进行元数据查询。日志没有记录 GitHub 内部如何记账，因此不
+  推断具体剩余配额数值，也不把本次成功当作匿名额度保证。
+- rootless 公开冒烟全程拒绝 `sudo`，归档校验 `OK`，输出
+  `lc rootless: active (systemd --user lc.service, pid 2195)`，随后报告
+  `Verified published v2.13.1 without root: public download, checksum, rootless
+  startup, profile/version health, auth boundary and cleanup.`。两类安装均完成
+  卸载及清理。新增令牌测试属于本地 HTTP 回环验证，真实验收证明的是本次
+  GitHub 托管环境的请求可成功，不保证其他网络、账户权限或未来配额策略。
+- 证据边界：真实运行仍仅在 Ubuntu 24.04 amd64 runner；其余 Linux 目标及
+  Android 四 ABI 只编译、归档和静态校验。本补丁未改变传输、配置、身份认证、
+  摘要校验或回滚协议，不实现 [LC_VNEXT.md](LC_VNEXT.md) 中仍待完成的大项；
+  QUIC 包信封仍是默认关闭、未获第三方审计的实验能力，没有新增吞吐、抗审查
+  或原生 Hysteria/sing-box 互操作结论。
+
 ### v2.13.0（发布后冒烟发现匿名 API 403；由 v2.13.1 补丁修复）
 
 - 带说明的标签对象为 `9eab390490016b4dcab328255d524ea25a0ccb8d`，指向提交
@@ -200,8 +257,9 @@ unit 日志和状态辅助诊断。
 - `v2.13.0` 是已公开且不可变的历史版本，撤回或覆盖标签会破坏可追溯性，所以
   保留该版本及其真实失败记录。[v2.13.1](RELEASE_v2.13.1.md) 是同一 QUIC 包信封
   能力的自更新可用性补丁：默认官方元数据请求可选择使用调用者提供的环境令牌，
-  并且不把令牌发往归档/摘要下载。它必须走独立标签的测试、发布后公开下载与
-  两档冒烟后，才可作为修复完成的证据。
+  并且不把令牌发往归档/摘要下载。它随后走独立标签的完整测试、正式发布、
+  公开下载摘要核验及两档冒烟，结果见本页上方的 `v2.13.1` 记录；该补丁不改写
+  `v2.13.0` 的历史结论。
 - 证据边界：该标签的真实运行仍只在 Ubuntu 24.04 amd64 runner；其余 Linux 目标
   与 Android 四 ABI 只编译、归档与静态校验。包信封是默认关闭的实验层，非
   Hysteria2/sing-box 原生实现，没有独立安全审计、性能或抗审查保证；不表示

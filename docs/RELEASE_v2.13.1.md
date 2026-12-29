@@ -39,7 +39,10 @@
 的暂存、默认 systemd 安装真实 Chromium 与 rootless 真实 Chromium 均成功；
 发布与公开下载作业因 `main` push 按设计跳过，没有提前发布。
 
-正式标签的验证、发布后从公网核验资产摘要、默认与 rootless 两档安装冒烟及
-清理证据在发布后归档到 [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md)。真实运行
-仍仅限 Ubuntu 24.04 amd64 runner；其他 Linux 目标与 Android 四 ABI 只编译、
-归档和静态校验。新增测试使用本地 HTTP 回环，不冒充真实 GitHub 的配额保证。
+正式标签完成发布：Test 3/3、Build 18/18，Acceptance and Release 在首次尝试
+即 6/6 全绿，包含两档真实 Chromium、公网下载安装和清理。发布后从公网下载
+的摘要与 GitHub 资产记录逐项一致，两档公开安装冒烟均成功，其中默认档实际
+完成了从旧种子升级到 `v2.13.1` 的自更新。完整运行编号、耗时、哈希和日志
+边界已归档到 [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md)。真实运行仍仅限
+Ubuntu 24.04 amd64 runner；其他 Linux 目标与 Android 四 ABI 只编译、归档和
+静态校验。新增测试使用本地 HTTP 回环，不冒充真实 GitHub 的配额保证。
