@@ -41,6 +41,16 @@ REALITY、原生 UDP 加速、TUN、第三方安全审计或生产级抗审查�
 仅交叉编译和静态核验，未在真机运行；真实网络吞吐、抗探测、第三方审计及路线图
 中的后续大项仍待完成。
 
+正式标签的 [Test 52614195126](https://github.com/LegspCpd/lc/actions/runs/52614195126)
+（3/3）与 [Build 52614195228](https://github.com/LegspCpd/lc/actions/runs/52614195228)
+（18/18）全部成功。[Acceptance and Release 52614405302](https://github.com/LegspCpd/lc/actions/runs/52614405302)
+attempt 1 的默认档位因托管 runner 的 443 端口已占用而未通过健康检查，保留
+失败记录后 attempt 2 全绿：两档真实 Chromium、标签资产发布、公网归档下载与
+摘要校验、默认 systemd 和 rootless 安装冒烟及清理均成功。公开 Release 的
+36 个资产全部为 `uploaded`，`SHA256SUMS` 的 17 条归档摘要与 GitHub API
+记录逐项一致。精确对象、运行编号、时点、测试覆盖与证据边界见
+[DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md#v2120)。
+
 公开状态以本仓库的 [GitHub Actions](https://github.com/LegspCpd/lc/actions)、
 [Releases](https://github.com/LegspCpd/lc/releases) 与
 [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md) 中归档的实际运行编号、标签对象和
