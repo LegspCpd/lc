@@ -3,8 +3,12 @@ package lc
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"io"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -338,5 +342,116 @@ func TestNewFleetReportsMissingChildConfig(t *testing.T) {
 	})
 	if _, err := NewFleet(cfg); err == nil || !strings.Contains(err.Error(), "load node") {
 		t.Fatalf("missing child error = %v", err)
+	}
+}
+
+// startFleetChildConfig creates a real loopback relay and returns a loadable
+// client config for it. The caller may clone the config to point at a dead
+// endpoint without starting another relay.
+func startFleetChildConfig(t *testing.T) (ClientConfig, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if _, err := InitState(dir, "example.com", "", "127.0.0.1:0", "127.0.0.1:0"); err != nil {
+		t.Fatalf("InitState: %v", err)
+	}
+	sc, err := LoadServerConfig(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatalf("LoadServerConfig: %v", err)
+	}
+	relay, err := NewServer(sc)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewUnstartedServer(relay.Handler())
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+
+	cc, err := LoadClientConfig(filepath.Join(dir, "client.json"))
+	if err != nil {
+		t.Fatalf("LoadClientConfig: %v", err)
+	}
+	cc.ServerURL = ts.URL + StreamPath
+	cc.ServerName = "example.com"
+	cc.CAFile = filepath.Join(dir, "test-ca.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
+		t.Fatalf("write test CA: %v", err)
+	}
+	raw, err := json.Marshal(cc)
+	if err != nil {
+		t.Fatalf("marshal child config: %v", err)
+	}
+	path := filepath.Join(dir, "fleet-child.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write child config: %v", err)
+	}
+	return cc, path
+}
+
+func TestFleetRealLoopbackFailsOverToHealthyNode(t *testing.T) {
+	healthy, healthyPath := startFleetChildConfig(t)
+	dead := healthy
+	dead.ServerURL = "https://127.0.0.1:1" + StreamPath
+	deadRaw, err := json.Marshal(dead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadPath := filepath.Join(t.TempDir(), "dead.json")
+	if err := os.WriteFile(deadPath, deadRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fleetTestConfig(fleetStrategyPriority,
+		FleetNodeConfig{Name: "dead", ConfigFile: deadPath},
+		FleetNodeConfig{Name: "off", ConfigFile: filepath.Join(t.TempDir(), "not-needed.json"), Disabled: true},
+		FleetNodeConfig{Name: "healthy", ConfigFile: healthyPath})
+	fleet, err := NewFleet(cfg)
+	if err != nil {
+		t.Fatalf("NewFleet: %v", err)
+	}
+	defer func() {
+		if err := fleet.Close(); err != nil {
+			t.Errorf("Fleet.Close: %v", err)
+		}
+	}()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- fleet.Serve(ctx, ln) }()
+
+	echoAddr := startTCPEcho(t)
+	conn, err := dialSOCKSConnect(ln.Addr().String(), echoAddr, 15*time.Second)
+	if err != nil {
+		t.Fatalf("SOCKS CONNECT through fleet: %v", err)
+	}
+	payload := []byte("real loopback relay through healthy fleet node")
+	if _, err := conn.Write(payload); err != nil {
+		_ = conn.Close()
+		t.Fatalf("write echo: %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		_ = conn.Close()
+		t.Fatalf("read echo: %v", err)
+	}
+	_ = conn.Close()
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("echo = %q, want %q", got, payload)
+	}
+	status := fleet.Status()
+	if !status[0].Cooling || status[0].Failures != 1 || status[1].Failures != 0 || status[2].Cooling || status[2].Failures != 0 {
+		t.Fatalf("real fleet status = %+v", status)
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatalf("Fleet.Serve: %v", err)
 	}
 }
