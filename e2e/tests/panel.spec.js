@@ -86,7 +86,7 @@ async function startEchoServer() {
   };
 }
 
-function socketReader(socket) {
+function socketReader(socket, clientOutput = () => "") {
   let buffered = Buffer.alloc(0);
   let wake = null;
   let failure = null;
@@ -118,14 +118,13 @@ function socketReader(socket) {
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           if (wake === ready) wake = null;
-          reject(new Error(`timed out reading ${length} SOCKS bytes`));
+          reject(new Error(`timed out reading ${length} SOCKS bytes (${buffered.length} buffered; lc output: ${clientOutput()})`));
         }, remaining);
         function ready() {
           clearTimeout(timer);
           resolve();
         }
         wake = ready;
-        notify();
       });
     }
     const result = buffered.subarray(0, length);
@@ -134,10 +133,10 @@ function socketReader(socket) {
   };
 }
 
-async function socksEcho(proxyPort, targetPort, payload) {
+async function socksEcho(proxyPort, targetPort, payload, clientOutput = () => "") {
   const socket = createConnection({ host: "127.0.0.1", port: proxyPort });
   try {
-    const read = socketReader(socket);
+    const read = socketReader(socket, clientOutput);
     await new Promise((resolve, reject) => {
       socket.once("connect", resolve);
       socket.once("error", reject);
@@ -428,7 +427,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     await waitForProxy(proxyPort, child, readProcessLog);
     const payload = Buffer.alloc(32 * 1024 + 19);
     for (let index = 0; index < payload.length; index++) payload[index] = (index * 37 + 11) % 251;
-    await socksEcho(proxyPort, echo.port, payload);
+    await socksEcho(proxyPort, echo.port, payload, readProcessLog);
     expect(child.exitCode, `installed lc client exited during traffic transfer: ${readProcessLog()}`).toBeNull();
 
     let snapshot;
@@ -439,10 +438,12 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
         return response.json();
       });
       const row = (snapshot.transport_usage || []).find(item => item.mode === "grpc");
-      return Boolean(row && row.accepted === 1 && row.active >= 1 &&
+      // The helper closes its local SOCKS socket before returning. Check the
+      // archived snapshot so the assertion does not depend on teardown timing.
+      return Boolean(row && row.accepted === 1 && row.active === 0 &&
         row.payload_rx_bytes === payload.length && row.payload_tx_bytes === payload.length &&
         row.record_rx_bytes > payload.length && row.record_tx_bytes > payload.length);
-    }, { timeout: 30_000, message: "live relay did not account for the real installed-client echo" }).toBe(true);
+    }, { timeout: 30_000, message: "relay did not archive accounting for the real installed-client echo" }).toBe(true);
     const measured = snapshot.transport_usage.find(item => item.mode === "grpc");
     expect(measured.record_rx_bytes - measured.payload_rx_bytes).toBe(measured.overhead_rx_bytes);
     expect(measured.record_tx_bytes - measured.payload_tx_bytes).toBe(measured.overhead_tx_bytes);
