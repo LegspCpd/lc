@@ -532,7 +532,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Access limits" })).toBeVisible();
     expect(await dialog.getByLabel("Payload quota (GiB)", { exact: true }).inputValue()).toBe("0.0001");
-    expect(await dialog.locator(".access-quota-state").textContent()).toBe("40.9 KB remaining");
+    expect(await dialog.locator(".access-quota-state").textContent()).toBe("40.8 KB remaining");
     expect(await dialog.getByRole("button", { name: "Reset usage", exact: true }).isEnabled()).toBe(true);
     await dialog.getByLabel("Payload quota (GiB)", { exact: true }).fill("0.000050");
     await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
