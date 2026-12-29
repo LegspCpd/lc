@@ -19,6 +19,7 @@
 | 时序抖动 | 已实现为有界发送延迟 | 每个真实帧独立抽 `[0, lc_jitter_ms]`，`browser` 默认 4 ms；会降低大流量吞吐，不等于真实网站交互节奏；`legacy` 为 0。 |
 | 空闲 CHAFF 默认增强 | 已实现（新模板） | 建议的两端均 `browser` 时 `idle_cover_ms=1800`，每次 1..3 条、载荷 16..2048 字节；旧配置仍 `legacy`，不自动发送 CHAFF。 |
 | AnyTLS 风格开头填充 | 已实现思路，不兼容 AnyTLS | 首真实帧前 1..3 条随机长度认证 CHAFF；未实现 AnyTLS 协议，也不拟合其精确长度。 |
+| 多节点本地入口 | 实验性基础实现（CLI） | `lc fleet` 在一个 SOCKS5 端口后配置独立客户端；`priority` / `round-robin`，获取 LC 会话失败后冷却并尝试其他启用节点。仅影响新连接，不迁移已有连接，不主动测网站/DNS/延迟，详见 [FLEET.md](FLEET.md)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
 | LC-REALITY 证书借用、透明回落、spiderX | 未实现 | 当前是普通真实证书 TLS + 可选 cover upstream；不能把名称或本增量当作 REALITY 已交付。 |
@@ -55,7 +56,8 @@
    BLAKE2b 混淆、Gecko 分片；当前未实现，不能把 QUIC 可靠流中的 SOCKS UDP
    叫原生 UDP 加速。
 3. **优先级 3**：Android/Windows 官方 GUI/TUN、分流规则与 geoip/process、
-   Clash/sing-box/base64 订阅、节点测速和多节点自动故障转移。
+   Clash/sing-box/base64 订阅、节点测速。仅 CLI 的 `lc fleet` 新连接冷却
+   分流是实验性基础增量；尚无会话热迁移、主动测速或完整自动故障转移。
 4. **优先级 4**：精细限速、配额、到期、设备数、订阅生成、按传输流量统计、
    可选远程 HTTPS 面板；伊朗多路径/强随机与俄国端口跳跃/额外混淆。
 5. **优先级 5**：后量子完整路径、ECH、CDN 友好模式、XHTTP 风格分离；

@@ -45,6 +45,8 @@ func main() {
 		err = runServer(os.Args[2:])
 	case "client":
 		err = runClient(os.Args[2:])
+	case "fleet":
+		err = runFleet(os.Args[2:])
 	case "link":
 		err = runLink(os.Args[2:])
 	case "import-link":
@@ -73,6 +75,7 @@ Usage:
   lc init    -dir DIR -host HOST [-url HTTPS_URL] [-listen :443] [-local 127.0.0.1:1080]
   lc server  -config server.json
   lc client  -config client.json
+  lc fleet   -config fleet.json                     (experimental local failover)
   lc link    -config client.json [-name NAME]       (prints a secret lc:// link)
   lc import-link -link lc://... -dir DIR [-name NAME] (writes client.json + client.key)
   lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
@@ -80,6 +83,8 @@ Usage:
 
 The client exposes SOCKS5 with no authentication on the configured loopback
 address. Keep that listener private. Configuration files are strict JSON.
+The experimental fleet command selects independent client configs for each
+new SOCKS5 connection; it does not migrate established connections.
 
 update checks the latest stable GitHub release, verifies the SHA-256 of the
 archive for this Linux/Android architecture, validates both new binaries, and
@@ -303,4 +308,34 @@ func runClient(args []string) error {
 	defer stop()
 	log.Printf("SOCKS5 proxy listening on %s -> %s", cfg.Listen, cfg.ServerURL)
 	return client.ListenAndServe(ctx, cfg.Listen)
+}
+
+func runFleet(args []string) error {
+	fs := flag.NewFlagSet("fleet", flag.ContinueOnError)
+	configPath := fs.String("config", "fleet.json", "path to experimental fleet configuration")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: lc fleet -config fleet.json")
+	}
+	cfg, err := lc.LoadFleetConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	proxy, err := lc.NewFleet(cfg)
+	if err != nil {
+		return err
+	}
+	defer proxy.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	enabled := 0
+	for _, node := range cfg.Nodes {
+		if !node.Disabled {
+			enabled++
+		}
+	}
+	log.Printf("experimental fleet listening on %s with %d enabled nodes (strategy=%s, cooldown=%ds)", cfg.Listen, enabled, cfg.Strategy, cfg.CooldownSeconds)
+	return proxy.ListenAndServe(ctx, cfg.Listen)
 }

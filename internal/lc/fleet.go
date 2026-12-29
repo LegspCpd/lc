@@ -1,0 +1,370 @@
+package lc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxFleetNodes           = 16
+	defaultFleetCooldown    = 30
+	fleetStrategyPriority   = "priority"
+	fleetStrategyRoundRobin = "round-robin"
+)
+
+// FleetConfig describes a local SOCKS5 front end backed by independent lc
+// clients. ConfigFile entries are resolved relative to the fleet file by
+// LoadFleetConfig. A child client's own listen address is not used.
+type FleetConfig struct {
+	Listen          string            `json:"listen"`
+	Strategy        string            `json:"strategy,omitempty"`
+	CooldownSeconds int               `json:"cooldown_seconds,omitempty"`
+	Nodes           []FleetNodeConfig `json:"nodes"`
+}
+
+// FleetNodeConfig names one child client configuration.
+type FleetNodeConfig struct {
+	Name       string `json:"name"`
+	ConfigFile string `json:"config_file"`
+	Disabled   bool   `json:"disabled,omitempty"`
+}
+
+// FleetNodeStatus is a point-in-time view used for diagnostics. Cooling means
+// the last session acquisition failed and this node is temporarily skipped;
+// it is not a target-reachability or packet-loss measurement.
+type FleetNodeStatus struct {
+	Name          string
+	Disabled      bool
+	Cooling       bool
+	CooldownUntil time.Time
+	Failures      uint64
+	LastError     string
+}
+
+type fleetBackend struct {
+	name   string
+	probe  func() error
+	handle func(context.Context, net.Conn)
+	close  func() error
+}
+
+type fleetNode struct {
+	backend fleetBackend
+
+	// probeMu prevents a recovering node from receiving a burst of duplicate
+	// handshakes. The waiter rechecks the cooldown after the first probe ends.
+	probeMu   sync.Mutex
+	mu        sync.Mutex
+	coolUntil time.Time
+	failures  uint64
+	lastError string
+}
+
+// Fleet multiplexes its local listener across independent client sessions. A
+// TCP connection (or UDP association's control connection) is assigned once;
+// established proxy connections are never migrated to another node.
+type Fleet struct {
+	cfg      FleetConfig
+	nodes    []*fleetNode
+	cooldown time.Duration
+	now      func() time.Time
+
+	mu     sync.Mutex
+	closed bool
+	next   uint64
+}
+
+// LoadFleetConfig reads strict JSON and resolves child configuration paths
+// relative to the fleet file. It does not load keys or perform network I/O.
+func LoadFleetConfig(path string) (FleetConfig, error) {
+	var cfg FleetConfig
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, err
+	}
+	if err = decodeStrict(raw, &cfg); err != nil {
+		return cfg, fmt.Errorf("decode fleet config: %w", err)
+	}
+	base := filepath.Dir(path)
+	for i := range cfg.Nodes {
+		cfg.Nodes[i].ConfigFile = resolvePath(base, cfg.Nodes[i].ConfigFile)
+	}
+	return normalizeFleetConfig(cfg)
+}
+
+func normalizeFleetConfig(cfg FleetConfig) (FleetConfig, error) {
+	if strings.TrimSpace(cfg.Listen) == "" {
+		return cfg, errors.New("lc fleet: listen is required")
+	}
+	if cfg.Strategy == "" {
+		cfg.Strategy = fleetStrategyPriority
+	}
+	if cfg.Strategy != fleetStrategyPriority && cfg.Strategy != fleetStrategyRoundRobin {
+		return cfg, errors.New("lc fleet: strategy must be priority or round-robin")
+	}
+	if cfg.CooldownSeconds == 0 {
+		cfg.CooldownSeconds = defaultFleetCooldown
+	}
+	if cfg.CooldownSeconds < 1 || cfg.CooldownSeconds > 3600 {
+		return cfg, errors.New("lc fleet: cooldown_seconds must be between 1 and 3600")
+	}
+	if len(cfg.Nodes) == 0 || len(cfg.Nodes) > maxFleetNodes {
+		return cfg, fmt.Errorf("lc fleet: nodes must contain between 1 and %d entries", maxFleetNodes)
+	}
+	names := make(map[string]struct{}, len(cfg.Nodes))
+	enabled := 0
+	for i := range cfg.Nodes {
+		node := &cfg.Nodes[i]
+		if node.Name == "" || strings.TrimSpace(node.Name) != node.Name || utf8.RuneCountInString(node.Name) > 64 {
+			return cfg, fmt.Errorf("lc fleet: node %d name must be 1..64 characters without surrounding whitespace", i+1)
+		}
+		if _, exists := names[node.Name]; exists {
+			return cfg, fmt.Errorf("lc fleet: duplicate node name %q", node.Name)
+		}
+		names[node.Name] = struct{}{}
+		if strings.TrimSpace(node.ConfigFile) == "" {
+			return cfg, fmt.Errorf("lc fleet: node %q requires config_file", node.Name)
+		}
+		if !node.Disabled {
+			enabled++
+		}
+	}
+	if enabled == 0 {
+		return cfg, errors.New("lc fleet: at least one node must be enabled")
+	}
+	return cfg, nil
+}
+
+// NewFleet loads and validates each enabled child client. Disabled nodes are
+// retained in Status but load no key material and receive no traffic.
+func NewFleet(cfg FleetConfig) (*Fleet, error) {
+	normalized, err := normalizeFleetConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	clients := make([]*Client, len(normalized.Nodes))
+	backends := make([]fleetBackend, len(normalized.Nodes))
+	closeClients := func() {
+		for _, client := range clients {
+			if client != nil {
+				_ = client.Close()
+			}
+		}
+	}
+	for i, node := range normalized.Nodes {
+		if node.Disabled {
+			backends[i] = fleetBackend{name: node.Name}
+			continue
+		}
+		childCfg, err := LoadClientConfig(node.ConfigFile)
+		if err != nil {
+			closeClients()
+			return nil, fmt.Errorf("lc fleet: load node %q: %w", node.Name, err)
+		}
+		client, err := NewClient(childCfg)
+		if err != nil {
+			closeClients()
+			return nil, fmt.Errorf("lc fleet: initialize node %q: %w", node.Name, err)
+		}
+		clients[i] = client
+		c := client
+		backends[i] = fleetBackend{
+			name: node.Name,
+			probe: func() error {
+				_, err := c.acquire()
+				return err
+			},
+			handle: c.handleSOCKS5,
+			close:  c.Close,
+		}
+	}
+	fleet, err := newFleetWithBackends(normalized, backends)
+	if err != nil {
+		closeClients()
+		return nil, err
+	}
+	return fleet, nil
+}
+
+// newFleetWithBackends is the dependency-injected core used by tests.
+// Disabled entries may have only a name; enabled entries need probe and handle.
+func newFleetWithBackends(cfg FleetConfig, backends []fleetBackend) (*Fleet, error) {
+	normalized, err := normalizeFleetConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(backends) != len(normalized.Nodes) {
+		return nil, errors.New("lc fleet: backend count does not match nodes")
+	}
+	nodes := make([]*fleetNode, len(normalized.Nodes))
+	for i, spec := range normalized.Nodes {
+		backend := backends[i]
+		if backend.name != spec.Name {
+			return nil, fmt.Errorf("lc fleet: backend name %q does not match node %q", backend.name, spec.Name)
+		}
+		if !spec.Disabled && (backend.probe == nil || backend.handle == nil) {
+			return nil, fmt.Errorf("lc fleet: node %q is missing probe or handler", spec.Name)
+		}
+		nodes[i] = &fleetNode{backend: backend}
+	}
+	return &Fleet{
+		cfg:      normalized,
+		nodes:    nodes,
+		cooldown: time.Duration(normalized.CooldownSeconds) * time.Second,
+		now:      time.Now,
+	}, nil
+}
+
+// ListenAndServe binds the fleet's own SOCKS5 listener and calls Serve.
+func (f *Fleet) ListenAndServe(ctx context.Context, addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return f.Serve(ctx, ln)
+}
+
+// Serve accepts local SOCKS5 connections until ctx is cancelled or the
+// listener fails. Cancelling ctx closes ln, but does not call Close: the
+// caller should Close the fleet to release child sessions and idle sockets.
+func (f *Fleet) Serve(ctx context.Context, ln net.Listener) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = ln.Close()
+		case <-stopped:
+		}
+	}()
+	defer close(stopped)
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go f.handle(ctx, conn)
+	}
+}
+
+func (f *Fleet) handle(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	backend, ok := f.selectBackend()
+	if !ok {
+		writeSOCKSFailure(conn, 0x01)
+		return
+	}
+	// The selected client owns the SOCKS5 exchange and stream lifetime. Fleet
+	// keeps a deferred Close as a final backstop for unusual backend errors.
+	backend.handle(ctx, conn)
+}
+
+// selectBackend chooses starting positions without holding the fleet lock
+// during network I/O. Priority always starts at the first enabled node;
+// round-robin advances the starting position once per local connection.
+func (f *Fleet) selectBackend() (fleetBackend, bool) {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return fleetBackend{}, false
+	}
+	nodes := f.nodes
+	start := 0
+	if f.cfg.Strategy == fleetStrategyRoundRobin {
+		start = int(f.next % uint64(len(nodes)))
+		f.next++
+	}
+	f.mu.Unlock()
+	for offset := 0; offset < len(nodes); offset++ {
+		node := nodes[(start+offset)%len(nodes)]
+		if !f.tryProbe(node) {
+			continue
+		}
+		return node.backend, true
+	}
+	return fleetBackend{}, false
+}
+
+func (f *Fleet) tryProbe(node *fleetNode) bool {
+	if node.backend.probe == nil {
+		return false
+	}
+	node.probeMu.Lock()
+	defer node.probeMu.Unlock()
+	node.mu.Lock()
+	if f.now().Before(node.coolUntil) {
+		node.mu.Unlock()
+		return false
+	}
+	node.mu.Unlock()
+	if err := node.backend.probe(); err != nil {
+		node.mu.Lock()
+		node.failures++
+		node.coolUntil = f.now().Add(f.cooldown)
+		node.lastError = err.Error()
+		node.mu.Unlock()
+		return false
+	}
+	node.mu.Lock()
+	node.coolUntil = time.Time{}
+	node.lastError = ""
+	node.mu.Unlock()
+	return true
+}
+
+// Status returns one entry per configured node in file order. Failures counts
+// failed session acquisitions since process start; successful probes do not
+// erase that diagnostic counter.
+func (f *Fleet) Status() []FleetNodeStatus {
+	now := f.now()
+	out := make([]FleetNodeStatus, len(f.nodes))
+	for i, node := range f.nodes {
+		node.mu.Lock()
+		out[i] = FleetNodeStatus{
+			Name:          node.backend.name,
+			Disabled:      f.cfg.Nodes[i].Disabled,
+			Cooling:       now.Before(node.coolUntil),
+			CooldownUntil: node.coolUntil,
+			Failures:      node.failures,
+			LastError:     node.lastError,
+		}
+		node.mu.Unlock()
+	}
+	return out
+}
+
+// Close permanently stops selection and closes every enabled child client.
+// It is idempotent. Close does not close a listener supplied to Serve;
+// cancel that listener's context as well when shutting down a running server.
+func (f *Fleet) Close() error {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return nil
+	}
+	f.closed = true
+	nodes := f.nodes
+	f.mu.Unlock()
+	var errs []error
+	for _, node := range nodes {
+		if node.backend.close != nil {
+			if err := node.backend.close(); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", node.backend.name, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

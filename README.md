@@ -104,6 +104,10 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 互操作行为。`lc link` / `lc import-link` 提供 `lc://`（导入也接受 `lc1://`）
 自包含节点链接。完整清单的正确性边界、兼容矩阵与逐项状态见
 [docs/LC_VNEXT.md](docs/LC_VNEXT.md)；未完成项不存在于本版本，不能由名称推断。
+实验性 `lc fleet -config fleet.json` 进一步提供单端口多节点入口：每个新 SOCKS5
+连接按 `priority` 或 `round-robin` 选节点，会话获取失败后冷却并尝试其余节点。
+只迁移后续新连接的选择，不迁移已有连接，不是订阅、测速或 TUN；配置和故障
+边界见 [docs/FLEET.md](docs/FLEET.md)。
 
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
