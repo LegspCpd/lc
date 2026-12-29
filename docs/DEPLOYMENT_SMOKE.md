@@ -142,6 +142,48 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.10.0
+
+- 带说明的标签对象为 `6c5fd23828b2ada2cc7ca94fe6e1e25bf83e55e7`，指向提交
+  `049a5a5b4230a4ada16fa2147a153d6d1f58a4d0`。
+- [v2.9.0](https://github.com/LegspCpd/lc/releases/tag/v2.9.0) 之后的公开
+  [v2.10.0](https://github.com/LegspCpd/lc/releases/tag/v2.10.0) 于
+  `2026-12-29T05:10:00Z`（Asia/Shanghai 为 2026-12-29 13:10:00）发布。
+  最终由 GitHub API 的 `releases/latest` 核验为仓库 `latest`，非 draft、
+  非 prerelease，36 个资产全部为 `uploaded`：17 个平台归档、17 个独立摘要、
+  `SHA256SUMS` 和安装器源码 `install.sh`。从公网下载的 `SHA256SUMS` 有
+  17 行，逐项与 GitHub 为该归档记录的 SHA-256 一致；没有在本机运行归档。
+- 正式标签的[Test 52454681914](https://github.com/LegspCpd/lc/actions/runs/52454681914)
+  3/3 成功，覆盖 Dashboard 类型检查与 Vite 构建、Linux amd64 单元/回环集成与
+  vet、竞态检查及格式/脚本校验；[Build 52454681933](https://github.com/LegspCpd/lc/actions/runs/52454681933)
+  18/18 成功，即 Web 构建和 13 个 Linux + 4 个 Android 目标。
+- [Acceptance and Release 52454851256](https://github.com/LegspCpd/lc/actions/runs/52454851256)
+  最终整体成功：暂存、两个真实浏览器作业、发布和两个公开产物作业均为成功。
+  默认档位在一次性 Ubuntu runner 上安装后由 `published-install` 从最终公开
+  Release 重新下载，报告 `lc-linux-amd64.tar.gz: OK`，复验两次 systemd 安装、
+  健康、认证边界、幂等重部署与公开自更新。rootless 作业以普通 runner 用户安装
+  `v2.10.0`，确认 TCP 与 UDP 8443 监听、未登录概览 401、用户单元 active、
+  PID 属普通用户和 `LC_PROFILE=rootless`；真实 Chromium 报告 `1 passed (11.4s)`，
+  随后 `lc-user uninstall` 确认二进制、环境、unit、数据、状态与日志清理。
+  `published-rootless` 全程拒绝 sudo，从最终公开 Release 下载并核对
+  `lc-linux-amd64.tar.gz: OK`，报告 `lc rootless: active (systemd --user
+  lc.service, pid 2199)`，完成健康、认证、监听与卸载清理复验。
+- 标签公开后对带说明标签的远端引用做了一次规范化更新，触发最终流水线。
+  其首轮验收中默认档位安装已写出单元，但服务在 `listen tcp :443: bind:
+  address already in use` 处退出，健康检查失败，尚未进入浏览器；同轮暂存与
+  rootless 浏览器作业成功。对失败作业执行 `gh run rerun --failed` 后，
+  attempt 2 的默认安装／真实 Chromium 通过（`1 passed (12.5s)`，健康响应为
+  `status=ok`、`profile=root`、版本 `v2.10.0`），发布作业重新校验并从最终
+  构建上传资产，两个公开产物作业随后通过。保留这一记录说明特权 `:443` 的
+  真实验收可能受 runner 端口占用影响；没有把失败的首轮写成成功，也没有在
+  本机重跑或放宽默认端口断言。
+- 证据边界：真实运行仍只在 Ubuntu 24.04 amd64 runner 上；其余 Linux 目标及
+  Android 四 ABI 只编译、归档和静态校验。本次 rootless 实跑走
+  `systemd --user` 分支，没有在无用户 D-Bus 的真实主机上实测自动降级到后台
+  进程的分支；后者不承诺自动拉起或开机自启。浏览器证据只覆盖所测 Chromium
+  的管理场景，不代替其他浏览器、移动布局、同 UID 恶意进程隔离、匿名性、
+  公网吞吐或抗封锁保证。
+
 ### v2.9.0
 
 - 带说明的标签对象为 `c9a4b9998204068f69c66c0dfca4ae5981e5b91d`，指向提交
