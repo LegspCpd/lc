@@ -30,7 +30,6 @@ function fileNameFor(id: string): string {
 
 const MAX_SESSION_LIMIT = 64;
 const BYTES_PER_GIB = 1073741824;
-const MAX_QUOTA_BYTES = 1125899906842624; // 1 PiB = 1,048,576 GiB
 
 function parseQuotaGiB(raw: string): number | null {
   const text = raw.trim();
