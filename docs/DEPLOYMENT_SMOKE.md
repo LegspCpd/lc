@@ -169,6 +169,49 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.11.0
+
+- 带说明的标签对象为 `49e883854bbf99fe40deda4a541871bee063628a`，指向提交
+  `f8ad5dc99aa7f969857a7dc3d35ff8ff7c2cf368`。
+  [v2.10.0](https://github.com/LegspCpd/lc/releases/tag/v2.10.0) 之后的公开
+  [v2.11.0](https://github.com/LegspCpd/lc/releases/tag/v2.11.0) 于
+  `2026-12-29T19:58:21Z`（Asia/Shanghai 为 2026-12-30 03:58:21）发布。
+  GitHub API 的 `releases/latest` 核验其仓库 `latest`，非 draft、非 prerelease；
+  36 个资产全部为 `uploaded`：17 个平台归档、17 个独立摘要、`SHA256SUMS`
+  和安装器源码 `install.sh`。从公网下载的 `SHA256SUMS` 有 17 行，逐项与
+  GitHub 为该归档记录的 SHA-256 一致；没有在本机运行归档。
+- 正式标签的 [Test 52600659991](https://github.com/LegspCpd/lc/actions/runs/52600659991)
+  3/3 成功，覆盖 Dashboard 类型检查与 Vite 构建、Linux amd64 单元/回环集成与
+  vet、竞态检测及格式/脚本校验；[Build 52600660071](https://github.com/LegspCpd/lc/actions/runs/52600660071)
+  18/18 成功，即 Web 构建、13 个 Linux 目标和 4 个 Android ABI。
+- [Acceptance and Release 52601046272](https://github.com/LegspCpd/lc/actions/runs/52601046272)
+  attempt 1 的暂存与 rootless 浏览器成功，但默认档位在进入浏览器前健康检查
+  失败。诊断 `ss -ltnp` 显示 runner 上的 `outbound-proxy` 已监听
+  `127.0.0.2:443`，`lcd` 报 `listen tcp :443: bind: address already in use`。
+  这是托管 runner 的既有监听与默认特权端口冲突，不是流量对账断言失败。
+  保留首轮失败记录后仅重跑失败作业；attempt 2 的默认档位在新 runner 上通过，
+  真实 Chromium 报告 `1 passed (17.2s)`，同标签 rootless 档位报告
+  `1 passed (16.2s)`。两档都验证安装归档中的真实 `lc` 经 gRPC 对回环 TCP
+  回声传输 32 KiB，客户端关闭后归档计量，核对 API 载荷/记录/开销、非零开销，
+  以及从客户端页切回概览并刷新后总账、传输卡片与客户端行的真实显示。
+- attempt 2 随后达到最终整体成功：`Publish tagged release assets` 从已验收的
+  暂存集发布资产；`Download published Linux release and smoke-test install`
+  从最终公开 Release 下载并核对 `lc-linux-amd64.tar.gz: OK`，报告
+  `{"product":"lc","profile":"root","status":"ok","version":"v2.11.0"}`，
+  完成首次 systemd 安装、认证边界、健康、幂等重部署与公开自更新复验，最终
+  输出 `Verified published v2.11.0: pinned binaries, first install, systemd
+  startup, loopback auth boundary, health, idempotent redeploy and
+  public-release self-update.`；`Download published Linux release and
+  smoke-test rootless install` 全程拒绝 sudo，报告
+  `lc rootless: active (systemd --user lc.service, pid 2202)`，并输出
+  `Verified published v2.11.0 without root: public download, checksum,
+  rootless startup, profile/version health, auth boundary and cleanup.`。
+  两类安装随后均完成卸载与清理。
+- 证据边界与 `v2.10.0` 相同：真实运行只在 Ubuntu 24.04 amd64 runner；其余
+  Linux 目标与 Android 四 ABI 只编译、归档与静态校验。没有真机 TUN、原生
+  LC-UDP/Brutal、REALITY、后量子全套、公网抗封锁或吞吐结论。本版发布不表示
+  [LC_VNEXT.md](LC_VNEXT.md) 中未实现的大项已经完成。
+
 ### v2.10.0
 
 - 带说明的标签对象为 `6c5fd23828b2ada2cc7ca94fe6e1e25bf83e55e7`，指向提交

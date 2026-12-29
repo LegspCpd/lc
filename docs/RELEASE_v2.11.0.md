@@ -34,5 +34,10 @@ Go 目标）与 Android（4 个 ABI）发布档，重点补齐客户端接入的
 中的 API 与界面计量。其余 Linux 目标、Android 四 ABI 仅交叉编译与静态核验，
 未在真机运行；真实网络吞吐、抗探测、第三方审计及路线图中的后续大项仍待完成。
 
-正式资产、标签提交、流水线结论和实际发布时间以 GitHub Releases 及
-[DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md) 的归档记录为准。
+`v2.11.0` 于 `2026-12-29T19:58:21Z`（北京时间 2026-12-30 03:58:21）发布为
+公开 latest、非 draft、非 prerelease；36 个资产均为 uploaded，包括 17 个平台
+归档、17 个独立摘要、`SHA256SUMS` 和 `install.sh`。标签 Test 3/3、Build
+18/18、最终 Acceptance and Release 6/6 成功；最后两个作业从公网 Release
+重新下载 Linux amd64 归档，核对摘要并分别完成 root-assisted systemd 与
+rootless 安装/健康/认证边界/清理复验。逐项证据与首轮 runner 端口冲突的重跑
+记录见 [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md#v2110)。
