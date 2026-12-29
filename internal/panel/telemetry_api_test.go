@@ -141,7 +141,7 @@ func TestOverviewAndClientDTOsExposeRelayAccounting(t *testing.T) {
 	if _, err = io.ReadFull(proxyConn, replyHead); err != nil || replyHead[0] != 5 || replyHead[1] != 0 {
 		t.Fatalf("SOCKS connect reply %x: %v", replyHead, err)
 	}
-	replyTail := 4 // IPv4 address plus port.
+	replyTail := 6 // Four-byte IPv4 address plus two-byte port.
 	if replyHead[3] == 3 {
 		length := make([]byte, 1)
 		if _, err = io.ReadFull(proxyConn, length); err != nil {
