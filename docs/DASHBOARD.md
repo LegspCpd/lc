@@ -207,8 +207,10 @@ lcd -data-dir /var/lib/lc -host relay.example.com \
 每个客户端可选 `traffic_rate_bytes_per_sec`：API 以字节/秒计，`0` 或省略为
 不限，上限 `1 TiB/s`（`1<<40 = 1099511627776` 字节/秒）；UI 以 MiB/s 输入，
 最多六位小数并换算为整数字节/秒。界面显示为 Rate cap 与“访问设置”中的
-“速度上限（MiB/s）”。当前是 `main` 的实验性候选能力，验收与发布证据见
-[LC_VNEXT.md](LC_VNEXT.md)，不因为出现在文档中就算已发布。它是独立的服务器侧
+“速度上限（MiB/s）”。该能力随 `v2.14.0` 作为默认关闭的实验性能力交付；
+主分支和标签的验收与发布证据见 [v2.14.0 发布说明](RELEASE_v2.14.0.md) 与
+[DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md)，不把有限场景的通过当作线速或
+抗审查保证。它是独立的服务器侧
 身份策略，保存在 `panel.json`；独立 `lc server` 不执行，不改变凭据、bundle、
 线协议、协议加密、配额、到期或并发名额。
 

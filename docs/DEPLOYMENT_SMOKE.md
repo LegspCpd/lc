@@ -169,6 +169,27 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.14.0
+
+- 代码提交 `0205ab635e6ba8dc74e5e48fa56e018fbfeae5cd` 在打标签前完成
+  托管验证：[Test 52636516871](https://github.com/LegspCpd/lc/actions/runs/52636516871)
+  3/3、[Build 52636516876](https://github.com/LegspCpd/lc/actions/runs/52636516876)
+  18/18、[Acceptance and Release 52636751459](https://github.com/LegspCpd/lc/actions/runs/52636751459)
+  attempt 2 的暂存、默认 systemd 安装和 rootless 两档真实 Chromium 通过。
+  这是 `main` push 触发的验收，正式发布与公网安装作业按设计跳过。
+- 该次验收没有一次通过，也没有改写失败记录。attempt 1 的 rootless 作业
+  `162890893352` 成功，日志记录 `1 passed (28.7s)`；默认作业
+  `162888688460` 的 systemd 反复报 `listen tcp :443: bind: address already
+  in use`，`ss -ltnp` 显示端口由 GitHub runner 基础设施的
+  `outbound-proxy` 绑定在 `127.0.0.2:443`，默认安装在服务可用性断言前失败，
+  浏览器场景未执行。随后 `gh run rerun … --failed` 的 attempt 2 使用无冲突
+  runner；默认作业 `162890891243` 在同一提交、同一验收脚本下完成不带端口
+  覆盖的安装、认证边界与真实 Chromium 场景，日志记录 `1 passed (26.7s)`。
+  这次重跑证明第二次执行通过，不证明默认 443 在任意共享主机上可用；项目
+  没有终止运行器的代理，也没有放宽或伪造默认端口断言。两档日志均只归档
+  功能验收结果，不是吞吐、线速精度或抗审查测量。
+- 正式标签、公开资产、下载哈希和两档公网安装冒烟在发布完成后补记于此。
+
 ### v2.13.1
 
 - 带说明的标签对象为 `eb2a1c827776db4cfd1960b83d772430ba595121`，指向提交

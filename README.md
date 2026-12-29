@@ -133,6 +133,17 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.14.0` 的实验增量**是每个客户端的可选**有效载荷聚合限速**
+（`traffic_rate_bytes_per_sec`，`0` 或省略为不限）。它只整形 `lcd` 面板
+管理的已准入 LC-1 会话实际转发的 SOCKS 应用有效载荷，同一身份的上下行、
+所有传输及 TCP/UDP 共享一个每进程令牌桶；不会限制握手、认证记录或外层
+TLS/QUIC 开销，也不改变客户端 bundle、线协议、持久化配额、到期或并发名额。
+TCP 会按流切片等待信用，普通 UDP 数据报等到筹足整包才发送，超过桶容量的
+单个数据报可先欠债放行。因此它是有突发的本地发送背压与**软整形**，不是
+物理链路硬限速、精确账单、按内容分类或 Brutal 带宽补偿。默认值保持完全不
+限速；字段、单位、热更新与取消边界见
+[docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷聚合限速实验性)。
+
 **`v2.13.0` 的实验增量**为 `quic` 载体增加默认关闭的 lc 自有包信封：
 `transport.lc_quic_packet_obfuscation` 可选 `none` 或 `salamander`，后者用
 16–128 字节的 `lc_quic_packet_password` 经 BLAKE2b-256 派生密钥，对每份 UDP
@@ -161,7 +172,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.13.1 发布说明](docs/RELEASE_v2.13.1.md)。
+> 与限制见 [v2.14.0 发布说明](docs/RELEASE_v2.14.0.md)。
 
 ## 自动更新（v2.7.0）
 
@@ -300,7 +311,7 @@ lc client --config ./client.json
    超额会话。它们仅统计已认证的 LC-1 会话，不是设备指纹，本身也不是带宽限速。
    有效载荷配额是独立的持久化软预算，见
    [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。另有默认关闭的
-   服务端有效载荷聚合限速：它按上下行对已准入的 LC-1 会话施加本地发送背压，
+   服务端有效载荷聚合限速（`v2.14.0` 实验能力）：它按上下行对已准入的 LC-1 会话施加本地发送背压，
    不改变线协议或客户端 bundle，也不是物理链路或外层开销的硬限速；算法、范围
    与实验边界见 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷聚合限速实验性)。
 - 管理员会话保存在内存，服务重启后需重新登录；在线人数、有效载荷、记录和开销
