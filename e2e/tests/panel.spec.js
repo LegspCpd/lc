@@ -120,6 +120,9 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(laptop.locator(".expiry-note")).toContainText("Until");
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
   await page.reload();
+  await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
   await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
   await laptop.getByRole("button", { name: "Access settings — E2E laptop" }).click();
