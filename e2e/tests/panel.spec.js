@@ -429,6 +429,10 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     for (let index = 0; index < payload.length; index++) payload[index] = (index * 37 + 11) % 251;
     await socksEcho(proxyPort, echo.port, payload, readProcessLog);
     expect(child.exitCode, `installed lc client exited during traffic transfer: ${readProcessLog()}`).toBeNull();
+    // A SOCKS connection ending does not end the multiplexed LC-1 carrier:
+    // the installed client keeps it online for reuse. Stop the client before
+    // inspecting archived counters so the server can drain the last session.
+    await stopClient(child);
 
     let snapshot;
     await expect.poll(async () => {
@@ -438,12 +442,11 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
         return response.json();
       });
       const row = (snapshot.transport_usage || []).find(item => item.mode === "grpc");
-      // The helper closes its local SOCKS socket before returning. Check the
-      // archived snapshot so the assertion does not depend on teardown timing.
+      // The client is stopped, so no admitted session should still be live.
       return Boolean(row && row.accepted === 1 && row.active === 0 &&
         row.payload_rx_bytes === payload.length && row.payload_tx_bytes === payload.length &&
         row.record_rx_bytes > payload.length && row.record_tx_bytes > payload.length);
-    }, { timeout: 30_000, message: "relay did not archive accounting for the real installed-client echo" }).toBe(true);
+    }, { timeout: 30_000, message: () => `relay did not archive accounting for the real installed-client echo: ${JSON.stringify(snapshot?.transport_usage)}` }).toBe(true);
     const measured = snapshot.transport_usage.find(item => item.mode === "grpc");
     expect(measured.record_rx_bytes - measured.payload_rx_bytes).toBe(measured.overhead_rx_bytes);
     expect(measured.record_tx_bytes - measured.payload_tx_bytes).toBe(measured.overhead_tx_bytes);

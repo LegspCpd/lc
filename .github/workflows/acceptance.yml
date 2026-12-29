@@ -150,8 +150,11 @@ jobs:
             rc=$?
             trap - EXIT HUP INT TERM
             if [ "$rc" -ne 0 ]; then
+              echo "::group::listeners on relay and panel ports"
+              sudo ss -ltnp || true
+              echo "::endgroup::"
               echo "::group::journal (lc.service)"
-              sudo journalctl -u lc.service -n 120 --no-pager || true
+              sudo journalctl -u lc.service -n 400 --no-pager || true
               echo "::endgroup::"
               sudo systemctl status lc.service --no-pager || true
             fi
