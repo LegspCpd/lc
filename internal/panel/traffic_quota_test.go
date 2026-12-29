@@ -61,8 +61,11 @@ func TestTrafficUsageCheckpointsAndReleaseFlush(t *testing.T) {
 	if !tracker.PayloadTransferred("metered", trafficCheckpointBytes-1) {
 		t.Fatal("charge below quota was refused")
 	}
-	if got, ok := recorder.last(); !ok || got.id != "metered" || got.used != 262144 || len(recorder.writes) != 1 {
-		t.Fatalf("checkpoint = %+v, want one write of 262144", recorder.writes)
+	// The checkpoint compares the live absolute count with what this tracker
+	// process has flushed. The durable baseline is therefore included in the
+	// first write: 100 already delivered + 1 + (checkpoint size - 1).
+	if got, ok := recorder.last(); !ok || got.id != "metered" || got.used != trafficCheckpointBytes+100 || len(recorder.writes) != 1 {
+		t.Fatalf("checkpoint = %+v, want one write of %d", recorder.writes, trafficCheckpointBytes+100)
 	}
 	if tracker.UsageForClient("other", 77) != 77 {
 		t.Fatal("durable fallback for a never-admitted identity was not used")
@@ -71,10 +74,10 @@ func TestTrafficUsageCheckpointsAndReleaseFlush(t *testing.T) {
 		t.Fatal("sub-checkpoint charge was not retained in memory")
 	}
 	tracker.ReleaseSession(permit)
-	if got, _ := recorder.last(); got.used != 263168 {
-		t.Fatalf("release flush = %+v, want exact 263168", recorder.writes)
+	if got, _ := recorder.last(); got.used != trafficCheckpointBytes+1124 {
+		t.Fatalf("release flush = %+v, want exact %d", recorder.writes, trafficCheckpointBytes+1124)
 	}
-	if tracker.UsageForClient("metered", 0) != 263168 {
+	if tracker.UsageForClient("metered", 0) != trafficCheckpointBytes+1124 {
 		t.Fatal("live usage did not survive session release")
 	}
 }
@@ -280,7 +283,7 @@ func TestTrafficQuotaAPIPersistsAndResetsOffline(t *testing.T) {
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
-			status, body := updateAccessClient(t, api, path, tc.payload)
+			status, body := updateAccessClient(t, api, id, tc.payload)
 			if status != http.StatusBadRequest {
 				t.Fatalf("invalid quota: %d %s", status, body)
 			}
@@ -291,7 +294,7 @@ func TestTrafficQuotaAPIPersistsAndResetsOffline(t *testing.T) {
 		})
 	}
 
-	status, body = updateAccessClient(t, api, path, map[string]any{"traffic_quota_bytes": uint64(1000)})
+	status, body = updateAccessClient(t, api, id, map[string]any{"traffic_quota_bytes": uint64(1000)})
 	if status != http.StatusOK || decodeBody[updatedClientResponse](t, body).Client.TrafficQuotaBytes != 1000 {
 		t.Fatalf("lower quota: %d %s", status, body)
 	}
