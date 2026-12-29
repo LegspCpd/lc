@@ -43,7 +43,17 @@ type payloadRateBucket struct {
 }
 
 func newPayloadRateBucket(rate uint64) *payloadRateBucket {
-	b := &payloadRateBucket{now: time.Now, changed: make(chan struct{})}
+	return newPayloadRateBucketAt(rate, time.Now)
+}
+
+// newPayloadRateBucketAt lets admission reuse the tracker's clock. Apart from
+// making refill behavior deterministic alongside the other access-policy
+// timers, this keeps the bucket on the same time source as session expiry.
+func newPayloadRateBucketAt(rate uint64, now func() time.Time) *payloadRateBucket {
+	if now == nil {
+		now = time.Now
+	}
+	b := &payloadRateBucket{now: now, changed: make(chan struct{})}
 	b.mu.Lock()
 	b.configureLocked(rate)
 	b.mu.Unlock()
@@ -201,7 +211,7 @@ func (t *trafficTracker) syncRateLocked(clientID string, rate uint64) {
 	}
 	bucket := t.rates[clientID]
 	if bucket == nil {
-		t.rates[clientID] = newPayloadRateBucket(rate)
+		t.rates[clientID] = newPayloadRateBucketAt(rate, t.now)
 		return
 	}
 	bucket.setRate(rate)

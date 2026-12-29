@@ -68,7 +68,8 @@ func TestPayloadRateBucketStreamGrantsAndWaits(t *testing.T) {
 }
 
 func TestPayloadRateBucketWholeDatagramsWaitAndCancellationPreservesCredit(t *testing.T) {
-	b := newPayloadRateBucket(1) // 64-byte initial allowance, at most one byte/s refill
+	fixed := time.Now()
+	b := newPayloadRateBucketAt(1, func() time.Time { return fixed }) // 64-byte initial allowance
 	cancel := make(chan struct{})
 	if got, err := b.pace(64, false, cancel); err != nil || got != 64 {
 		t.Fatalf("initial stream grant: %d, %v", got, err)
@@ -182,7 +183,8 @@ func TestPayloadRateBucketSetRateWakesWaiterAndUnlimitedBypasses(t *testing.T) {
 
 func TestPayloadRateBucketOversizedDatagramCarriesOnlyItsOwnDebt(t *testing.T) {
 	const rate uint64 = 1 << 20
-	b := newPayloadRateBucket(rate)
+	fixed := time.Now()
+	b := newPayloadRateBucketAt(rate, func() time.Time { return fixed })
 	// A full bucket is the waiting threshold for a datagram larger than the
 	// bucket itself. The atomic write may then borrow only its own excess.
 	oversized := uint64(b.burst) + 64<<10
@@ -211,6 +213,8 @@ func TestPayloadRateBucketOversizedDatagramCarriesOnlyItsOwnDebt(t *testing.T) {
 
 func TestTrafficTrackerSharesPayloadRateAcrossSessionsAndUpdatesLive(t *testing.T) {
 	tracker := newTrafficTracker()
+	fixed := time.Now()
+	tracker.now = func() time.Time { return fixed }
 	limits := map[string]clientAccessLimits{
 		"shaped": {Enabled: true, TrafficRateBytesPerSec: 128},
 	}
