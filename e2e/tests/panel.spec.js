@@ -98,6 +98,36 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   let laptop = page.getByRole("row", { name: /E2E laptop/ });
   await expect(laptop).toBeVisible();
   await expect(laptop.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  await expect(laptop.locator(".limit-badge")).toHaveText("Unlimited");
+  await expect(laptop.locator(".expiry-note")).toHaveText("No expiry");
+
+  // Access policy is edited in the browser, validated before the request, and
+  // survives a full reload. Leave the row paused/online behavior below intact.
+  await laptop.getByRole("button", { name: "Access settings — E2E laptop" }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Access limits" })).toBeVisible();
+  await expect(dialog.getByLabel("Concurrent session limit", { exact: true })).toHaveValue("");
+  await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("");
+  await expect(dialog.getByRole("button", { name: "Apply access limits", exact: true })).toBeDisabled();
+  await dialog.getByLabel("Concurrent session limit", { exact: true }).fill("65");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Enter a whole number from 0 to 64, or leave blank for unlimited.");
+  await dialog.getByLabel("Concurrent session limit", { exact: true }).fill("2");
+  await dialog.getByLabel("Access expires", { exact: true }).fill("2035-01-02T03:04");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
+  await expect(laptop.locator(".expiry-note")).toContainText("Until");
+  await expect(laptop.locator(".expiry-note")).toContainText("2035");
+  await page.reload();
+  await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
+  await expect(laptop.locator(".expiry-note")).toContainText("2035");
+  await laptop.getByRole("button", { name: "Access settings — E2E laptop" }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Concurrent session limit", { exact: true })).toHaveValue("2");
+  await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("2035-01-02T03:04");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   // Pause and resume are applied by the browser without a reload.
   await laptop.getByRole("switch").click();
   await expect(laptop.getByRole("switch")).toHaveAttribute("aria-checked", "false");
@@ -119,6 +149,32 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   expect(rotatedSeed).not.toBe(firstSeed);
   await downloadZip(page, dialog.getByRole("button", { name: "Download .zip bundle" }));
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  // Rotation issues new credentials without discarding or resetting access policy.
+  await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
+  await expect(laptop.locator(".expiry-note")).toContainText("2035");
+
+  // A past expiry is accepted immediately: the enabled identity becomes Expired.
+  // Clearing the date and limit restores unlimited, non-expiring access.
+  await laptop.getByRole("button", { name: "Access settings — E2E laptop" }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Concurrent session limit", { exact: true })).toHaveValue("2");
+  await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("2035-01-02T03:04");
+  await dialog.getByLabel("Access expires", { exact: true }).fill("2020-01-02T03:04");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(laptop.locator(".status-cell")).toContainText("Expired");
+  await expect(laptop.locator(".expiry-note")).toContainText("Expired");
+  await expect(laptop.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  await laptop.getByRole("button", { name: "Access settings — E2E laptop" }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("2020-01-02T03:04");
+  await dialog.getByLabel("Concurrent session limit", { exact: true }).fill("");
+  await dialog.getByLabel("Access expires", { exact: true }).fill("");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(laptop.locator(".limit-badge")).toHaveText("Unlimited");
+  await expect(laptop.locator(".expiry-note")).toHaveText("No expiry");
+  await expect(laptop.locator(".status-cell")).not.toContainText("Expired");
 
   // A second identity exercises search, status filter, revocation and deletion.
   await page.getByRole("button", { name: "New client", exact: true }).click();

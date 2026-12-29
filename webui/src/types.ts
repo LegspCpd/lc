@@ -53,10 +53,20 @@ export interface Client {
   public_key: string;
   enabled: boolean;
   created_at: string;
+  expires_at?: string;
+  max_devices: number;
+  expired: boolean;
   online: number;
   rx_bytes: number;
   tx_bytes: number;
   last_seen?: string;
+}
+
+export interface ClientUpdate {
+  name?: string;
+  enabled?: boolean;
+  expires_at?: string | null;
+  max_devices?: number;
 }
 
 export interface CreatedClient {

@@ -24,6 +24,23 @@ type Observer interface {
 	SessionClosed(clientID string, rxBytes, txBytes uint64)
 }
 
+// SessionPermit represents one authenticated session's admission slot. A
+// controller closes Revoked to terminate the session promptly; the relay then
+// closes its streams and calls ReleaseSession exactly once for that permit.
+type SessionPermit interface {
+	Revoked() <-chan struct{}
+}
+
+// SessionAccess is an optional interface implemented by an Observer that also
+// enforces per-client admission policy. AcquireSession runs after the inner
+// handshake identifies the client and before any session frame is processed.
+// Returning false closes the carrier without opening a session. Implementations
+// must serialize admission with ReleaseSession so a limit cannot be exceeded.
+type SessionAccess interface {
+	AcquireSession(clientID string) (SessionPermit, bool)
+	ReleaseSession(permit SessionPermit)
+}
+
 // Server is an authenticated LC-1 relay exposed as an ordinary HTTPS origin.
 type Server struct {
 	mu          sync.RWMutex
@@ -425,6 +442,19 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 	s.mu.RLock()
 	observer := s.observer
 	s.mu.RUnlock()
+	var revoked <-chan struct{}
+	if access, ok := observer.(SessionAccess); ok {
+		permit, admitted := access.AcquireSession(conn.clientID)
+		if !admitted || permit == nil {
+			if admitted {
+				access.ReleaseSession(permit)
+			}
+			_ = conn.Close()
+			return
+		}
+		defer access.ReleaseSession(permit)
+		revoked = permit.Revoked()
+	}
 	if observer != nil {
 		observer.SessionOpened(conn.clientID)
 		defer func() { observer.SessionClosed(conn.clientID, counted.rx.Load(), counted.tx.Load()) }()
@@ -432,7 +462,16 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 	hooks := sessionHooks{onOpen: s.handleOpen, onOpenUDP: s.handleOpenUDP}
 	sess := newSession(conn, false, hooks)
 	sess.start()
-	<-sess.Closed()
+	if revoked == nil {
+		<-sess.Closed()
+	} else {
+		select {
+		case <-sess.Closed():
+		case <-revoked:
+			_ = sess.Close()
+			<-sess.Closed()
+		}
+	}
 	// net/http response writers are only valid while the handler is running.
 	// Keep this handler alive until the record reader and all stream relays,
 	// including their nested UDP reader goroutines, have fully returned.

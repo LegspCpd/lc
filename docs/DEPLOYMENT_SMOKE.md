@@ -43,8 +43,10 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
    `/api/health` 正常，未登录 `/api/overview` 在 401 边界内。
 3. Chromium 从 `http://127.0.0.1:2095` 打开管理面，验证短密码/不匹配密码、
    初始化、刷新仍保持登录、错误密码与正常登录；概览与安全响应头展示；创建
-   `E2E laptop` 与 `E2E phone`，暂停/启用/轮换/搜索/标签筛选/永久撤销；拦截下载
-   的 bundle `.zip`，用 Python `zipfile` 核对成员恰为
+   `E2E laptop` 与 `E2E phone`，暂停/启用/轮换/搜索/标签筛选/永久撤销；当前
+   `main` 还检查访问设置的无限制默认值、越界提示、并发上限与未来到期的应用和
+   刷新保留、轮换后保留、设为已到期及清除限制；拦截下载的 bundle `.zip`，用
+   Python `zipfile` 核对成员恰为
    `README.txt`、`ca.pem`、`client.json`、`client.key`，且不是空包或损坏文件。
 4. 在面板切换到 gRPC 载体、Firefox 指纹和有限整形参数，验证 API 成功提示、
    刷新后的值仍一致；复制连接命令并读回系统剪贴板；最后退出并再次登录。
@@ -80,7 +82,7 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
    系统依赖当作 lc 安装器的提权。
 3. E2E 同一真实 Chromium 场景以 `E2E_EXPECTED_PROFILE=rootless` 打开
    `http://127.0.0.1:2096`，额外断言运行条显示 “Rootless user”；其余仍是管理员
-   初始化、客户端生命周期、bundle、传输持久化与通知表单边界。
+   初始化、客户端生命周期、访问设置、bundle、传输持久化与通知表单边界。
 4. 用 `lc-user stop` 确认状态非活动且健康端点不再应答，再 `lc-user start`
    等待同一安装重新健康；最后 `lc-user uninstall` 并检查二进制、脚本、环境、
    unit、状态目录、数据目录和本用户 `lcd` 进程全部清除。失败时上传报告并尝试

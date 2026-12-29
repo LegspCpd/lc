@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import type { Client, CreatedClient, Locale } from "./types";
+import type { Client, ClientUpdate, CreatedClient, Locale } from "./types";
 import type { T } from "./Dashboard";
 import { ApiError, api } from "./api";
-import { formatBytes, formatClock, formatDate, formatNumber, shortId } from "./format";
+import { formatBytes, formatClock, formatDate, formatDateTime, formatNumber, shortId } from "./format";
 import {
   IconCheck, IconCopy, IconDownload, IconKey, IconPlus, IconRefresh, IconSearch, IconTrash,
-  IconUpload, IconX
+  IconTune, IconUpload, IconX
 } from "./icons";
 
 interface Props {
@@ -17,6 +17,7 @@ interface Props {
 type DialogState =
   | { kind: "create" }
   | { kind: "secret"; data: CreatedClient; rotated: boolean }
+  | { kind: "access"; client: Client }
   | { kind: "rotate"; client: Client }
   | { kind: "delete"; client: Client }
   | null;
@@ -25,6 +26,27 @@ type Filter = "all" | "enabled" | "paused";
 
 function fileNameFor(id: string): string {
   return `lc-${id.slice(0, 12)}.zip`;
+}
+
+const MAX_SESSION_LIMIT = 64;
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function toDateTimeInput(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function parseSessionLimit(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") return 0;
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_SESSION_LIMIT ? value : null;
 }
 
 function saveBlob(blob: Blob, filename: string) {
@@ -182,17 +204,26 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
             <tbody>
               {visible.map(c => {
                 const paused = !c.enabled;
+                const expired = c.enabled && c.expired;
                 const online = c.enabled && c.online > 0;
-                const statusClass = paused ? "paused" : online ? "online" : "offline";
-                const statusLabel = t(paused ? "statusPaused" : online ? "statusOnline" : "statusOffline");
+                const statusClass = paused ? "paused" : expired ? "expired" : online ? "online" : "offline";
+                const statusLabel = t(paused ? "statusPaused" : expired ? "statusExpired" : online ? "statusOnline" : "statusOffline");
                 const rowBusy = busyId === c.id;
+                const limitLabel = c.max_devices === 0 ? t("accessUnlimited") : c.max_devices === 1 ? t("accessOneSession") : t("accessSessionCount", { count: formatNumber(c.max_devices, locale) });
+                const expiryLabel = c.expires_at ? t(c.expired ? "accessExpiredAt" : "accessUntil", { time: formatDateTime(c.expires_at, locale) }) : t("accessNoExpiry");
                 return (
-                  <tr key={c.id} className={paused ? "row-paused" : ""}>
+                  <tr key={c.id} className={paused ? "row-paused" : expired ? "row-expired" : ""}>
                     <td data-label={t("colIdentity")}>
                       <div className="identity-cell"><div className={paused ? "client-avatar paused" : "client-avatar"}>{c.name.trim().slice(0, 1).toUpperCase() || "?"}</div><div className="identity-text"><strong>{c.name}</strong><span title={c.id}>{shortId(c.id)}</span></div></div>
                     </td>
                     <td data-label={t("colStatus")}>
-                      <div className="status-cell"><span className={`status-dot ${statusClass}`} /><span>{statusLabel}</span>{c.online > 1 && <span className="session-count">×{c.online}</span>}</div>
+                      <div className="status-stack">
+                        <div className="status-cell"><span className={`status-dot ${statusClass}`} /><span>{statusLabel}</span>{c.online > 1 && !expired && <span className="session-count">×{c.online}</span>}</div>
+                        <div className="access-brief">
+                          <span className={c.max_devices === 0 ? "limit-badge unlimited" : "limit-badge"}>{limitLabel}</span>
+                          <span className={c.expired ? "expiry-note expired" : "expiry-note"}>{expiryLabel}</span>
+                        </div>
+                      </div>
                     </td>
                     <td data-label={t("colTraffic")}>
                       <div className="traffic-cell"><span title={t("download")}><IconDownload size={14} /><b>{formatBytes(c.tx_bytes, locale)}</b></span><span title={t("upload")}><IconUpload size={14} /><b>{formatBytes(c.rx_bytes, locale)}</b></span></div>
@@ -202,6 +233,7 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                     <td data-label={t("colActions")}>
                       <div className="row-actions">
                         <button type="button" role="switch" aria-checked={c.enabled} aria-label={t(c.enabled ? "toggleDisable" : "toggleEnable")} title={t(c.enabled ? "toggleDisable" : "toggleEnable")} className={c.enabled ? "switch on" : "switch"} onClick={() => void toggle(c)} disabled={busyId !== null}><span /></button>
+                        <button type="button" className="icon-btn" title={t("accessSettings")} aria-label={`${t("accessSettings")} — ${c.name}`} onClick={() => { setActionError(""); setDialog({ kind: "access", client: c }); }} disabled={busyId !== null}><IconTune size={17} /></button>
                         <button type="button" className="icon-btn" title={t("downloadBundle")} aria-label={`${t("downloadBundle")} — ${c.name}`} onClick={() => void download(c)} disabled={busyId !== null}>{rowBusy ? <span className="spinner small" /> : <IconDownload size={17} />}</button>
                         <button type="button" className="icon-btn" title={t("rotate")} aria-label={`${t("rotate")} — ${c.name}`} onClick={() => { setActionError(""); setDialog({ kind: "rotate", client: c }); }} disabled={busyId !== null}><IconKey size={17} /></button>
                         <button type="button" className="icon-btn danger" title={t("delete")} aria-label={`${t("delete")} — ${c.name}`} onClick={() => { setActionError(""); setDialog({ kind: "delete", client: c }); }} disabled={busyId !== null}><IconTrash size={17} /></button>
@@ -216,6 +248,7 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
       )}
       {dialog?.kind === "create" && <CreateDialog t={t} onClose={() => setDialog(null)} onCreated={onCreated} onUnauthorized={onUnauthorized} />}
       {dialog?.kind === "secret" && <SecretDialog data={dialog.data} rotated={dialog.rotated} locale={locale} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "access" && <AccessDialog client={dialog.client} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => { setClients(prev => prev ? prev.map(item => item.id === updated.id ? updated : item) : prev); setDialog(null); }} />}
       {dialog?.kind === "rotate" && <ConfirmDialog title={t("rotateTitle")} confirmLabel={t("rotateSubmit")} busyLabel={t("rotating")} cancelLabel={t("cancel")} busy={busyId === dialog.client.id} onClose={() => setDialog(null)} onConfirm={() => void confirmRotate(dialog.client)}>
         <p>{t("rotateDesc", { name: dialog.client.name })}</p><div className="confirm-detail">{t("rotateDetail")}</div>
       </ConfirmDialog>}
@@ -286,6 +319,70 @@ function ConfirmDialog({ title, children, confirmLabel, busyLabel, cancelLabel, 
   );
 }
 
+function AccessDialog({ client, t, onUnauthorized, onClose, onSaved }: { client: Client; t: T; onUnauthorized: () => void; onClose: () => void; onSaved: (client: Client) => void }) {
+  const initialMax = client.max_devices === 0 ? "" : String(client.max_devices);
+  const initialExpiry = toDateTimeInput(client.expires_at);
+  const [maxInput, setMaxInput] = useState(initialMax);
+  const [expiryInput, setExpiryInput] = useState(initialExpiry);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const title = "access-dialog-title";
+  const dirty = maxInput.trim() !== initialMax || expiryInput !== initialExpiry;
+  const stateClass = !client.enabled ? "paused" : client.expired ? "expired" : client.online > 0 ? "online" : "offline";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const limit = parseSessionLimit(maxInput);
+    if (limit === null) { setError(t("accessInvalidLimit")); return; }
+    let expires: string | null | undefined;
+    if (expiryInput !== initialExpiry) {
+      if (expiryInput === "") expires = null;
+      else {
+        const parsed = new Date(expiryInput);
+        if (Number.isNaN(parsed.getTime())) { setError(t("accessInvalidExpiry")); return; }
+        try { expires = parsed.toISOString(); }
+        catch { setError(t("accessInvalidExpiry")); return; }
+      }
+    }
+    const patch: ClientUpdate = {};
+    if (limit !== client.max_devices) patch.max_devices = limit;
+    if (expires !== undefined) patch.expires_at = expires;
+    if (Object.keys(patch).length === 0) { onClose(); return; }
+    setBusy(true); setError("");
+    try { onSaved(await api.updateClient(client.id, patch)); }
+    catch (err) {
+      if (err instanceof ApiError && err.status === 401) { onUnauthorized(); return; }
+      setError(t("accessFailed"));
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal onClose={() => { if (!busy) onClose(); }} labelledBy={title}>
+      <form className="access-form" onSubmit={submit} noValidate>
+        <div className="modal-head"><div className="modal-icon"><IconTune size={21} /></div><div><h2 id={title}>{t("accessTitle")}</h2><p>{t("accessDesc", { name: client.name })}</p></div></div>
+        <div className="access-current"><span className={`status-dot ${stateClass}`} /><span>{t("accessCurrent", { online: String(client.online) })}</span></div>
+        <div className="access-field">
+          <label htmlFor="access-session-limit" className="field-label">{t("accessLimitLabel")}</label>
+          <input id="access-session-limit" className="text-input" inputMode="numeric" autoComplete="off" spellCheck={false} autoFocus value={maxInput} onChange={e => { setMaxInput(e.target.value); setError(""); }} placeholder={t("accessLimitPlaceholder")} disabled={busy} aria-describedby="access-limit-hint" />
+          <p id="access-limit-hint" className="field-hint">{t("accessLimitHint")}</p>
+        </div>
+        <div className="access-field">
+          <label htmlFor="access-expiry" className="field-label">{t("accessExpiryLabel")}</label>
+          <input id="access-expiry" className="text-input" type="datetime-local" step={60} value={expiryInput} onChange={e => { setExpiryInput(e.target.value); setError(""); }} disabled={busy} aria-describedby="access-expiry-hint" />
+          <p id="access-expiry-hint" className="field-hint">{t("accessExpiryHint")}</p>
+        </div>
+        <div className="access-note">{t("accessPolicyNote")}</div>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{t("cancel")}</button>
+          <button type="submit" className="btn primary" disabled={busy || !dirty}>{busy ? <span className="spinner small dark" /> : <IconCheck size={16} />}{t(busy ? "accessSaving" : "accessSave")}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function SecretDialog({ data, rotated, locale, t, onUnauthorized, onClose }: { data: CreatedClient; rotated: boolean; locale: Locale; t: T; onUnauthorized: () => void; onClose: () => void }) {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
@@ -300,13 +397,14 @@ function SecretDialog({ data, rotated, locale, t, onUnauthorized, onClose }: { d
     } finally { setDownloading(false); }
   }
   async function copySeed() { try { await copyValue(data.private_key_seed); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ } }
+  const secretState = !data.client.enabled ? "paused" : data.client.expired ? "expired" : "online";
   return (
     <Modal onClose={() => { if (!downloading) onClose(); }} labelledBy={id}>
       <div className="success-mark"><IconCheck size={25} /></div>
       <h2 id={id} className="center-title">{t(rotated ? "rotatedTitle" : "issuedTitle")}</h2>
       <p className="center-desc">{t("issuedDesc")}</p>
       <div className="secret-card">
-        <div className="secret-head"><span className="client-avatar mint">{data.client.name.slice(0, 1).toUpperCase()}</span><div><strong>{data.client.name}</strong><span className={data.client.enabled ? "status-inline" : "status-inline paused"}><i className={`status-dot ${data.client.enabled ? "online" : "paused"}`} />{t(data.client.enabled ? "statusOnline" : "statusPaused")}</span></div></div>
+        <div className="secret-head"><span className="client-avatar mint">{data.client.name.slice(0, 1).toUpperCase()}</span><div><strong>{data.client.name}</strong><span className={secretState === "online" ? "status-inline" : `status-inline ${secretState}`}><i className={`status-dot ${secretState}`} />{t(secretState === "online" ? "statusOnline" : secretState === "expired" ? "statusExpired" : "statusPaused")}</span></div></div>
         <div className="secret-field"><label>{t("clientIdLabel")}</label><code>{data.client.id}</code></div>
         <div className="secret-field"><label>{t("seedLabel")}</label><div className="seed-row"><code>{data.private_key_seed}</code><button type="button" onClick={() => void copySeed()} aria-label={t("copy")} title={t("copy")}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</button></div></div>
       </div>

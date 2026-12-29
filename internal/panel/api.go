@@ -234,30 +234,40 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientDTO struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	PublicKey string     `json:"public_key"`
-	Enabled   bool       `json:"enabled"`
-	CreatedAt time.Time  `json:"created_at"`
-	Online    int        `json:"online"`
-	RxBytes   uint64     `json:"rx_bytes"`
-	TxBytes   uint64     `json:"tx_bytes"`
-	LastSeen  *time.Time `json:"last_seen,omitempty"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	PublicKey  string     `json:"public_key"`
+	Enabled    bool       `json:"enabled"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	MaxDevices int        `json:"max_devices"`
+	Expired    bool       `json:"expired"`
+	Online     int        `json:"online"`
+	RxBytes    uint64     `json:"rx_bytes"`
+	TxBytes    uint64     `json:"tx_bytes"`
+	LastSeen   *time.Time `json:"last_seen,omitempty"`
 }
 
 func (a *App) dto(rec ClientRecord) clientDTO {
 	tv := a.traffic.ForClient(rec.ID)
-	return clientDTO{
-		ID:        rec.ID,
-		Name:      rec.Name,
-		PublicKey: rec.PublicKey,
-		Enabled:   rec.Enabled,
-		CreatedAt: rec.CreatedAt,
-		Online:    tv.Online,
-		RxBytes:   tv.RxBytes,
-		TxBytes:   tv.TxBytes,
-		LastSeen:  tv.LastSeen,
+	out := clientDTO{
+		ID:         rec.ID,
+		Name:       rec.Name,
+		PublicKey:  rec.PublicKey,
+		Enabled:    rec.Enabled,
+		CreatedAt:  rec.CreatedAt,
+		MaxDevices: rec.MaxDevices,
+		Online:     tv.Online,
+		RxBytes:    tv.RxBytes,
+		TxBytes:    tv.TxBytes,
+		LastSeen:   tv.LastSeen,
 	}
+	if rec.ExpiresAt != nil {
+		expires := rec.ExpiresAt.UTC()
+		out.ExpiresAt = &expires
+		out.Expired = !time.Now().Before(expires)
+	}
+	return out
 }
 
 func (a *App) handleListClients(w http.ResponseWriter, r *http.Request) {
@@ -324,8 +334,10 @@ func (a *App) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateClientRequest struct {
-	Name    *string `json:"name"`
-	Enabled *bool   `json:"enabled"`
+	Name       *string         `json:"name"`
+	Enabled    *bool           `json:"enabled"`
+	ExpiresAt  json.RawMessage `json:"expires_at"`
+	MaxDevices *int            `json:"max_devices"`
 }
 
 func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
@@ -335,7 +347,8 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Name == nil && req.Enabled == nil {
+	expiryChanged := len(req.ExpiresAt) > 0
+	if req.Name == nil && req.Enabled == nil && !expiryChanged && req.MaxDevices == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
@@ -347,14 +360,48 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var newExpiry *time.Time
+	if expiryChanged && !bytes.Equal(bytes.TrimSpace(req.ExpiresAt), []byte("null")) {
+		var raw string
+		if err := json.Unmarshal(req.ExpiresAt, &raw); err != nil {
+			writeError(w, http.StatusBadRequest, "expires_at must be an RFC 3339 timestamp or null")
+			return
+		}
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "expires_at must be an RFC 3339 timestamp or null")
+			return
+		}
+		if parsed.After(time.Now().Add(100 * 365 * 24 * time.Hour)) {
+			writeError(w, http.StatusBadRequest, "expires_at must be within 100 years")
+			return
+		}
+		expires := parsed.UTC()
+		newExpiry = &expires
+	}
+	if req.MaxDevices != nil && (*req.MaxDevices < 0 || *req.MaxDevices > maxClientDevices) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("max_devices must be between 0 and %d", maxClientDevices))
+		return
+	}
 	var before ClientRecord
 	updated, err := a.store.updateClient(id, func(rec *ClientRecord) error {
-		before = *rec
+		before = cloneClientRecord(*rec)
 		if req.Name != nil {
 			rec.Name = newName
 		}
 		if req.Enabled != nil {
 			rec.Enabled = *req.Enabled
+		}
+		if expiryChanged {
+			if newExpiry == nil {
+				rec.ExpiresAt = nil
+			} else {
+				expires := *newExpiry
+				rec.ExpiresAt = &expires
+			}
+		}
+		if req.MaxDevices != nil {
+			rec.MaxDevices = *req.MaxDevices
 		}
 		return nil
 	})
@@ -375,6 +422,14 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not apply client update")
 		return
 	}
+	if expiryChanged || req.MaxDevices != nil {
+		limits := clientAccessLimits{Enabled: updated.Enabled, MaxDevices: updated.MaxDevices}
+		if updated.ExpiresAt != nil {
+			expires := updated.ExpiresAt.UTC()
+			limits.ExpiresAt = &expires
+		}
+		a.traffic.ApplyClientLimits(updated.ID, limits)
+	}
 	changed := ""
 	if before.Name != updated.Name {
 		changed = "name"
@@ -384,6 +439,23 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 			changed += ","
 		}
 		changed += "enabled"
+	}
+	// Pointer equality is not semantic here: compare instants in UTC.
+	sameExpiry := before.ExpiresAt == nil && updated.ExpiresAt == nil
+	if before.ExpiresAt != nil && updated.ExpiresAt != nil {
+		sameExpiry = before.ExpiresAt.Equal(*updated.ExpiresAt)
+	}
+	if !sameExpiry {
+		if changed != "" {
+			changed += ","
+		}
+		changed += "expires_at"
+	}
+	if before.MaxDevices != updated.MaxDevices {
+		if changed != "" {
+			changed += ","
+		}
+		changed += "max_devices"
 	}
 	if changed != "" {
 		a.notify.Emit("client.updated", map[string]string{

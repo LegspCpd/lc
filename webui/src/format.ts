@@ -31,6 +31,14 @@ export function formatClock(value: string, locale: Locale): string {
   }).format(date);
 }
 
+export function formatDateTime(value: string, locale: Locale): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", {
+    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+  }).format(date);
+}
+
 export function formatDuration(totalSeconds: number, locale: Locale): string {
   let s = Math.max(0, Math.floor(totalSeconds));
   const d = Math.floor(s / 86400); s %= 86400;

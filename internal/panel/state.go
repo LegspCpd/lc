@@ -19,6 +19,10 @@ import (
 
 const stateVersion = 1
 
+// maxClientDevices bounds the per-identity concurrent-session limit accepted
+// by the management API. Zero always means unlimited.
+const maxClientDevices = 64
+
 // ClientRecord is the durable portion of a client identity. The browser-facing
 // DTO deliberately omits PrivateKeySeed.
 type ClientRecord struct {
@@ -28,6 +32,10 @@ type ClientRecord struct {
 	PrivateKeySeed string    `json:"private_key_seed"`
 	Enabled        bool      `json:"enabled"`
 	CreatedAt      time.Time `json:"created_at"`
+	// ExpiresAt and MaxDevices apply at authentication time. They are omitted
+	// when zero-valued so existing state files remain unchanged until used.
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	MaxDevices int        `json:"max_devices,omitempty"`
 }
 
 // NotificationSettings holds the administrator's outbound webhook choice.
@@ -194,10 +202,21 @@ func (s *Store) snapshot() State {
 	out := s.state
 	out.Clients = make(map[string]*ClientRecord, len(s.state.Clients))
 	for id, rec := range s.state.Clients {
-		copyRec := *rec
+		copyRec := cloneClientRecord(*rec)
 		out.Clients[id] = &copyRec
 	}
 	return out
+}
+
+// cloneClientRecord gives snapshots and persistence their own deadline value.
+// Callers can therefore never mutate the live record through a time pointer.
+func cloneClientRecord(rec ClientRecord) ClientRecord {
+	copyRec := *rec
+	if rec.ExpiresAt != nil {
+		expires := rec.ExpiresAt.UTC()
+		copyRec.ExpiresAt = &expires
+	}
+	return copyRec
 }
 
 func (s *Store) passwordRecord() (hash, salt, scheme string, iterations int, initialized bool) {
@@ -274,7 +293,7 @@ func (s *Store) addClient(rec *ClientRecord) error {
 	if _, exists := s.state.Clients[rec.ID]; exists {
 		return errConflict
 	}
-	copyRec := *rec
+	copyRec := cloneClientRecord(*rec)
 	s.state.Clients[rec.ID] = &copyRec
 	if err := s.saveLocked(); err != nil {
 		delete(s.state.Clients, rec.ID)
@@ -290,7 +309,7 @@ func (s *Store) updateClient(id string, mutate func(*ClientRecord) error) (Clien
 	if !ok {
 		return ClientRecord{}, errNotFound
 	}
-	before := *rec
+	before := cloneClientRecord(*rec)
 	if err := mutate(rec); err != nil {
 		*rec = before
 		return ClientRecord{}, err
@@ -309,7 +328,7 @@ func (s *Store) removeClient(id string) (ClientRecord, error) {
 	if !ok {
 		return ClientRecord{}, errNotFound
 	}
-	before := *rec
+	before := cloneClientRecord(*rec)
 	delete(s.state.Clients, id)
 	if err := s.saveLocked(); err != nil {
 		s.state.Clients[id] = &before
@@ -328,9 +347,9 @@ func (s *Store) replaceClient(oldID string, rec ClientRecord) error {
 	if _, exists := s.state.Clients[rec.ID]; exists {
 		return errConflict
 	}
-	saved := *before
+	saved := cloneClientRecord(*before)
 	delete(s.state.Clients, oldID)
-	copyRec := rec
+	copyRec := cloneClientRecord(rec)
 	s.state.Clients[rec.ID] = &copyRec
 	if err := s.saveLocked(); err != nil {
 		delete(s.state.Clients, rec.ID)
@@ -352,12 +371,30 @@ func (s *Store) enabledKeys() map[string]string {
 	return keys
 }
 
+// clientAccessLimits reads the live policy used at session authentication.
+// Disabled identities are rejected for new sessions; the policy deliberately
+// does not revoke sessions that were already admitted.
+func (s *Store) clientAccessLimits(id string) (clientAccessLimits, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.state.Clients[id]
+	if !ok {
+		return clientAccessLimits{}, false
+	}
+	limits := clientAccessLimits{Enabled: rec.Enabled, MaxDevices: rec.MaxDevices}
+	if rec.ExpiresAt != nil {
+		expires := rec.ExpiresAt.UTC()
+		limits.ExpiresAt = &expires
+	}
+	return limits, true
+}
+
 func (s *Store) sortedClients() []ClientRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]ClientRecord, 0, len(s.state.Clients))
 	for _, rec := range s.state.Clients {
-		out = append(out, *rec)
+		out = append(out, cloneClientRecord(*rec))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {

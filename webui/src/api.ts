@@ -59,7 +59,7 @@ export const api = {
   createClient: (name: string) => request<import("./types").CreatedClient>("/api/clients", {
     method: "POST", body: JSON.stringify({ name })
   }),
-  updateClient: async (id: string, patch: { name?: string; enabled?: boolean }) =>
+  updateClient: async (id: string, patch: import("./types").ClientUpdate) =>
     (await request<{ client: import("./types").Client }>(`/api/clients/${encodeURIComponent(id)}`, {
       method: "PATCH", body: JSON.stringify(patch)
     })).client,
