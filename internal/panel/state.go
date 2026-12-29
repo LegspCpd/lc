@@ -211,7 +211,7 @@ func (s *Store) snapshot() State {
 // cloneClientRecord gives snapshots and persistence their own deadline value.
 // Callers can therefore never mutate the live record through a time pointer.
 func cloneClientRecord(rec ClientRecord) ClientRecord {
-	copyRec := *rec
+	copyRec := rec
 	if rec.ExpiresAt != nil {
 		expires := rec.ExpiresAt.UTC()
 		copyRec.ExpiresAt = &expires
