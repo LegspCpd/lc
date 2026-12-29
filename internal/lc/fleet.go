@@ -57,7 +57,8 @@ type fleetBackend struct {
 }
 
 type fleetNode struct {
-	backend fleetBackend
+	backend  fleetBackend
+	disabled bool
 
 	// probeMu prevents a recovering node from receiving a burst of duplicate
 	// handshakes. The waiter rechecks the cooldown after the first probe ends.
@@ -213,7 +214,7 @@ func newFleetWithBackends(cfg FleetConfig, backends []fleetBackend) (*Fleet, err
 		if !spec.Disabled && (backend.probe == nil || backend.handle == nil) {
 			return nil, fmt.Errorf("lc fleet: node %q is missing probe or handler", spec.Name)
 		}
-		nodes[i] = &fleetNode{backend: backend}
+		nodes[i] = &fleetNode{backend: backend, disabled: spec.Disabled}
 	}
 	return &Fleet{
 		cfg:      normalized,
@@ -299,7 +300,7 @@ func (f *Fleet) selectBackend() (fleetBackend, bool) {
 }
 
 func (f *Fleet) tryProbe(node *fleetNode) bool {
-	if node.backend.probe == nil {
+	if node.disabled || node.backend.probe == nil {
 		return false
 	}
 	node.probeMu.Lock()
@@ -335,7 +336,7 @@ func (f *Fleet) Status() []FleetNodeStatus {
 		node.mu.Lock()
 		out[i] = FleetNodeStatus{
 			Name:          node.backend.name,
-			Disabled:      f.cfg.Nodes[i].Disabled,
+			Disabled:      node.disabled,
 			Cooling:       now.Before(node.coolUntil),
 			CooldownUntil: node.coolUntil,
 			Failures:      node.failures,

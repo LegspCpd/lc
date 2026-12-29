@@ -333,7 +333,9 @@ func TestFleetHandleAndClose(t *testing.T) {
 }
 
 func TestNewFleetReportsMissingChildConfig(t *testing.T) {
-	cfg := fleetTestConfig(fleetStrategyPriority, fleetNodeConfig(filepath.Join(t.TempDir(), "missing.json")))
+	cfg := fleetTestConfig(fleetStrategyPriority, FleetNodeConfig{
+		Name: "missing", ConfigFile: filepath.Join(t.TempDir(), "missing.json"),
+	})
 	if _, err := NewFleet(cfg); err == nil || !strings.Contains(err.Error(), "load node") {
 		t.Fatalf("missing child error = %v", err)
 	}
