@@ -396,8 +396,8 @@ ssh -N -L 2096:127.0.0.1:2096 user@relay.example.com
 的非空目录，避免升级或卸载误删其他数据。
 
 **服务管理。** 安装器优先用本会话可访问的 `systemctl --user`；它只启用用户级单元，
-进程仍然以调用者 UID 运行，并设置 `NoNewPrivileges`、禁止提权文件、只读系统路径、
-只读系统文件与仅数据目录可写等防护。用户级 systemd 可以在登录时拉起服务；
+进程仍然以调用者 UID 运行，并设置 `NoNewPrivileges`、禁止提权文件、只读系统路径
+与仅数据目录可写等防护。用户级 systemd 可以在登录时拉起服务；
 开机无人登录也启动需要管理员单独开启 [systemd lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER)，安装器不会代为执行
 `sudo`。若当前 shell 没有可用的用户 systemd/D-Bus，安装器自动降级到普通后台
 进程并记录 `STATE_DIR/lcd.log`；此模式不会在崩溃或重启后自动拉起，需要在登录后

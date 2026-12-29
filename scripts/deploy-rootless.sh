@@ -337,10 +337,13 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-# Do not add an explicit CapabilityBoundingSet= here. On a non-root systemd
-# --user manager that attempts PR_CAPBSET_DROP and can fail before exec with
-# status=218/CAPABILITIES. The invoking user starts without elevated caps;
-# NoNewPrivileges and RestrictSUIDSGID prevent gaining them through exec.
+# Non-root systemd --user managers may inherit an empty bounding-set policy.
+# When a sandbox option is active they try to enforce it with
+# PR_CAPBSET_DROP, which an unprivileged manager can reject with
+# status=218/CAPABILITIES before exec. ~ resets the *bounding mask* to the
+# full set without granting capabilities: the caller's effective/permitted
+# sets stay empty, and NoNewPrivileges/RestrictSUIDSGID prevent gaining any.
+CapabilityBoundingSet=~
 ReadWritePaths=${DATA_DIR}
 
 [Install]
