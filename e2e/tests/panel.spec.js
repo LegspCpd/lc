@@ -267,17 +267,32 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(dialog.getByRole("heading", { name: "Access limits" })).toBeVisible();
   await expect(dialog.getByLabel("Concurrent session limit", { exact: true })).toHaveValue("");
   await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("");
+  const quotaInput = dialog.getByLabel("Payload quota (GiB)", { exact: true });
+  await expect(quotaInput).toHaveValue("");
+  await expect(dialog.locator(".access-quota-state")).toHaveText("No quota configured");
+  await expect(laptop.locator(".quota-line")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Apply access limits", exact: true })).toBeDisabled();
   await dialog.getByLabel("Concurrent session limit", { exact: true }).fill("65");
   await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Enter a whole number from 0 to 64, or leave blank for unlimited.");
   await dialog.getByLabel("Concurrent session limit", { exact: true }).fill("2");
   await dialog.getByLabel("Access expires", { exact: true }).fill("2035-01-02T03:04");
+  // Validate decimal precision and the UI ceiling before accepting a real
+  // quota. 0.0001 GiB = 107374 bytes, comfortably above the 64 KiB echo below.
+  await quotaInput.fill("0.0000001");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Enter a GiB amount from 0 to 1,048,576 with up to six decimal places, or leave it blank for unlimited.");
+  await quotaInput.fill("1048577");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Enter a GiB amount from 0 to 1,048,576 with up to six decimal places, or leave it blank for unlimited.");
+  await quotaInput.fill("0.000100");
   await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
   await expect(laptop.locator(".expiry-note")).toContainText("Until");
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
+  await expect(laptop.locator(".quota-meter")).toHaveAttribute("aria-valuenow", "0");
+  await expect(laptop.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "0 B / 104.9 KB");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
@@ -288,6 +303,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Concurrent session limit", { exact: true })).toHaveValue("2");
   await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("2035-01-02T03:04");
+  await expect(dialog.getByLabel("Payload quota (GiB)", { exact: true })).toHaveValue("0.0001");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   // Pause and resume are applied by the browser without a reload.
@@ -314,6 +330,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   // Rotation issues new credentials without discarding or resetting access policy.
   await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
+  await expect(laptop.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "0 B / 104.9 KB");
 
   // A past expiry is accepted immediately: the enabled identity becomes Expired.
   // Clearing the date and limit restores unlimited, non-expiring access.
@@ -490,6 +507,64 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     await expect(clientOverhead).toHaveCount(2);
     await expect(clientOverhead.nth(0)).not.toHaveText("0 B");
     await expect(clientOverhead.nth(1)).not.toHaveText("0 B");
+
+    // The stopped client is offline and its quota counter has been flushed
+    // durably. Only payload actually delivered in both directions is metered.
+    await expect.poll(async () => page.evaluate(async () => {
+      const response = await fetch("/api/clients");
+      if (!response.ok) return `HTTP ${response.status}`;
+      const { clients } = await response.json();
+      const client = clients.find(item => item.name === "E2E laptop");
+      return client ? `${client.online}:${client.traffic_used_bytes}:${client.traffic_quota_bytes}` : "missing";
+    }), { timeout: 30_000, message: "durable quota usage was not reported after the client stopped" }).toBe("0:65536:107374");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
+    await expect(measuredRow.locator(".quota-line")).toHaveClass("quota-line");
+    await expect(measuredRow.locator(".quota-caption")).toContainText("64 KB / 104.9 KB");
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuenow", "61");
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "64 KB / 104.9 KB");
+
+    // Lowering the budget below already-delivered traffic marks the identity
+    // exhausted immediately, without touching lifetime transport telemetry.
+    await measuredRow.getByRole("button", { name: "Access settings — E2E laptop" }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: "Access limits" })).toBeVisible();
+    expect(await dialog.getByLabel("Payload quota (GiB)", { exact: true }).inputValue()).toBe("0.0001");
+    expect(await dialog.locator(".access-quota-state").textContent()).toBe("40.9 KB remaining");
+    expect(await dialog.getByRole("button", { name: "Reset usage", exact: true }).isEnabled()).toBe(true);
+    await dialog.getByLabel("Payload quota (GiB)", { exact: true }).fill("0.000050");
+    await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(measuredRow.locator(".quota-line")).toHaveClass("quota-line exhausted");
+    await expect(measuredRow.locator(".quota-caption")).toContainText("64 KB / 52.4 KB");
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuenow", "100");
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "64 KB / 52.4 KB");
+
+    // Reload proves both the lower ceiling and exhausted state came back from
+    // persistent state, not merely from the dialog's optimistic UI state.
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
+    await expect(measuredRow.locator(".quota-line")).toHaveClass("quota-line exhausted");
+    await measuredRow.getByRole("button", { name: "Access settings — E2E laptop" }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("Payload quota (GiB)", { exact: true })).toHaveValue("0.00005");
+    expect(await dialog.locator(".access-quota-state").textContent()).toBe("11.6 KB over quota");
+    await dialog.getByRole("button", { name: "Reset usage", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(measuredRow.locator(".quota-line")).toHaveClass("quota-line");
+    await expect(measuredRow.locator(".quota-caption")).toContainText("0 B / 52.4 KB");
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuenow", "0");
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "0 B / 52.4 KB");
+    await expect(measuredRow.locator(".traffic-cell b")).toHaveText(["32 KB", "32 KB"]);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
+    await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "0 B / 52.4 KB");
+    await expect(measuredRow.locator(".quota-line")).toHaveClass("quota-line");
+    await expect(measuredRow.locator(".traffic-cell b")).toHaveText(["32 KB", "32 KB"]);
     await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Overview", exact: true }).click();
     await expect(page.locator("section.traffic-ledger")).toBeVisible();
   } finally {
