@@ -169,6 +169,44 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.13.0（发布后冒烟发现匿名 API 403；由 v2.13.1 补丁修复）
+
+- 带说明的标签对象为 `9eab390490016b4dcab328255d524ea25a0ccb8d`，指向提交
+  `f87238ad6ad77e8f1e43a2f83f0d9700269d0dc2`。[v2.13.0](https://github.com/LegspCpd/lc/releases/tag/v2.13.0)
+  于 `2026-12-29T22:04:50Z`（Asia/Shanghai 为 2026-12-30 06:04:50）公开，非
+  draft、非 prerelease；36 个资产均为 `uploaded`。它先在成功的主分支验收后
+  打标签，不能把“资产已发布”写成“整条标签验收全绿”。
+- 该提交在主分支的 [Test 52622328314](https://github.com/LegspCpd/lc/actions/runs/52622328314)
+  3/3、[Build 52622328285](https://github.com/LegspCpd/lc/actions/runs/52622328285)
+  18/18、[Acceptance 52622525052](https://github.com/LegspCpd/lc/actions/runs/52622525052)
+  的暂存、默认安装与 rootless 两档真实 Chromium 都成功；三个发布相关作业因
+  push `main` 按设计跳过。
+- 标签的 [Test 52623011599](https://github.com/LegspCpd/lc/actions/runs/52623011599)
+  3/3、[Build 52623011579](https://github.com/LegspCpd/lc/actions/runs/52623011579)
+  18/18 成功。[Acceptance and Release 52623224791](https://github.com/LegspCpd/lc/actions/runs/52623224791)
+  **最终结论为 failure**：attempt 1 与仅重跑失败作业后的 attempt 2 中，暂存、
+  默认与 rootless 浏览器、发布和 rootless 公开下载冒烟均成功，唯有默认档位的
+  `Download published Linux release and smoke-test install` 两次失败。两档浏览器
+  都覆盖了实验 QUIC 包信封控件、保存刷新、关闭/更换密钥语义及既有回环回归；
+  本次标签的失败不在浏览器阶段，也没有出现摘要不符或替换回滚。
+- 公开 `v2.13.0` 安装、systemd 健康、幂等重部署和清理已完成，随后新安装的
+  `v2.13.0` 执行自更新复验时报
+  `lc: error: query release metadata: HTTP 403`。失败点在读取公开 Release 元数据，
+  尚未进入资产摘要校验或二进制替换。`v2.13.0` 的更新器只发出匿名元数据请求，
+  不会使用环境中已有的 `GH_TOKEN`；共享 runner 出口的匿名 GitHub API 可能限流
+  或拒绝访问，因此不能把该现象写成下载文件被篡改，也不能把已有令牌当成旧版
+  已经支持的功能。原始失败可在该运行 attempt 1 与 attempt 2 的默认档位作业
+  日志中复核。
+- `v2.13.0` 是已公开且不可变的历史版本，撤回或覆盖标签会破坏可追溯性，所以
+  保留该版本及其真实失败记录。[v2.13.1](RELEASE_v2.13.1.md) 是同一 QUIC 包信封
+  能力的自更新可用性补丁：默认官方元数据请求可选择使用调用者提供的环境令牌，
+  并且不把令牌发往归档/摘要下载。它必须走独立标签的测试、发布后公开下载与
+  两档冒烟后，才可作为修复完成的证据。
+- 证据边界：该标签的真实运行仍只在 Ubuntu 24.04 amd64 runner；其余 Linux 目标
+  与 Android 四 ABI 只编译、归档与静态校验。包信封是默认关闭的实验层，非
+  Hysteria2/sing-box 原生实现，没有独立安全审计、性能或抗审查保证；不表示
+  [LC_VNEXT.md](LC_VNEXT.md) 中其他未实现能力已经交付。
+
 ### v2.12.0
 
 - 带说明的标签对象为 `334a31cf311e5e6adfa6c21d1d69375190d596aa`，指向提交

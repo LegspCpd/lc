@@ -161,7 +161,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.13.0 发布说明](docs/RELEASE_v2.13.0.md)。
+> 与限制见 [v2.13.1 发布说明](docs/RELEASE_v2.13.1.md)。
 
 ## 自动更新（v2.7.0）
 
@@ -186,6 +186,20 @@ lc update -version v2.10.0 -force
 # 安装器使用了非默认目录时，显式指定二进制所在目录
 lc update -bin-dir /opt/lc/bin
 ```
+
+GitHub 的公开 REST API 会按请求来源限流，共享 CI runner 或 NAT 出口可能返回
+HTTP 403/429。自 `v2.13.1` 起，查询默认官方 API 时，`lc update` 会按顺序读取
+`LC_UPDATE_TOKEN`、`GITHUB_TOKEN`、`GH_TOKEN` 中首个非空环境变量，将其作为
+`Authorization: Bearer` **只发送给 Release 元数据请求**；归档、摘要下载保持
+匿名，自定义 `-api-base` 不读取这些环境变量。令牌由调用者提供，`lc update`
+不存储或打印它，也不会自行读取令牌文件。
+
+例如在已经设置 `GH_TOKEN` 的受管环境可继续执行 `lc update -check` 或
+`lc update`；也可为本次命令显式提供权限最小、短期有效的 `LC_UPDATE_TOKEN`。
+系统级安装若要经 `sudo` 更新，令牌必须按本机 sudoers 的环境保留策略传入
+更新进程；不要把令牌拼到命令行或提交到仓库。普通用户安装无需 `sudo`。无效、
+过期或仍被限流的请求会在下载和替换之前失败；这一可选认证不保证公共下载的
+可用性，也没有改变摘要校验、逐文件替换或回滚边界。
 
 更新流程与约束：
 
@@ -217,7 +231,9 @@ lc update -bin-dir /opt/lc/bin
 
 自动测试在 `internal/selfupdate` 的本地 HTTP 回环测试服务上验证版本比较、
 只检查不落盘、摘要篡改拒绝、候选失败不改动、正常替换与权限保留，以及第二个
-文件替换失败后的双文件回滚。真实公开 Release 的安装证书、下载与更新行为只在
+文件替换失败后的双文件回滚；`v2.13.1` 还验证可选凭据只进入元数据请求、
+不会进入归档/摘要下载、HTTP 403 指引不回显令牌，以及 CLI 的环境变量优先级
+和自定义 API 不继承环境凭据。真实公开 Release 的安装证书、下载与更新行为只在
 GitHub Actions 的一次性 Linux amd64 runner 上验收；Android 只交叉编译和静态
 校验，未在设备上执行更新。
 
