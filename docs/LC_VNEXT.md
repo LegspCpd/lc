@@ -74,6 +74,23 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 
 ## 4. 本次增量实际验收记录
 
+- 多节点入口的最终代码提交 `d6889a7` 已在 GitHub 托管 runner 上通过：
+  [Test 52576598858](https://github.com/LegspCpd/lc/actions/runs/52576598858)
+  的 Dashboard、Linux amd64 的 Vet/单元与环回集成测试、Race detector 及格式/
+  shell 检查成功；[Build 52576598915](https://github.com/LegspCpd/lc/actions/runs/52576598915)
+  的 18 个构建 job 成功；[Acceptance and Release 52576823054](https://github.com/LegspCpd/lc/actions/runs/52576823054)
+  的测试产物核验、默认安装真实 Chromium 验收、普通用户 rootless 安装真实
+  Chromium 验收均成功。该次是 `main` 推送验证，不是版本标签发布，三个发布/
+  下载公开 Release 的 job 按设计跳过。
+- 多节点实现提交 `2946105` 的首轮测试实际失败：禁用节点仍可能被旧测试后端
+  计为失败，及缺失子配置测试把文件名当作过长节点名。`18f467e` 让调度显式
+  遵守 `disabled`（不依赖后端钩子是否为空），并给缺失配置测试明确的合法节点名；
+  修复提交的 [Test 52575735952](https://github.com/LegspCpd/lc/actions/runs/52575735952)
+  与 [Acceptance 52576091137](https://github.com/LegspCpd/lc/actions/runs/52576091137)
+  随后通过。最终代码 `d6889a7` 还增加了真实环回集成测试：经公开的 `fleet`
+  SOCKS5 监听入口尝试死端口节点并回退到健康节点，验证 TCP echo 回显与冷却
+  状态；该测试在托管 Linux 的普通与竞态检测中均通过。它只验证本机环回故障
+  转移，不等于真实公网、跨地区或断网恢复测试。
 - 提交 `43427a3` 的 [Test 工作流运行 52573667294](https://github.com/LegspCpd/lc/actions/runs/52573667294)
   已通过：Dashboard typecheck + Vite、Linux amd64 全量测试、竞态/格式检查均成功。
   `internal/lc` 单元与环回集成测试通过，其中包含新的档位边界、认证开头/空闲
@@ -83,7 +100,7 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 - 首轮 `f7a3cbb` 的测试失败暴露了旧测试期待 legacy 规范值为空字符串；修复后
   显式/省略 legacy 都保持原空规范值，browser 仍为显式非空值。没有通过改旧测试
   期望来掩盖不兼容。
-- 本次**没有**打正式版本标签或声称上线：未实现的大项仍见第 2 节，验证仅限
+- 本轮**没有**打正式版本标签或声称上线：未实现的大项仍见第 2 节，验证仅限
   GitHub 托管的 Linux/静态 Android 交叉编译与环回测试，不含真机、真实网络、
   第三方审计或生产质量验证。部署时请把当前 `main` 当实验增量；正式公开版仍为
   `v2.10.0`。
