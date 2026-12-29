@@ -20,7 +20,7 @@
 | 空闲 CHAFF 默认增强 | 已实现（新模板） | 建议的两端均 `browser` 时 `idle_cover_ms=1800`，每次 1..3 条、载荷 16..2048 字节；旧配置仍 `legacy`，不自动发送 CHAFF。 |
 | AnyTLS 风格开头填充 | 已实现思路，不兼容 AnyTLS | 首真实帧前 1..3 条随机长度认证 CHAFF；未实现 AnyTLS 协议，也不拟合其精确长度。 |
 | 多节点本地入口 | 实验性基础实现（CLI） | `lc fleet` 在一个 SOCKS5 端口后配置独立客户端；`priority` / `round-robin`，获取 LC 会话失败后冷却并尝试其他启用节点。仅影响新连接，不迁移已有连接，不主动测网站/DNS/延迟，详见 [FLEET.md](FLEET.md)。 |
-| 面板到期与并发会话上限 | 已实现（`main`，非正式发布） | “客户端 → 访问设置”与 `PATCH /api/clients/{id}` 可保存可选到期时间及每客户端已认证 LC-1 会话上限（`max_devices` 为接口字段名，不是物理设备数）；到期或降低上限会主动撤销已准入会话，详见 [DASHBOARD.md](DASHBOARD.md#到期与并发会话上限)。仅 `lcd` 面板管理的接入执行，客户端 bundle/线协议不变；不等于限速、流量配额或设备指纹。 |
+| 面板到期与并发会话上限 | 已实现（`main`，非正式发布，`01cd363` 托管验证） | “客户端 → 访问设置”与 `PATCH /api/clients/{id}` 可保存可选到期时间及每客户端已认证 LC-1 会话上限（`max_devices` 为接口字段名，不是物理设备数）；到期或降低上限会主动撤销已准入会话，详见 [DASHBOARD.md](DASHBOARD.md#到期与并发会话上限)。仅 `lcd` 面板管理的接入执行，客户端 bundle/线协议不变；不等于限速、流量配额或设备指纹。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
 | LC-REALITY 证书借用、透明回落、spiderX | 未实现 | 当前是普通真实证书 TLS + 可选 cover upstream；不能把名称或本增量当作 REALITY 已交付。 |
@@ -75,7 +75,32 @@
 WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试的真实结果前，
 本文件只声明设计意图和已落盘代码，不声明已发布或全绿。
 
-## 4. 本次增量实际验收记录
+## 4. 实际验收记录（按时间倒序）
+
+- 访问策略增量的最终代码 `01cd363` 已在 GitHub 托管 runner 上通过：
+  [Test 52584459719](https://github.com/LegspCpd/lc/actions/runs/52584459719)
+  的 Dashboard typecheck/构建、Linux amd64 全量测试、竞态检测及格式/shell/
+  浏览器脚本语法检查成功（`internal/lc`、`internal/notify`、`internal/panel`、
+  `internal/selfupdate` 均通过，记录层 benchmark smoke 通过，竞态检测无失败）；
+  [Build 52584459622](https://github.com/LegspCpd/lc/actions/runs/52584459622)
+  的仪表盘和 17 个 Linux/Android 目标构建全部成功；
+  [Acceptance and Release 52584680300](https://github.com/LegspCpd/lc/actions/runs/52584680300)
+  的 24 个可执行检查全部成功，3 个仅标签发布/公开产物复验 job 按设计跳过。
+  默认安装与普通用户 rootless 安装分别在真实 Chromium/Playwright 中各通过
+  1 个完整场景（14.0 秒 / 15.9 秒），覆盖首次管理员设置、会话刷新、创建并
+  下载真实 Ed25519 身份包、访问设置表单校验、保存并发上限 `2` 与到期时间
+  `2035-01-02T03:04`、真实刷新后重新进入客户端页仍保持策略、暂停/恢复、
+  下载 bundle、轮换公钥与私钥材料且保留访问策略、下载新 bundle、设置已过去
+  的到期时间后立即显示 `Expired`、清空日期和上限后恢复 `Unlimited` /
+  `No expiry`，以及原有的第二身份搜索、筛选、撤销、传输配置、通知与清理
+  断言。随后两档安装均完成卸载/清理。此提交只验证 `main` 增量，没有打正式
+  标签或发布新版本，正式公开版仍为 `v2.10.0`。
+- 访问策略的托管验证也实际失败并修正过：脚本测试一开始仍假设旧的无限制
+  响应，`d476604` 使脚本随服务端状态对账；首个浏览器运行在完整刷新并重新
+  进入客户端页的导航处失败，因为刷新默认回到 Overview，而测试继续查找
+  Clients 行。[首个失败验收](https://github.com/LegspCpd/lc/actions/runs/52583799756)
+  的两档浏览器均失败、发布 job 随依赖跳过；`01cd363` 在刷新后先等待 Overview
+  并点击 Primary 导航的 Clients，再验证已保存的策略。没有把失败描述为通过。
 
 - 多节点入口的最终代码提交 `d6889a7` 已在 GitHub 托管 runner 上通过：
   [Test 52576598858](https://github.com/LegspCpd/lc/actions/runs/52576598858)
