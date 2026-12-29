@@ -30,6 +30,8 @@ function fileNameFor(id: string): string {
 
 const MAX_SESSION_LIMIT = 64;
 const BYTES_PER_GIB = 1073741824;
+const BYTES_PER_MIB = 1048576n;
+const MAX_RATE_BYTES_PER_SEC = 1099511627776n;
 
 function parseQuotaGiB(raw: string): number | null {
   const text = raw.trim();
@@ -46,6 +48,28 @@ function quotaInputFromBytes(bytes: number): string {
   if (!(bytes > 0)) return "";
   let whole = Math.floor(bytes / BYTES_PER_GIB);
   let fraction = Math.round((bytes - whole * BYTES_PER_GIB) * 1000000 / BYTES_PER_GIB);
+  if (fraction >= 1000000) { whole += 1; fraction -= 1000000; }
+  if (fraction === 0) return whole === 0 ? "0.000001" : String(whole);
+  return `${whole}.${String(fraction).padStart(6, "0").replace(/0+$/, "")}`;
+}
+
+function parseRateMiB(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") return 0;
+  const match = /^(\d{1,7})(?:\.(\d{1,6}))?$/.exec(text);
+  if (!match) return null;
+  // The API stores exact bytes/s. Round only once, at the final byte, and
+  // keep the arithmetic in BigInt: one TiB/s is beyond safe float products.
+  const scaled = BigInt(match[1]) * 1000000n + BigInt((match[2] ?? "").padEnd(6, "0"));
+  const bytes = (scaled * BYTES_PER_MIB + 500000n) / 1000000n;
+  return bytes <= MAX_RATE_BYTES_PER_SEC ? Number(bytes) : null;
+}
+
+function rateInputFromBytes(bytes: number): string {
+  if (!(bytes > 0)) return "";
+  const unit = Number(BYTES_PER_MIB);
+  let whole = Math.floor(bytes / unit);
+  let fraction = Math.round((bytes - whole * unit) * 1000000 / unit);
   if (fraction >= 1000000) { whole += 1; fraction -= 1000000; }
   if (fraction === 0) return whole === 0 ? "0.000001" : String(whole);
   return `${whole}.${String(fraction).padStart(6, "0").replace(/0+$/, "")}`;
@@ -236,6 +260,7 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                 const quotaUsed = c.traffic_used_bytes ?? 0;
                 const quotaExhausted = c.traffic_quota_exhausted || (quota > 0 && quotaUsed >= quota);
                 const quotaPercent = quota > 0 ? Math.min(100, quotaUsed / quota * 100) : 0;
+                const rateCap = c.traffic_rate_bytes_per_sec ?? 0;
                 return (
                   <tr key={c.id} className={paused ? "row-paused" : expired ? "row-expired" : ""}>
                     <td data-label={t("colIdentity")}>
@@ -265,6 +290,9 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                         {quota > 0 && <div className={quotaExhausted ? "quota-line exhausted" : "quota-line"} title={t("accessQuotaHint")}>
                           <div className="quota-caption"><span>{t("clientQuotaLabel")}</span><b>{formatBytes(quotaUsed, locale)} / {formatBytes(quota, locale)}</b></div>
                           <div className="quota-meter" role="progressbar" aria-label={`${t("accessQuotaMeter")} — ${c.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(quotaPercent)} aria-valuetext={`${formatBytes(quotaUsed, locale)} / ${formatBytes(quota, locale)}`}><span style={{ width: `${quotaPercent}%` }} /></div>
+                        </div>}
+                        {rateCap > 0 && <div className="rate-line" title={t("clientRateHint")} aria-label={`${t("clientRateLabel")} ${formatBytes(rateCap, locale)}/s`}>
+                          <span className="rate-dot" /><span>{t("clientRateLabel")}</span><b>{formatBytes(rateCap, locale)}/s</b>
                         </div>}
                       </div>
                       <div className="traffic-when">{c.last_seen ? t("lastSeen", { time: formatClock(c.last_seen, locale) }) : t("neverConnected")}</div>
@@ -363,15 +391,17 @@ function AccessDialog({ client, locale, t, onUnauthorized, onClose, onSaved }: {
   const initialMax = client.max_devices === 0 ? "" : String(client.max_devices);
   const initialExpiry = toDateTimeInput(client.expires_at);
   const initialQuota = quotaInputFromBytes(client.traffic_quota_bytes ?? 0);
+  const initialRate = rateInputFromBytes(client.traffic_rate_bytes_per_sec ?? 0);
   const [maxInput, setMaxInput] = useState(initialMax);
   const [expiryInput, setExpiryInput] = useState(initialExpiry);
   const [quotaInput, setQuotaInput] = useState(initialQuota);
+  const [rateInput, setRateInput] = useState(initialRate);
   const [busy, setBusy] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState("");
   const title = "access-dialog-title";
   const locked = busy || resetting;
-  const dirty = maxInput.trim() !== initialMax || expiryInput !== initialExpiry || quotaInput.trim() !== initialQuota;
+  const dirty = maxInput.trim() !== initialMax || expiryInput !== initialExpiry || quotaInput.trim() !== initialQuota || rateInput.trim() !== initialRate;
   const stateClass = !client.enabled ? "paused" : client.expired ? "expired" : client.online > 0 ? "online" : "offline";
   const quota = client.traffic_quota_bytes ?? 0;
   const quotaUsed = client.traffic_used_bytes ?? 0;
@@ -390,6 +420,8 @@ function AccessDialog({ client, locale, t, onUnauthorized, onClose, onSaved }: {
     if (limit === null) { setError(t("accessInvalidLimit")); return; }
     const quotaBytes = parseQuotaGiB(quotaInput);
     if (quotaBytes === null) { setError(t("accessQuotaInvalid")); return; }
+    const rateBytes = parseRateMiB(rateInput);
+    if (rateBytes === null) { setError(t("accessRateInvalid")); return; }
     let expires: string | null | undefined;
     if (expiryInput !== initialExpiry) {
       if (expiryInput === "") expires = null;
@@ -404,6 +436,7 @@ function AccessDialog({ client, locale, t, onUnauthorized, onClose, onSaved }: {
     if (limit !== client.max_devices) patch.max_devices = limit;
     if (expires !== undefined) patch.expires_at = expires;
     if (quotaInput.trim() !== initialQuota) patch.traffic_quota_bytes = quotaBytes;
+    if (rateInput.trim() !== initialRate) patch.traffic_rate_bytes_per_sec = rateBytes;
     if (Object.keys(patch).length === 0) { onClose(); return; }
     setBusy(true); setError("");
     try { onSaved(await api.updateClient(client.id, patch)); }
@@ -447,6 +480,11 @@ function AccessDialog({ client, locale, t, onUnauthorized, onClose, onSaved }: {
           <label htmlFor="access-quota" className="field-label">{t("accessQuotaLabel")}</label>
           <input id="access-quota" className="text-input" inputMode="decimal" autoComplete="off" spellCheck={false} value={quotaInput} onChange={e => { setQuotaInput(e.target.value); setError(""); }} placeholder={t("accessQuotaPlaceholder")} disabled={locked} aria-describedby="access-quota-hint" />
           <p id="access-quota-hint" className="field-hint">{t("accessQuotaHint")}</p>
+        </div>
+        <div className="access-field">
+          <label htmlFor="access-rate" className="field-label">{t("accessRateLabel")}</label>
+          <input id="access-rate" className="text-input" inputMode="decimal" autoComplete="off" spellCheck={false} value={rateInput} onChange={e => { setRateInput(e.target.value); setError(""); }} placeholder={t("accessRatePlaceholder")} disabled={locked} aria-describedby="access-rate-hint" />
+          <p id="access-rate-hint" className="field-hint">{t("accessRateHint")}</p>
         </div>
         <div className="access-note">{t("accessPolicyNote")}</div>
         {error && <div className="form-error" role="alert">{error}</div>}

@@ -401,6 +401,10 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .quota-meter > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #56d9bb, #7fd4ff); transition: width .3s ease; }
 .quota-line.exhausted .quota-caption b, .access-quota.exhausted .access-quota-head b { color: #ff99a4; }
 .quota-line.exhausted .quota-meter > span, .access-quota.exhausted .quota-meter > span { background: #ff8b95; }
+.rate-line { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; padding: 2px 7px; border: 1px solid rgba(255, 211, 132, .16); border-radius: 6px; background: rgba(255, 211, 132, .055); color: #9f9e8d; font-size: 9.5px; line-height: 1.45; white-space: nowrap; }
+.rate-line b { color: #efd7a6; font-family: var(--mono); font-weight: 550; font-variant-numeric: tabular-nums; }
+.rate-dot { width: 4px; height: 4px; flex: none; border-radius: 50%; background: #e7c883; box-shadow: 0 0 6px rgba(255, 211, 132, .28); }
+.client-table tr.row-paused .rate-line { opacity: .62; }
 .session-count { font-family: var(--mono); font-size: 9.5px; color: var(--mint); background: rgba(114, 239, 194, .08); padding: 2px 5px; border-radius: 5px; }
 .traffic-stack { min-width: 0; }
 .traffic-cell, .traffic-overhead { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 10px; white-space: nowrap; }

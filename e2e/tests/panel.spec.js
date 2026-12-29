@@ -271,6 +271,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(quotaInput).toHaveValue("");
   await expect(dialog.locator(".access-quota-state")).toHaveText("No quota configured");
   await expect(laptop.locator(".quota-line")).toHaveCount(0);
+  await expect(laptop.locator(".rate-line")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Apply access limits", exact: true })).toBeDisabled();
   await dialog.getByLabel("Concurrent session limit", { exact: true }).fill("65");
   await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
@@ -286,6 +287,17 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Enter a GiB amount from 0 to 1,048,576 with up to six decimal places, or leave it blank for unlimited.");
   await quotaInput.fill("0.000100");
+  // Rate caps are independent of the quota. Reject precision and ceilings
+  // before accepting 0.015625 MiB/s = 16 KiB/s for the real paced echo below.
+  const rateInput = dialog.getByLabel("Payload rate cap (MiB/s)", { exact: true });
+  await expect(rateInput).toHaveValue("");
+  await rateInput.fill("0.0000001");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Enter a rate from 0 to 1,048,576 MiB/s with up to six decimal places, or leave it blank for unlimited.");
+  await rateInput.fill("1048577");
+  await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Enter a rate from 0 to 1,048,576 MiB/s with up to six decimal places, or leave it blank for unlimited.");
+  await rateInput.fill("0.015625");
   await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
@@ -293,17 +305,22 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
   await expect(laptop.locator(".quota-meter")).toHaveAttribute("aria-valuenow", "0");
   await expect(laptop.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "0 B / 104.9 KB");
+  await expect(laptop.locator(".rate-line")).toContainText("Rate cap");
+  await expect(laptop.locator(".rate-line")).toContainText("16 KB/s");
+  await expect(laptop.locator(".rate-line")).toHaveAttribute("aria-label", "Rate cap 16 KB/s");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
   await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
+  await expect(laptop.locator(".rate-line")).toContainText("16 KB/s");
   await laptop.getByRole("button", { name: "Access settings — E2E laptop" }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Concurrent session limit", { exact: true })).toHaveValue("2");
   await expect(dialog.getByLabel("Access expires", { exact: true })).toHaveValue("2035-01-02T03:04");
   await expect(dialog.getByLabel("Payload quota (GiB)", { exact: true })).toHaveValue("0.0001");
+  await expect(dialog.getByLabel("Payload rate cap (MiB/s)", { exact: true })).toHaveValue("0.015625");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   // Pause and resume are applied by the browser without a reload.
@@ -331,6 +348,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(laptop.locator(".limit-badge")).toHaveText("2 sessions");
   await expect(laptop.locator(".expiry-note")).toContainText("2035");
   await expect(laptop.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "0 B / 104.9 KB");
+  await expect(laptop.locator(".rate-line")).toContainText("16 KB/s");
 
   // A past expiry is accepted immediately: the enabled identity becomes Expired.
   // Clearing the date and limit restores unlimited, non-expiring access.
@@ -471,7 +489,13 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     await waitForProxy(proxyPort, child, readProcessLog);
     const payload = Buffer.alloc(32 * 1024 + 19);
     for (let index = 0; index < payload.length; index++) payload[index] = (index * 37 + 11) % 251;
+    const transferStarted = Date.now();
     await socksEcho(proxyPort, echo.port, payload, readProcessLog);
+    const pacedElapsedMs = Date.now() - transferStarted;
+    // 16 KiB/s with a 16 KiB bucket: the 64 KiB full-duplex echo must take at
+    // least three seconds once the initial bucket is spent. This measures the
+    // installed client and relay, not a browser-side countdown.
+    expect(pacedElapsedMs, "configured payload rate did not pace the real echo transfer").toBeGreaterThanOrEqual(2500);
     expect(child.exitCode, `installed lc client exited during traffic transfer: ${readProcessLog()}`).toBeNull();
     // A SOCKS connection ending does not end the multiplexed LC-1 carrier:
     // the installed client keeps it online for reuse. Stop the client before
@@ -542,8 +566,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
       if (!response.ok) return `HTTP ${response.status}`;
       const { clients } = await response.json();
       const client = clients.find(item => item.name === "E2E laptop");
-      return client ? `${client.online}:${client.traffic_used_bytes}:${client.traffic_quota_bytes}` : "missing";
-    }), { timeout: 30_000, message: "durable quota usage was not reported after the client stopped" }).toBe(`0:${payload.length * 2}:107374`);
+      return client ? `${client.online}:${client.traffic_used_bytes}:${client.traffic_quota_bytes}:${client.traffic_rate_bytes_per_sec}` : "missing";
+    }), { timeout: 30_000, message: "durable quota and rate policy were not reported after the client stopped" }).toBe(`0:${payload.length * 2}:107374:16384`);
     await page.reload();
     await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
     await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
@@ -559,15 +583,18 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Access limits" })).toBeVisible();
     expect(await dialog.getByLabel("Payload quota (GiB)", { exact: true }).inputValue()).toBe("0.0001");
+    expect(await dialog.getByLabel("Payload rate cap (MiB/s)", { exact: true }).inputValue()).toBe("0.015625");
     expect(await dialog.locator(".access-quota-state").textContent()).toBe("40.8 KB remaining");
     expect(await dialog.getByRole("button", { name: "Reset usage", exact: true }).isEnabled()).toBe(true);
     await dialog.getByLabel("Payload quota (GiB)", { exact: true }).fill("0.000050");
+    await dialog.getByLabel("Payload rate cap (MiB/s)", { exact: true }).fill("");
     await dialog.getByRole("button", { name: "Apply access limits", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(measuredRow.locator(".quota-line")).toHaveClass("quota-line exhausted");
     await expect(measuredRow.locator(".quota-caption")).toContainText("64 KB / 52.4 KB");
     await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuenow", "100");
     await expect(measuredRow.locator(".quota-meter")).toHaveAttribute("aria-valuetext", "64 KB / 52.4 KB");
+    await expect(measuredRow.locator(".rate-line")).toHaveCount(0);
 
     // Reload proves both the lower ceiling and exhausted state came back from
     // persistent state, not merely from the dialog's optimistic UI state.

@@ -27,6 +27,10 @@ const maxClientDevices = 64
 // budget (1 PiB). It remains exactly representable by the browser's Number.
 const maxClientTrafficQuotaBytes uint64 = 1 << 50
 
+// maxClientTrafficRateBytesPerSec bounds a configured aggregate payload rate
+// (1 TiB/s). Zero means unlimited. Values remain exactly representable in JS.
+const maxClientTrafficRateBytesPerSec uint64 = 1 << 40
+
 // ClientRecord is the durable portion of a client identity. The browser-facing
 // DTO deliberately omits PrivateKeySeed.
 type ClientRecord struct {
@@ -45,6 +49,10 @@ type ClientRecord struct {
 	// budget with checkpointed persistence, not an accounting or billing ledger.
 	TrafficQuotaBytes uint64 `json:"traffic_quota_bytes,omitempty"`
 	TrafficUsedBytes  uint64 `json:"traffic_used_bytes,omitempty"`
+	// TrafficRateBytesPerSec is an optional aggregate application-payload
+	// token-bucket rate shared by all sessions and transports of this identity.
+	// Zero is unlimited. It defaults off and does not alter the LC-1 protocol.
+	TrafficRateBytesPerSec uint64 `json:"traffic_rate_bytes_per_sec,omitempty"`
 }
 
 // NotificationSettings holds the administrator's outbound webhook choice.
@@ -404,6 +412,7 @@ func (s *Store) clientAccessLimits(id string) (clientAccessLimits, bool) {
 	limits := clientAccessLimits{
 		Enabled: rec.Enabled, MaxDevices: rec.MaxDevices,
 		TrafficQuotaBytes: rec.TrafficQuotaBytes, TrafficUsedBytes: rec.TrafficUsedBytes,
+		TrafficRateBytesPerSec: rec.TrafficRateBytesPerSec,
 	}
 	if rec.ExpiresAt != nil {
 		expires := rec.ExpiresAt.UTC()

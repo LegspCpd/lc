@@ -79,6 +79,7 @@ export interface Client {
   traffic_quota_bytes: number;
   traffic_used_bytes: number;
   traffic_quota_exhausted: boolean;
+  traffic_rate_bytes_per_sec: number;
   transport_traffic: TransportUsage[];
   last_seen?: string;
 }
@@ -89,6 +90,7 @@ export interface ClientUpdate {
   expires_at?: string | null;
   max_devices?: number;
   traffic_quota_bytes?: number;
+  traffic_rate_bytes_per_sec?: number;
 }
 
 export interface CreatedClient {

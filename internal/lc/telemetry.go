@@ -10,6 +10,11 @@ import (
 // transfer. It is an internal backpressure signal, not an LC-1 wire error.
 var ErrPayloadQuota = errors.New("payload quota exhausted")
 
+// ErrPayloadPacing reports that a paced write was interrupted or a pacer made
+// an invalid grant, usually because the session closed while its payload
+// writer was waiting. Like ErrPayloadQuota it never appears on the LC-1 wire.
+var ErrPayloadPacing = errors.New("payload pacing interrupted")
+
 // TransportUsage separates LC-1 stream bytes from the application payload
 // carried inside them. Record bytes include the authenticated handshake,
 // record framing and padding, control frames and cover traffic. Outer HTTP/2
@@ -46,6 +51,10 @@ type transportSession struct {
 	mode      string
 	carrier   *countingReadWriteCloser
 	onPayload func(string, uint64) bool
+	onPace    func(string, uint64, bool, <-chan struct{}) (uint64, error)
+	// done is the owning session's closed channel. It releases a paced writer
+	// even though that writer has not yet entered the underlying transport.
+	done      <-chan struct{}
 	payloadRx atomic.Uint64
 	payloadTx atomic.Uint64
 	finished  atomic.Bool
@@ -73,9 +82,42 @@ type payloadWriter struct {
 	dst     io.Writer
 	counter *atomic.Uint64
 	session *transportSession
+	// cancel is the owning stream's Done channel on relay data paths. A reset
+	// of one multiplexed stream must release its paced writer without closing
+	// unrelated streams on the same session.
+	cancel <-chan struct{}
 }
 
 func (w payloadWriter) Write(p []byte) (int, error) {
+	if w.session.onPace == nil {
+		return w.writeAccepted(p)
+	}
+	cancel := w.cancel
+	if cancel == nil {
+		cancel = w.session.done
+	}
+	written := 0
+	for written < len(p) {
+		grant, paceErr := w.session.onPace(w.session.clientID, uint64(len(p)-written), false, cancel)
+		if paceErr != nil {
+			return written, paceErr
+		}
+		if grant == 0 || grant > uint64(len(p)-written) {
+			return written, ErrPayloadPacing
+		}
+		n, err := w.writeAccepted(p[written : written+int(grant)])
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if n != int(grant) {
+			return written, io.ErrShortWrite
+		}
+	}
+	return written, nil
+}
+
+func (w payloadWriter) writeAccepted(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	if n > 0 {
 		if quotaErr := w.session.addPayload(w.counter, uint64(n)); quotaErr != nil && err == nil {
@@ -91,8 +133,8 @@ type payloadReader struct {
 
 func (r payloadReader) Read(p []byte) (int, error) { return r.src.Read(p) }
 
-func copyPayload(dst io.Writer, src io.Reader, session *transportSession, counter *atomic.Uint64) (int64, error) {
-	return io.Copy(payloadWriter{dst: dst, counter: counter, session: session}, payloadReader{src: src})
+func copyPayload(dst io.Writer, src io.Reader, session *transportSession, counter *atomic.Uint64, cancel <-chan struct{}) (int64, error) {
+	return io.Copy(payloadWriter{dst: dst, counter: counter, session: session, cancel: cancel}, payloadReader{src: src})
 }
 
 func usageOverhead(record, payload uint64) uint64 {

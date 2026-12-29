@@ -52,6 +52,20 @@ type PayloadObserver interface {
 	PayloadTransferred(clientID string, payloadBytes uint64) bool
 }
 
+// PayloadPacer is an optional extension implemented by a PayloadObserver that
+// shapes application payload before it is written. PacePayload may block; it
+// must return promptly when cancel closes. For an ordinary stream it may grant
+// a prefix of payloadBytes, and the caller will ask again for the remainder.
+// With whole set, only a grant of the full request is accepted; this is used
+// for an indivisible UDP datagram. A zero grant, a short whole grant or an
+// error stops the relay. Pacing is local backpressure only: it changes no wire
+// bytes or peer-advertised window. Overhead outside application payload is not
+// shaped. Implementations run on relay data paths, must be concurrency-safe,
+// and must not call back into the relay.
+type PayloadPacer interface {
+	PacePayload(clientID string, payloadBytes uint64, whole bool, cancel <-chan struct{}) (uint64, error)
+}
+
 // Server is an authenticated LC-1 relay exposed as an ordinary HTTPS origin.
 type Server struct {
 	mu             sync.RWMutex
@@ -458,6 +472,9 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 	if quota, ok := observer.(PayloadObserver); ok {
 		meter.onPayload = quota.PayloadTransferred
 	}
+	if pacer, ok := observer.(PayloadPacer); ok {
+		meter.onPace = pacer.PacePayload
+	}
 	defer s.finishTransport(meter)
 	if observer != nil {
 		observer.SessionOpened(conn.clientID)
@@ -466,6 +483,7 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 	hooks := sessionHooks{onOpen: s.handleOpen, onOpenUDP: s.handleOpenUDP}
 	sess := newSession(conn, false, hooks)
 	sess.telemetry = meter
+	meter.done = sess.Closed()
 	sess.start()
 	if revoked == nil {
 		<-sess.Closed()
@@ -568,6 +586,19 @@ func (s *Server) handleOpenUDP(st *Stream) {
 			if encErr != nil || len(source)+n > maxFramePayload {
 				continue
 			}
+			if meter := st.sess.telemetry; meter != nil && meter.onPace != nil {
+				granted, paceErr := meter.onPace(meter.clientID, uint64(n), true, st.Done())
+				if paceErr != nil || granted != uint64(n) {
+					select {
+					case <-st.Done():
+						// This association closed while its datagram was waiting.
+						// Do not disturb other streams sharing the session.
+					default:
+						_ = st.sess.Close()
+					}
+					return
+				}
+			}
 			payload := make([]byte, 0, len(source)+n)
 			payload = append(payload, source...)
 			payload = append(payload, buf[:n]...)
@@ -597,6 +628,19 @@ func (s *Server) handleOpenUDP(st *Stream) {
 			if resolveErr != nil {
 				continue
 			}
+			if meter := st.sess.telemetry; meter != nil && meter.onPace != nil {
+				datagram := uint64(len(payload) - used)
+				granted, paceErr := meter.onPace(meter.clientID, datagram, true, st.Done())
+				if paceErr != nil || granted != datagram {
+					select {
+					case <-st.Done():
+						return
+					default:
+						_ = st.sess.Close()
+					}
+					return
+				}
+			}
 			// Datagram boundaries are retained; a full send buffer may drop.
 			written, _ := udp.WriteToUDP(payload[used:], dst)
 			if written > 0 {
@@ -625,7 +669,7 @@ func relayTCP(conn net.Conn, st *Stream) {
 		defer wg.Done()
 		var err error
 		if meter := st.sess.telemetry; meter != nil {
-			_, err = copyPayload(st, conn, meter, &meter.payloadTx)
+			_, err = copyPayload(st, conn, meter, &meter.payloadTx, st.Done())
 		} else {
 			_, err = io.Copy(st, conn)
 		}
@@ -640,7 +684,7 @@ func relayTCP(conn net.Conn, st *Stream) {
 		defer wg.Done()
 		var err error
 		if meter := st.sess.telemetry; meter != nil {
-			_, err = copyPayload(conn, st, meter, &meter.payloadRx)
+			_, err = copyPayload(conn, st, meter, &meter.payloadRx, st.Done())
 		} else {
 			_, err = io.Copy(conn, st)
 		}

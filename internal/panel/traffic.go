@@ -44,6 +44,9 @@ type trafficTracker struct {
 	usage   map[string]uint64
 	flushed map[string]uint64
 	limits  map[string]clientAccessLimits
+	// rates holds one shared payload token bucket per shaped identity. The
+	// buckets own their locks; trafficTracker.mu only protects map access.
+	rates map[string]*payloadRateBucket
 	// persistMu serializes durable checkpoints and resets across identities.
 	// It is acquired before mu; the persistence callback never calls back into
 	// this tracker, and I/O happens without holding mu.
@@ -52,11 +55,12 @@ type trafficTracker struct {
 }
 
 type clientAccessLimits struct {
-	Enabled           bool
-	ExpiresAt         *time.Time
-	MaxDevices        int
-	TrafficQuotaBytes uint64
-	TrafficUsedBytes  uint64
+	Enabled                bool
+	ExpiresAt              *time.Time
+	MaxDevices             int
+	TrafficQuotaBytes      uint64
+	TrafficUsedBytes       uint64
+	TrafficRateBytesPerSec uint64
 }
 
 // clientAccessPolicy reads the durable policy on demand, so an administrative
@@ -71,6 +75,7 @@ func newTrafficTracker() *trafficTracker {
 		usage:    make(map[string]uint64),
 		flushed:  make(map[string]uint64),
 		limits:   make(map[string]clientAccessLimits),
+		rates:    make(map[string]*payloadRateBucket),
 		now:      time.Now,
 	}
 }
@@ -190,6 +195,7 @@ func (t *trafficTracker) AcquireSession(clientID string) (lc.SessionPermit, bool
 	}
 	used := t.ensureUsageLocked(clientID, limits.TrafficUsedBytes)
 	t.limits[clientID] = limits
+	t.syncRateLocked(clientID, limits.TrafficRateBytesPerSec)
 	if quotaExhausted(used, limits) {
 		return nil, false
 	}
@@ -238,6 +244,7 @@ func (t *trafficTracker) ApplyClientLimits(clientID string, limits clientAccessL
 	defer t.mu.Unlock()
 	used := t.ensureUsageLocked(clientID, limits.TrafficUsedBytes)
 	t.limits[clientID] = limits
+	t.syncRateLocked(clientID, limits.TrafficRateBytesPerSec)
 	active := t.sessions[clientID]
 	if len(active) == 0 {
 		return

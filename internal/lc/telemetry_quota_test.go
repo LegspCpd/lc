@@ -40,7 +40,7 @@ func TestCopyPayloadPropagatesQuotaAfterAcceptedChunk(t *testing.T) {
 	var counter atomic.Uint64
 	session := &transportSession{clientID: "metered", onPayload: func(_ string, _ uint64) bool { return false }}
 	var dst bytes.Buffer
-	copied, err := copyPayload(&dst, bytes.NewReader(bytes.Repeat([]byte{'z'}, 64)), session, &counter)
+	copied, err := copyPayload(&dst, bytes.NewReader(bytes.Repeat([]byte{'z'}, 64)), session, &counter, nil)
 	if copied != 64 || !errors.Is(err, ErrPayloadQuota) {
 		t.Fatalf("copyPayload = %d, %v; want delivered 64 and ErrPayloadQuota", copied, err)
 	}
