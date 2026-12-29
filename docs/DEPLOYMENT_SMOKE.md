@@ -69,7 +69,11 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
    `lc.service`；用户二进制/脚本存在，数据/状态目录为 0700、环境文件为 0600，
    配置是 `LC_PROFILE=rootless`、`:8443` 与 `127.0.0.1:2096`，版本精确匹配。
 2. 运行依赖用户 systemd 或背景模式：前者检查用户 unit 的 rootless ExecStart、
-   `NoNewPrivileges`、空 capabilities 与 active；后者检查 PID 属于当前普通用户、
+   `NoNewPrivileges`、`RestrictSUIDSGID`、`CapabilityBoundingSet=~` 与 active；
+   这里 `~` 只是把内核 bounding **掩码**恢复为全集，避免非特权 `systemd --user`
+   为收窄掩码调用 `PR_CAPBSET_DROP` 时失败；普通用户的 effective/permitted
+   capabilities 仍为空，unit 不申请任何能力，也不包含会触发内核能力收窄的
+   `ProtectKernelModules`。后者检查 PID 属于当前普通用户、
    进程名 `lcd`、日志含 `profile=rootless`，且没有用户 unit。两种分支都断言
    健康为 `status=ok, profile=rootless`、未登录概览 401、TCP 与 UDP 8443
    均有监听套接字，且 `lc-user logs` 可读。它不把 Playwright 安装所需的浏览器

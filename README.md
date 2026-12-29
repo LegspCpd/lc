@@ -119,7 +119,7 @@ lc update
 
 ```sh
 # 重装或回退到指定正式标签；这会校验、替换两个二进制
-lc update -version v2.9.0 -force
+lc update -version v2.10.0 -force
 
 # 安装器使用了非默认目录时，显式指定二进制所在目录
 lc update -bin-dir /opt/lc/bin
