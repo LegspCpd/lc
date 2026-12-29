@@ -239,45 +239,52 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientDTO struct {
-	ID               string              `json:"id"`
-	Name             string              `json:"name"`
-	PublicKey        string              `json:"public_key"`
-	Enabled          bool                `json:"enabled"`
-	CreatedAt        time.Time           `json:"created_at"`
-	ExpiresAt        *time.Time          `json:"expires_at,omitempty"`
-	MaxDevices       int                 `json:"max_devices"`
-	Expired          bool                `json:"expired"`
-	Online           int                 `json:"online"`
-	RxBytes          uint64              `json:"rx_bytes"`
-	TxBytes          uint64              `json:"tx_bytes"`
-	PayloadRxBytes   uint64              `json:"payload_rx_bytes"`
-	PayloadTxBytes   uint64              `json:"payload_tx_bytes"`
-	OverheadRxBytes  uint64              `json:"overhead_rx_bytes"`
-	OverheadTxBytes  uint64              `json:"overhead_tx_bytes"`
-	TransportTraffic []lc.TransportUsage `json:"transport_traffic"`
-	LastSeen         *time.Time          `json:"last_seen,omitempty"`
+	ID                    string              `json:"id"`
+	Name                  string              `json:"name"`
+	PublicKey             string              `json:"public_key"`
+	Enabled               bool                `json:"enabled"`
+	CreatedAt             time.Time           `json:"created_at"`
+	ExpiresAt             *time.Time          `json:"expires_at,omitempty"`
+	MaxDevices            int                 `json:"max_devices"`
+	Expired               bool                `json:"expired"`
+	Online                int                 `json:"online"`
+	RxBytes               uint64              `json:"rx_bytes"`
+	TxBytes               uint64              `json:"tx_bytes"`
+	PayloadRxBytes        uint64              `json:"payload_rx_bytes"`
+	PayloadTxBytes        uint64              `json:"payload_tx_bytes"`
+	OverheadRxBytes       uint64              `json:"overhead_rx_bytes"`
+	OverheadTxBytes       uint64              `json:"overhead_tx_bytes"`
+	TrafficQuotaBytes     uint64              `json:"traffic_quota_bytes"`
+	TrafficUsedBytes      uint64              `json:"traffic_used_bytes"`
+	TrafficQuotaExhausted bool                `json:"traffic_quota_exhausted"`
+	TransportTraffic      []lc.TransportUsage `json:"transport_traffic"`
+	LastSeen              *time.Time          `json:"last_seen,omitempty"`
 }
 
 func (a *App) dto(rec ClientRecord) clientDTO {
 	tv := a.traffic.ForClient(rec.ID)
 	transportTraffic := a.relay.ClientTransportUsage(rec.ID)
 	payloadRx, payloadTx, overheadRx, overheadTx := sumTransportUsage(transportTraffic)
+	payloadUsed := a.traffic.UsageForClient(rec.ID, rec.TrafficUsedBytes)
 	out := clientDTO{
-		ID:               rec.ID,
-		Name:             rec.Name,
-		PublicKey:        rec.PublicKey,
-		Enabled:          rec.Enabled,
-		CreatedAt:        rec.CreatedAt,
-		MaxDevices:       rec.MaxDevices,
-		Online:           tv.Online,
-		RxBytes:          tv.RxBytes,
-		TxBytes:          tv.TxBytes,
-		PayloadRxBytes:   payloadRx,
-		PayloadTxBytes:   payloadTx,
-		OverheadRxBytes:  overheadRx,
-		OverheadTxBytes:  overheadTx,
-		TransportTraffic: transportTraffic,
-		LastSeen:         tv.LastSeen,
+		ID:                    rec.ID,
+		Name:                  rec.Name,
+		PublicKey:             rec.PublicKey,
+		Enabled:               rec.Enabled,
+		CreatedAt:             rec.CreatedAt,
+		MaxDevices:            rec.MaxDevices,
+		Online:                tv.Online,
+		RxBytes:               tv.RxBytes,
+		TxBytes:               tv.TxBytes,
+		PayloadRxBytes:        payloadRx,
+		PayloadTxBytes:        payloadTx,
+		OverheadRxBytes:       overheadRx,
+		OverheadTxBytes:       overheadTx,
+		TrafficQuotaBytes:     rec.TrafficQuotaBytes,
+		TrafficUsedBytes:      payloadUsed,
+		TrafficQuotaExhausted: rec.TrafficQuotaBytes > 0 && payloadUsed >= rec.TrafficQuotaBytes,
+		TransportTraffic:      transportTraffic,
+		LastSeen:              tv.LastSeen,
 	}
 	if rec.ExpiresAt != nil {
 		expires := rec.ExpiresAt.UTC()
@@ -361,10 +368,11 @@ func (a *App) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateClientRequest struct {
-	Name       *string         `json:"name"`
-	Enabled    *bool           `json:"enabled"`
-	ExpiresAt  json.RawMessage `json:"expires_at"`
-	MaxDevices *int            `json:"max_devices"`
+	Name              *string         `json:"name"`
+	Enabled           *bool           `json:"enabled"`
+	ExpiresAt         json.RawMessage `json:"expires_at"`
+	MaxDevices        *int            `json:"max_devices"`
+	TrafficQuotaBytes *uint64         `json:"traffic_quota_bytes"`
 }
 
 func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +383,7 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expiryChanged := len(req.ExpiresAt) > 0
-	if req.Name == nil && req.Enabled == nil && !expiryChanged && req.MaxDevices == nil {
+	if req.Name == nil && req.Enabled == nil && !expiryChanged && req.MaxDevices == nil && req.TrafficQuotaBytes == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
@@ -410,6 +418,10 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("max_devices must be between 0 and %d", maxClientDevices))
 		return
 	}
+	if req.TrafficQuotaBytes != nil && *req.TrafficQuotaBytes > maxClientTrafficQuotaBytes {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("traffic_quota_bytes must be between 0 and %d", maxClientTrafficQuotaBytes))
+		return
+	}
 	var before ClientRecord
 	updated, err := a.store.updateClient(id, func(rec *ClientRecord) error {
 		before = cloneClientRecord(*rec)
@@ -430,6 +442,9 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		if req.MaxDevices != nil {
 			rec.MaxDevices = *req.MaxDevices
 		}
+		if req.TrafficQuotaBytes != nil {
+			rec.TrafficQuotaBytes = *req.TrafficQuotaBytes
+		}
 		return nil
 	})
 	if errors.Is(err, errNotFound) {
@@ -449,8 +464,11 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not apply client update")
 		return
 	}
-	if expiryChanged || req.MaxDevices != nil {
-		limits := clientAccessLimits{Enabled: updated.Enabled, MaxDevices: updated.MaxDevices}
+	if expiryChanged || req.MaxDevices != nil || req.TrafficQuotaBytes != nil {
+		limits := clientAccessLimits{
+			Enabled: updated.Enabled, MaxDevices: updated.MaxDevices,
+			TrafficQuotaBytes: updated.TrafficQuotaBytes, TrafficUsedBytes: updated.TrafficUsedBytes,
+		}
 		if updated.ExpiresAt != nil {
 			expires := updated.ExpiresAt.UTC()
 			limits.ExpiresAt = &expires
@@ -484,6 +502,12 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		}
 		changed += "max_devices"
 	}
+	if before.TrafficQuotaBytes != updated.TrafficQuotaBytes {
+		if changed != "" {
+			changed += ","
+		}
+		changed += "traffic_quota_bytes"
+	}
 	if changed != "" {
 		a.notify.Emit("client.updated", map[string]string{
 			"id": updated.ID, "name": updated.Name,
@@ -491,6 +515,38 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"client": a.dto(updated)})
+}
+
+// handleResetClientTraffic clears only the cumulative quota counter. It does
+// not rotate credentials, change the configured quota, or discard the relay's
+// lifetime telemetry. Offline-only reset avoids racing with active charges.
+func (a *App) handleResetClientTraffic(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := a.store.snapshot().Clients[id]; !ok {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	if err := a.traffic.ResetUsage(id); err != nil {
+		switch {
+		case errors.Is(err, errTrafficResetOnline):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, errTrafficResetPersist):
+			writeError(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "could not reset payload usage")
+		}
+		return
+	}
+	rec, ok := a.store.snapshot().Clients[id]
+	if !ok {
+		writeError(w, http.StatusNotFound, "client not found")
+		return
+	}
+	a.notify.Emit("client.updated", map[string]string{
+		"id": rec.ID, "name": rec.Name,
+		"enabled": fmt.Sprintf("%t", rec.Enabled), "changed": "traffic_quota_bytes",
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"client": a.dto(*rec)})
 }
 
 func (a *App) handleDeleteClient(w http.ResponseWriter, r *http.Request) {

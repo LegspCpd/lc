@@ -41,6 +41,17 @@ type SessionAccess interface {
 	ReleaseSession(permit SessionPermit)
 }
 
+// PayloadObserver is an optional extension for observers that enforce a
+// budget on application payload. It is called after each successful payload
+// write with that write's byte count. Returning false terminates the session.
+// The callback runs on relay data paths and must be concurrency-safe and must
+// not call back into the relay. It may synchronously checkpoint durable usage.
+// Bytes are actual payload delivered just before the refusal, not a billing
+// counter; outer carrier overhead, control bytes and failed writes are excluded.
+type PayloadObserver interface {
+	PayloadTransferred(clientID string, payloadBytes uint64) bool
+}
+
 // Server is an authenticated LC-1 relay exposed as an ordinary HTTPS origin.
 type Server struct {
 	mu             sync.RWMutex
@@ -435,6 +446,9 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 	// Finish the meter before releasing the admission permit so a rapid next
 	// session never overlaps this one in the live snapshot.
 	meter := s.beginTransport(mode, conn.clientID, records)
+	if quota, ok := observer.(PayloadObserver); ok {
+		meter.onPayload = quota.PayloadTransferred
+	}
 	defer s.finishTransport(meter)
 	if observer != nil {
 		observer.SessionOpened(conn.clientID)
@@ -552,7 +566,10 @@ func (s *Server) handleOpenUDP(st *Stream) {
 				return
 			}
 			if meter := st.sess.telemetry; meter != nil {
-				meter.payloadTx.Add(uint64(n))
+				if err := meter.addPayload(&meter.payloadTx, uint64(n)); err != nil {
+					_ = st.sess.Close()
+					return
+				}
 			}
 		}
 	}()
@@ -575,7 +592,10 @@ func (s *Server) handleOpenUDP(st *Stream) {
 			written, _ := udp.WriteToUDP(payload[used:], dst)
 			if written > 0 {
 				if meter := st.sess.telemetry; meter != nil {
-					meter.payloadRx.Add(uint64(written))
+					if err := meter.addPayload(&meter.payloadRx, uint64(written)); err != nil {
+						_ = st.sess.Close()
+						return
+					}
 				}
 			}
 		case <-st.Done():
@@ -596,7 +616,7 @@ func relayTCP(conn net.Conn, st *Stream) {
 		defer wg.Done()
 		var err error
 		if meter := st.sess.telemetry; meter != nil {
-			_, err = copyPayload(st, conn, &meter.payloadTx)
+			_, err = copyPayload(st, conn, meter, &meter.payloadTx)
 		} else {
 			_, err = io.Copy(st, conn)
 		}
@@ -611,7 +631,7 @@ func relayTCP(conn net.Conn, st *Stream) {
 		defer wg.Done()
 		var err error
 		if meter := st.sess.telemetry; meter != nil {
-			_, err = copyPayload(conn, st, &meter.payloadRx)
+			_, err = copyPayload(conn, st, meter, &meter.payloadRx)
 		} else {
 			_, err = io.Copy(conn, st)
 		}

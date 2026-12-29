@@ -73,6 +73,9 @@ export interface Client {
   payload_tx_bytes: number;
   overhead_rx_bytes: number;
   overhead_tx_bytes: number;
+  traffic_quota_bytes: number;
+  traffic_used_bytes: number;
+  traffic_quota_exhausted: boolean;
   transport_traffic: TransportUsage[];
   last_seen?: string;
 }
@@ -82,6 +85,7 @@ export interface ClientUpdate {
   enabled?: boolean;
   expires_at?: string | null;
   max_devices?: number;
+  traffic_quota_bytes?: number;
 }
 
 export interface CreatedClient {

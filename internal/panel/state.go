@@ -23,6 +23,10 @@ const stateVersion = 1
 // by the management API. Zero always means unlimited.
 const maxClientDevices = 64
 
+// maxClientTrafficQuotaBytes is the largest configurable cumulative payload
+// budget (1 PiB). It remains exactly representable by the browser's Number.
+const maxClientTrafficQuotaBytes uint64 = 1 << 50
+
 // ClientRecord is the durable portion of a client identity. The browser-facing
 // DTO deliberately omits PrivateKeySeed.
 type ClientRecord struct {
@@ -36,6 +40,11 @@ type ClientRecord struct {
 	// when zero-valued so existing state files remain unchanged until used.
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	MaxDevices int        `json:"max_devices,omitempty"`
+	// TrafficQuotaBytes and TrafficUsedBytes track actual application payload
+	// carried for this identity. Zero quota means unlimited. Usage is a soft
+	// budget with checkpointed persistence, not an accounting or billing ledger.
+	TrafficQuotaBytes uint64 `json:"traffic_quota_bytes,omitempty"`
+	TrafficUsedBytes  uint64 `json:"traffic_used_bytes,omitempty"`
 }
 
 // NotificationSettings holds the administrator's outbound webhook choice.
@@ -321,6 +330,17 @@ func (s *Store) updateClient(id string, mutate func(*ClientRecord) error) (Clien
 	return *rec, nil
 }
 
+// syncTrafficUsage persists an absolute payload counter snapshot. Only the
+// traffic tracker calls it. The regular update transaction rolls memory back
+// if the durable write fails, allowing a later checkpoint to retry the gap.
+func (s *Store) syncTrafficUsage(id string, used uint64) error {
+	_, err := s.updateClient(id, func(rec *ClientRecord) error {
+		rec.TrafficUsedBytes = used
+		return nil
+	})
+	return err
+}
+
 func (s *Store) removeClient(id string) (ClientRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -381,7 +401,10 @@ func (s *Store) clientAccessLimits(id string) (clientAccessLimits, bool) {
 	if !ok {
 		return clientAccessLimits{}, false
 	}
-	limits := clientAccessLimits{Enabled: rec.Enabled, MaxDevices: rec.MaxDevices}
+	limits := clientAccessLimits{
+		Enabled: rec.Enabled, MaxDevices: rec.MaxDevices,
+		TrafficQuotaBytes: rec.TrafficQuotaBytes, TrafficUsedBytes: rec.TrafficUsedBytes,
+	}
 	if rec.ExpiresAt != nil {
 		expires := rec.ExpiresAt.UTC()
 		limits.ExpiresAt = &expires

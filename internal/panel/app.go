@@ -49,6 +49,7 @@ func newApp(store *Store, relay *lc.Server, opts Options) *App {
 		opts:      opts,
 		startedAt: time.Now().UTC(),
 	}
+	a.traffic.setUsagePersister(a.store.syncTrafficUsage)
 	settings := store.snapshot().Notifications
 	a.notify.Configure(notify.Config{Enabled: settings.Enabled, URL: settings.URL})
 	a.traffic.setAccessPolicy(a.store.clientAccessLimits)
@@ -103,6 +104,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("PATCH /api/clients/{id}", a.auth(a.handleUpdateClient))
 	mux.HandleFunc("DELETE /api/clients/{id}", a.auth(a.handleDeleteClient))
 	mux.HandleFunc("POST /api/clients/{id}/rotate", a.auth(a.handleRotateClient))
+	mux.HandleFunc("POST /api/clients/{id}/reset-traffic", a.auth(a.handleResetClientTraffic))
 	mux.HandleFunc("GET /api/clients/{id}/bundle", a.auth(a.handleBundle))
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "endpoint not found")

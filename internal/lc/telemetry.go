@@ -1,9 +1,14 @@
 package lc
 
 import (
+	"errors"
 	"io"
 	"sync/atomic"
 )
+
+// ErrPayloadQuota stops a relay whose payload observer refuses further
+// transfer. It is an internal backpressure signal, not an LC-1 wire error.
+var ErrPayloadQuota = errors.New("payload quota exhausted")
 
 // TransportUsage separates LC-1 stream bytes from the application payload
 // carried inside them. Record bytes include the authenticated handshake,
@@ -40,9 +45,25 @@ type transportSession struct {
 	clientID  string
 	mode      string
 	carrier   *countingReadWriteCloser
+	onPayload func(string, uint64) bool
 	payloadRx atomic.Uint64
 	payloadTx atomic.Uint64
 	finished  atomic.Bool
+}
+
+// addPayload accounts for bytes actually delivered to the socket or LC stream.
+// The optional observer runs after the counter update so a snapshot can never
+// show the extra payload without its record overhead. A refusal revokes the
+// session; the last admitted Write may already have crossed the soft ceiling.
+func (ts *transportSession) addPayload(counter *atomic.Uint64, n uint64) error {
+	if n == 0 {
+		return nil
+	}
+	counter.Add(n)
+	if ts.onPayload != nil && !ts.onPayload(ts.clientID, n) {
+		return ErrPayloadQuota
+	}
+	return nil
 }
 
 // payloadWriter counts only bytes accepted by the LC stream. A separate
@@ -51,12 +72,15 @@ type transportSession struct {
 type payloadWriter struct {
 	dst     io.Writer
 	counter *atomic.Uint64
+	session *transportSession
 }
 
 func (w payloadWriter) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	if n > 0 {
-		w.counter.Add(uint64(n))
+		if quotaErr := w.session.addPayload(w.counter, uint64(n)); quotaErr != nil && err == nil {
+			err = quotaErr
+		}
 	}
 	return n, err
 }
@@ -67,8 +91,8 @@ type payloadReader struct {
 
 func (r payloadReader) Read(p []byte) (int, error) { return r.src.Read(p) }
 
-func copyPayload(dst io.Writer, src io.Reader, counter *atomic.Uint64) (int64, error) {
-	return io.Copy(payloadWriter{dst: dst, counter: counter}, payloadReader{src: src})
+func copyPayload(dst io.Writer, src io.Reader, session *transportSession, counter *atomic.Uint64) (int64, error) {
+	return io.Copy(payloadWriter{dst: dst, counter: counter, session: session}, payloadReader{src: src})
 }
 
 func usageOverhead(record, payload uint64) uint64 {

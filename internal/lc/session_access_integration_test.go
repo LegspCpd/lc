@@ -20,6 +20,9 @@ type scriptedAccess struct {
 	mu       sync.Mutex
 	enabled  bool
 	max      int
+	quota    uint64
+	used     uint64
+	refused  int
 	known    map[*scriptedPermit]string
 	active   map[*scriptedPermit]struct{}
 	acquired int
@@ -40,7 +43,11 @@ func (p *scriptedPermit) revoke()                  { p.once.Do(func() { close(p.
 
 type scriptedAccessSnapshot struct {
 	acquired, rejected, released, opened, closed, active int
+	used                                                 uint64
+	refused                                              int
 }
+
+var _ PayloadObserver = (*scriptedAccess)(nil)
 
 func newScriptedAccess(enabled bool, max int) *scriptedAccess {
 	return &scriptedAccess{enabled: enabled, max: max, known: make(map[*scriptedPermit]string), active: make(map[*scriptedPermit]struct{})}
@@ -49,7 +56,7 @@ func newScriptedAccess(enabled bool, max int) *scriptedAccess {
 func (a *scriptedAccess) AcquireSession(clientID string) (SessionPermit, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.enabled || (a.max > 0 && len(a.active) >= a.max) {
+	if !a.enabled || (a.max > 0 && len(a.active) >= a.max) || (a.quota > 0 && a.used >= a.quota) {
 		a.rejected++
 		return nil, false
 	}
@@ -109,7 +116,22 @@ func (a *scriptedAccess) snapshot() scriptedAccessSnapshot {
 	return scriptedAccessSnapshot{
 		acquired: a.acquired, rejected: a.rejected, released: a.released,
 		opened: a.opened, closed: a.closed, active: len(a.active),
+		used: a.used, refused: a.refused,
 	}
+}
+
+// PayloadTransferred gives the scripted controller an optional byte budget.
+// The write that reaches the ceiling has already been accepted by its socket;
+// the returned false stops further relay writes.
+func (a *scriptedAccess) PayloadTransferred(_ string, payloadBytes uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.used += payloadBytes
+	if a.quota > 0 && a.used >= a.quota {
+		a.refused++
+		return false
+	}
+	return true
 }
 
 func (a *scriptedAccess) waitFor(t *testing.T, description string, ready func(scriptedAccessSnapshot) bool) {
@@ -272,5 +294,76 @@ func TestRelayEnforcesSessionAccessAndRevokesTraffic(t *testing.T) {
 	_ = thirdClient.Close()
 	access.waitFor(t, "final teardown", func(s scriptedAccessSnapshot) bool {
 		return s.closed == 2 && s.released == 2 && s.active == 0
+	})
+}
+
+func TestRelayPayloadQuotaStopsSessionAndRejectsNewAdmission(t *testing.T) {
+	const quota = uint64(32 << 10)
+	access := newScriptedAccess(true, 0)
+	access.quota = quota
+	cfg := startGateIntegration(t, access)
+	echoAddr := startTCPEcho(t)
+	proxy, client := startGateClient(t, cfg)
+
+	conn, err := dialSOCKSConnect(proxy, echoAddr, 8*time.Second)
+	if err != nil {
+		t.Fatalf("dial admitted quota session: %v", err)
+	}
+	defer conn.Close()
+	assertEcho(t, conn, "seed")
+
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, conn)
+		readDone <- err
+	}()
+	writeDone := make(chan error, 1)
+	go func() {
+		chunk := bytes.Repeat([]byte{'q'}, 8<<10)
+		for i := 0; i < 128; i++ {
+			if err := conn.SetWriteDeadline(time.Now().Add(8 * time.Second)); err != nil {
+				writeDone <- err
+				return
+			}
+			if _, err := conn.Write(chunk); err != nil {
+				writeDone <- err
+				return
+			}
+		}
+		writeDone <- nil
+	}()
+
+	access.waitFor(t, "payload quota refusal", func(s scriptedAccessSnapshot) bool {
+		return s.refused > 0 && s.used >= quota
+	})
+	_ = conn.Close()
+	for name, done := range map[string]chan error{"writer": writeDone, "reader": readDone} {
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+			t.Fatalf("%s did not stop after quota enforcement", name)
+		}
+	}
+	state := access.snapshot()
+	if state.acquired != 1 || state.opened != 1 {
+		t.Fatalf("quota refusal unexpectedly admitted extra sessions: %+v", state)
+	}
+	if state.used < quota || state.used-quota > 256<<10 {
+		t.Fatalf("payload count %d is outside the soft budget %d plus bounded in-flight writes", state.used, quota)
+	}
+	_ = client.Close()
+	access.waitFor(t, "quota session teardown", func(s scriptedAccessSnapshot) bool {
+		return s.closed == 1 && s.released == 1 && s.active == 0
+	})
+
+	freshProxy, freshClient := startGateClient(t, cfg)
+	defer freshClient.Close()
+	denied, err := dialSOCKSConnect(freshProxy, echoAddr, 5*time.Second)
+	if err == nil {
+		_ = denied.Close()
+		t.Fatal("a new session was admitted after the client exceeded its payload quota")
+	}
+	access.waitFor(t, "quota admission rejection", func(s scriptedAccessSnapshot) bool {
+		return s.rejected >= 1 && s.acquired == 1
 	})
 }

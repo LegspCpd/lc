@@ -29,6 +29,28 @@ function fileNameFor(id: string): string {
 }
 
 const MAX_SESSION_LIMIT = 64;
+const BYTES_PER_GIB = 1073741824;
+const MAX_QUOTA_BYTES = 1125899906842624; // 1 PiB = 1,048,576 GiB
+
+function parseQuotaGiB(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") return 0;
+  const match = /^(\d{1,7})(?:\.(\d{1,6}))?$/.exec(text);
+  if (!match) return null;
+  // Integer arithmetic avoids floating-point rounding at a configured ceiling.
+  const scaled = BigInt(match[1]) * 1000000n + BigInt((match[2] ?? "").padEnd(6, "0"));
+  const bytes = (scaled * 1073741824n + 500000n) / 1000000n;
+  return bytes <= 1125899906842624n ? Number(bytes) : null;
+}
+
+function quotaInputFromBytes(bytes: number): string {
+  if (!(bytes > 0)) return "";
+  let whole = Math.floor(bytes / BYTES_PER_GIB);
+  let fraction = Math.round((bytes - whole * BYTES_PER_GIB) * 1000000 / BYTES_PER_GIB);
+  if (fraction >= 1000000) { whole += 1; fraction -= 1000000; }
+  if (fraction === 0) return whole === 0 ? "0.000001" : String(whole);
+  return `${whole}.${String(fraction).padStart(6, "0").replace(/0+$/, "")}`;
+}
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -211,6 +233,10 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                 const rowBusy = busyId === c.id;
                 const limitLabel = c.max_devices === 0 ? t("accessUnlimited") : c.max_devices === 1 ? t("accessOneSession") : t("accessSessionCount", { count: formatNumber(c.max_devices, locale) });
                 const expiryLabel = c.expires_at ? t(c.expired ? "accessExpiredAt" : "accessUntil", { time: formatDateTime(c.expires_at, locale) }) : t("accessNoExpiry");
+                const quota = c.traffic_quota_bytes ?? 0;
+                const quotaUsed = c.traffic_used_bytes ?? 0;
+                const quotaExhausted = c.traffic_quota_exhausted || (quota > 0 && quotaUsed >= quota);
+                const quotaPercent = quota > 0 ? Math.min(100, quotaUsed / quota * 100) : 0;
                 return (
                   <tr key={c.id} className={paused ? "row-paused" : expired ? "row-expired" : ""}>
                     <td data-label={t("colIdentity")}>
@@ -237,6 +263,10 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                           <span aria-label={`${t("trafficToClients")} ${formatBytes(c.overhead_tx_bytes ?? 0, locale)}`}><IconDownload size={11} /><b>{formatBytes(c.overhead_tx_bytes ?? 0, locale)}</b></span>
                           <span aria-label={`${t("trafficFromClients")} ${formatBytes(c.overhead_rx_bytes ?? 0, locale)}`}><IconUpload size={11} /><b>{formatBytes(c.overhead_rx_bytes ?? 0, locale)}</b></span>
                         </div>
+                        {quota > 0 && <div className={quotaExhausted ? "quota-line exhausted" : "quota-line"} title={t("accessQuotaHint")}>
+                          <div className="quota-caption"><span>{t("clientQuotaLabel")}</span><b>{formatBytes(quotaUsed, locale)} / {formatBytes(quota, locale)}</b></div>
+                          <div className="quota-meter" role="progressbar" aria-label={`${t("accessQuotaMeter")} — ${c.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(quotaPercent)} aria-valuetext={`${formatBytes(quotaUsed, locale)} / ${formatBytes(quota, locale)}`}><span style={{ width: `${quotaPercent}%` }} /></div>
+                        </div>}
                       </div>
                       <div className="traffic-when">{c.last_seen ? t("lastSeen", { time: formatClock(c.last_seen, locale) }) : t("neverConnected")}</div>
                     </td>
@@ -259,7 +289,7 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
       )}
       {dialog?.kind === "create" && <CreateDialog t={t} onClose={() => setDialog(null)} onCreated={onCreated} onUnauthorized={onUnauthorized} />}
       {dialog?.kind === "secret" && <SecretDialog data={dialog.data} rotated={dialog.rotated} locale={locale} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "access" && <AccessDialog client={dialog.client} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => { setClients(prev => prev ? prev.map(item => item.id === updated.id ? updated : item) : prev); setDialog(null); }} />}
+      {dialog?.kind === "access" && <AccessDialog client={dialog.client} locale={locale} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => { setClients(prev => prev ? prev.map(item => item.id === updated.id ? updated : item) : prev); setDialog(null); }} />}
       {dialog?.kind === "rotate" && <ConfirmDialog title={t("rotateTitle")} confirmLabel={t("rotateSubmit")} busyLabel={t("rotating")} cancelLabel={t("cancel")} busy={busyId === dialog.client.id} onClose={() => setDialog(null)} onConfirm={() => void confirmRotate(dialog.client)}>
         <p>{t("rotateDesc", { name: dialog.client.name })}</p><div className="confirm-detail">{t("rotateDetail")}</div>
       </ConfirmDialog>}
@@ -330,22 +360,37 @@ function ConfirmDialog({ title, children, confirmLabel, busyLabel, cancelLabel, 
   );
 }
 
-function AccessDialog({ client, t, onUnauthorized, onClose, onSaved }: { client: Client; t: T; onUnauthorized: () => void; onClose: () => void; onSaved: (client: Client) => void }) {
+function AccessDialog({ client, locale, t, onUnauthorized, onClose, onSaved }: { client: Client; locale: Locale; t: T; onUnauthorized: () => void; onClose: () => void; onSaved: (client: Client) => void }) {
   const initialMax = client.max_devices === 0 ? "" : String(client.max_devices);
   const initialExpiry = toDateTimeInput(client.expires_at);
+  const initialQuota = quotaInputFromBytes(client.traffic_quota_bytes ?? 0);
   const [maxInput, setMaxInput] = useState(initialMax);
   const [expiryInput, setExpiryInput] = useState(initialExpiry);
+  const [quotaInput, setQuotaInput] = useState(initialQuota);
   const [busy, setBusy] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState("");
   const title = "access-dialog-title";
-  const dirty = maxInput.trim() !== initialMax || expiryInput !== initialExpiry;
+  const locked = busy || resetting;
+  const dirty = maxInput.trim() !== initialMax || expiryInput !== initialExpiry || quotaInput.trim() !== initialQuota;
   const stateClass = !client.enabled ? "paused" : client.expired ? "expired" : client.online > 0 ? "online" : "offline";
+  const quota = client.traffic_quota_bytes ?? 0;
+  const quotaUsed = client.traffic_used_bytes ?? 0;
+  const quotaExhausted = client.traffic_quota_exhausted || (quota > 0 && quotaUsed >= quota);
+  const quotaPercent = quota > 0 ? Math.min(100, quotaUsed / quota * 100) : 0;
+  const remaining = Math.max(0, quota - quotaUsed);
+  const over = Math.max(0, quotaUsed - quota);
+  const quotaState = quota === 0 ? t("accessQuotaUnlimited") : quotaExhausted
+    ? (over > 0 ? t("accessQuotaOver", { amount: formatBytes(over, locale) }) : t("accessQuotaExhausted"))
+    : t("accessQuotaRemaining", { amount: formatBytes(remaining, locale) });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked) return;
     const limit = parseSessionLimit(maxInput);
     if (limit === null) { setError(t("accessInvalidLimit")); return; }
+    const quotaBytes = parseQuotaGiB(quotaInput);
+    if (quotaBytes === null) { setError(t("accessQuotaInvalid")); return; }
     let expires: string | null | undefined;
     if (expiryInput !== initialExpiry) {
       if (expiryInput === "") expires = null;
@@ -359,6 +404,7 @@ function AccessDialog({ client, t, onUnauthorized, onClose, onSaved }: { client:
     const patch: ClientUpdate = {};
     if (limit !== client.max_devices) patch.max_devices = limit;
     if (expires !== undefined) patch.expires_at = expires;
+    if (quotaInput.trim() !== initialQuota) patch.traffic_quota_bytes = quotaBytes;
     if (Object.keys(patch).length === 0) { onClose(); return; }
     setBusy(true); setError("");
     try { onSaved(await api.updateClient(client.id, patch)); }
@@ -368,26 +414,47 @@ function AccessDialog({ client, t, onUnauthorized, onClose, onSaved }: { client:
     } finally { setBusy(false); }
   }
 
+  async function resetUsage() {
+    if (locked || client.online > 0) return;
+    setResetting(true); setError("");
+    try { onSaved(await api.resetClientTraffic(client.id)); }
+    catch (err) {
+      if (err instanceof ApiError && err.status === 401) { onUnauthorized(); return; }
+      setError(t(err instanceof ApiError && err.status === 409 ? "accessQuotaResetOnline" : "accessQuotaResetFailed"));
+    } finally { setResetting(false); }
+  }
+
   return (
-    <Modal onClose={() => { if (!busy) onClose(); }} labelledBy={title}>
+    <Modal onClose={() => { if (!locked) onClose(); }} labelledBy={title}>
       <form className="access-form" onSubmit={submit} noValidate>
         <div className="modal-head"><div className="modal-icon"><IconTune size={21} /></div><div><h2 id={title}>{t("accessTitle")}</h2><p>{t("accessDesc", { name: client.name })}</p></div></div>
         <div className="access-current"><span className={`status-dot ${stateClass}`} /><span>{t("accessCurrent", { online: String(client.online) })}</span></div>
+        <div className={quotaExhausted ? "access-quota exhausted" : "access-quota"}>
+          <div className="access-quota-head"><span>{t("accessQuotaUsage")}</span><b>{formatBytes(quotaUsed, locale)}{quota > 0 ? ` / ${formatBytes(quota, locale)}` : ""}</b></div>
+          {quota > 0 && <div className="quota-meter" role="progressbar" aria-label={t("accessQuotaMeter")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(quotaPercent)} aria-valuetext={`${formatBytes(quotaUsed, locale)} / ${formatBytes(quota, locale)}`}><span style={{ width: `${quotaPercent}%` }} /></div>}
+          <p className="access-quota-state">{quotaState}</p>
+        </div>
         <div className="access-field">
           <label htmlFor="access-session-limit" className="field-label">{t("accessLimitLabel")}</label>
-          <input id="access-session-limit" className="text-input" inputMode="numeric" autoComplete="off" spellCheck={false} autoFocus value={maxInput} onChange={e => { setMaxInput(e.target.value); setError(""); }} placeholder={t("accessLimitPlaceholder")} disabled={busy} aria-describedby="access-limit-hint" />
+          <input id="access-session-limit" className="text-input" inputMode="numeric" autoComplete="off" spellCheck={false} autoFocus value={maxInput} onChange={e => { setMaxInput(e.target.value); setError(""); }} placeholder={t("accessLimitPlaceholder")} disabled={locked} aria-describedby="access-limit-hint" />
           <p id="access-limit-hint" className="field-hint">{t("accessLimitHint")}</p>
         </div>
         <div className="access-field">
           <label htmlFor="access-expiry" className="field-label">{t("accessExpiryLabel")}</label>
-          <input id="access-expiry" className="text-input" type="datetime-local" step={60} value={expiryInput} onChange={e => { setExpiryInput(e.target.value); setError(""); }} disabled={busy} aria-describedby="access-expiry-hint" />
+          <input id="access-expiry" className="text-input" type="datetime-local" step={60} value={expiryInput} onChange={e => { setExpiryInput(e.target.value); setError(""); }} disabled={locked} aria-describedby="access-expiry-hint" />
           <p id="access-expiry-hint" className="field-hint">{t("accessExpiryHint")}</p>
+        </div>
+        <div className="access-field">
+          <label htmlFor="access-quota" className="field-label">{t("accessQuotaLabel")}</label>
+          <input id="access-quota" className="text-input" inputMode="decimal" autoComplete="off" spellCheck={false} value={quotaInput} onChange={e => { setQuotaInput(e.target.value); setError(""); }} placeholder={t("accessQuotaPlaceholder")} disabled={locked} aria-describedby="access-quota-hint" />
+          <p id="access-quota-hint" className="field-hint">{t("accessQuotaHint")}</p>
         </div>
         <div className="access-note">{t("accessPolicyNote")}</div>
         {error && <div className="form-error" role="alert">{error}</div>}
         <div className="modal-actions">
-          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{t("cancel")}</button>
-          <button type="submit" className="btn primary" disabled={busy || !dirty}>{busy ? <span className="spinner small dark" /> : <IconCheck size={16} />}{t(busy ? "accessSaving" : "accessSave")}</button>
+          <button type="button" className="btn ghost quota-reset" title={`${t("accessQuotaResetHint")}${client.online > 0 ? ` ${t("accessQuotaResetOnline")}` : ""}`} onClick={() => void resetUsage()} disabled={locked || client.online > 0}>{resetting ? <span className="spinner small" /> : <IconRefresh size={15} />}{t(resetting ? "accessQuotaResetting" : "accessQuotaReset")}</button>
+          <button type="button" className="btn ghost" onClick={onClose} disabled={locked}>{t("cancel")}</button>
+          <button type="submit" className="btn primary" disabled={locked || !dirty}>{busy ? <span className="spinner small dark" /> : <IconCheck size={16} />}{t(busy ? "accessSaving" : "accessSave")}</button>
         </div>
       </form>
     </Modal>

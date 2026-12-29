@@ -64,6 +64,10 @@ export const api = {
       method: "PATCH", body: JSON.stringify(patch)
     })).client,
   deleteClient: (id: string) => request<void>(`/api/clients/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  resetClientTraffic: async (id: string) =>
+    (await request<{ client: import("./types").Client }>(`/api/clients/${encodeURIComponent(id)}/reset-traffic`, {
+      method: "POST", body: "{}"
+    })).client,
   rotateClient: (id: string) => request<import("./types").CreatedClient>(`/api/clients/${encodeURIComponent(id)}/rotate`, {
     method: "POST", body: "{}"
   }),
