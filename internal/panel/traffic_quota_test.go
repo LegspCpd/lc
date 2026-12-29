@@ -302,7 +302,7 @@ func TestTrafficQuotaAPIPersistsAndResetsOffline(t *testing.T) {
 	if !api.app.traffic.PayloadTransferred(id, 600) {
 		t.Fatal("payload below quota refused")
 	}
-	status, body = api.request(http.MethodPost, path+"/reset-traffic", map[string]any{})
+	status, _, body = api.request(http.MethodPost, path+"/reset-traffic", map[string]any{})
 	if status != http.StatusConflict {
 		t.Fatalf("online reset = %d %s, want 409", status, body)
 	}
