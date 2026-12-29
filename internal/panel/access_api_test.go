@@ -113,7 +113,7 @@ func TestClientAccessSettingsValidationAndPersistence(t *testing.T) {
 			if status != http.StatusBadRequest {
 				t.Fatalf("invalid patch status = %d, body = %s", status, body)
 			}
-			rec := api.store.snapshot().Clients[id]
+			rec := api.app.store.snapshot().Clients[id]
 			if rec.Name != "Stable" || rec.MaxDevices != 3 || rec.ExpiresAt == nil || !rec.ExpiresAt.Equal(target) {
 				t.Fatalf("rejected patch changed state: %+v", rec)
 			}
