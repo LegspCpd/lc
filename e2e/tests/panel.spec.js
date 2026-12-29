@@ -516,7 +516,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
       const { clients } = await response.json();
       const client = clients.find(item => item.name === "E2E laptop");
       return client ? `${client.online}:${client.traffic_used_bytes}:${client.traffic_quota_bytes}` : "missing";
-    }), { timeout: 30_000, message: "durable quota usage was not reported after the client stopped" }).toBe("0:65536:107374");
+    }), { timeout: 30_000, message: "durable quota usage was not reported after the client stopped" }).toBe(`0:${payload.length * 2}:107374`);
     await page.reload();
     await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
     await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Clients", exact: true }).click();
