@@ -224,7 +224,7 @@ echo "Fetching the verified release installer..."
 installer_url="${LC_INSTALLER_URL:-https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh}"
 download "$installer_url" "$tmp/install.sh"
 echo "Installing lc ${VERSION} into ${BIN_DIR}..."
-LC_REPO="$REPO" LC_VERSION="$VERSION" LC_OS=linux LC_ARCH="${LC_ARCH:-}" \
+LC_INSTALL_USER_HELPER=0 LC_REPO="$REPO" LC_VERSION="$VERSION" LC_OS=linux LC_ARCH="${LC_ARCH:-}" \
   LC_INSTALL_DIR="$BIN_DIR" LC_INSTALL_BASE_URL="${LC_INSTALL_BASE_URL:-}" \
   sh "$tmp/install.sh"
 [ -x "$BIN_DIR/lc" ] && [ -x "$BIN_DIR/lcd" ] || die "installed binaries are missing from $BIN_DIR"

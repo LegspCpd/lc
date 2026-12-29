@@ -1,0 +1,303 @@
+#!/bin/sh
+# User-space lifecycle for the lc rootless deployment. This program never
+# elevates: it only manages processes, files and units owned by current user.
+set -eu
+
+SERVICE_NAME="${LC_SERVICE_NAME:-lc}"
+UNIT_FILE="${LC_UNIT_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/${SERVICE_NAME}.service}"
+STATE_DIR="${LC_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/lc}"
+ENV_FILE="${LC_ENV_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/lc/lc.env}"
+DATA_DIR="${LC_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lc}"
+BIN_DIR="${LC_BIN_DIR:-$HOME/.local/bin}"
+MANAGER_FILE="$STATE_DIR/manager"
+PID_FILE="$STATE_DIR/lcd.pid"
+START_FILE="$STATE_DIR/lcd.start"
+LOG_FILE="$STATE_DIR/lcd.log"
+
+die() { printf 'lc-user: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Usage: lc-user {install-note|start|stop|restart|status|logs|uninstall}
+
+  status      show the user-space daemon state (default)
+  start/stop/restart
+              control lc under the manager selected by deploy-rootless.sh
+  logs        print the most recent lines (LC_LOG_LINES, default 100)
+  uninstall   stop lc and remove only the rootless installation it created
+
+Overrides when installing to non-default paths: LC_SERVICE_NAME, LC_UNIT_FILE,
+LC_STATE_DIR, LC_ENV_FILE, LC_DATA_DIR, LC_BIN_DIR. Must match deploy values.
+EOF
+}
+
+valid_path() {
+  case "$1" in
+    /|''|*/) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in *[!A-Za-z0-9._/-]*|*..*) return 1 ;; esac
+  return 0
+}
+
+[ "$(id -u)" -ne 0 ] || die "must run as the ordinary installation user, never with sudo/root"
+[ -n "${HOME:-}" ] || die "HOME is not set"
+
+action="${1:-status}"
+case "$action" in
+  install-note|start|stop|restart|status|logs|uninstall) ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || die "unexpected extra arguments"
+
+case "$SERVICE_NAME" in ''|[!a-z0-9]*|*[!a-z0-9_.-]*) die "invalid LC_SERVICE_NAME" ;; esac
+case "$SERVICE_NAME" in *.service) die "LC_SERVICE_NAME must not include .service" ;; esac
+
+load_env() {
+  [ -r "$ENV_FILE" ] || die "missing ${ENV_FILE}; run the rootless installer first"
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+  [ "${LC_PROFILE:-}" = "rootless" ] || die "${ENV_FILE} is not a generated rootless configuration"
+}
+
+manager() {
+  if [ -r "$MANAGER_FILE" ]; then
+    saved=$(cat "$MANAGER_FILE")
+    case "$saved" in systemd-user|background) printf '%s\n' "$saved"; return ;; esac
+    die "unrecognized service manager in ${MANAGER_FILE}; inspect it before managing this installation"
+  fi
+  printf 'background\n'
+}
+
+systemd_works() {
+  command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+}
+
+unit="${SERVICE_NAME}.service"
+
+read_pid() {
+  [ -r "$PID_FILE" ] || return 1
+  pid=$(cat "$PID_FILE" 2>/dev/null || true)
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  case "$pid" in 0|1) return 1 ;; esac
+  printf '%s\n' "$pid"
+}
+
+# A PID alone can be recycled, including by a different lcd process owned by
+# the same login user. Bind it to our UID and the kernel's boot-local process
+# start time. Checking the executable pathname would fail after an in-place
+# upgrade unlinks the old binary while its process is still shutting down.
+proc_start_time() {
+  pid="$1"
+  [ -r "/proc/${pid}/stat" ] || return 1
+  state=$(awk '{print $3}' "/proc/${pid}/stat" 2>/dev/null || true)
+  [ -n "$state" ] && [ "$state" != "Z" ] || return 1
+  start=$(awk '{print $22}' "/proc/${pid}/stat" 2>/dev/null || true)
+  case "$start" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$start"
+}
+
+pid_is_ours() {
+  pid="$1"
+  kill -0 "$pid" 2>/dev/null || return 1
+  comm=$(cat "/proc/${pid}/comm" 2>/dev/null || true)
+  [ "$comm" = "lcd" ]
+  owner=$(awk '/^Uid:/ {print $2}' "/proc/${pid}/status" 2>/dev/null || true)
+  [ "$owner" = "$(id -u)" ] || return 1
+  [ -r "$START_FILE" ] || return 1
+  recorded=$(cat "$START_FILE" 2>/dev/null || true)
+  current=$(proc_start_time "$pid") || return 1
+  [ -n "$recorded" ] && [ "$recorded" = "$current" ]
+}
+
+health_url() {
+  panel_listen=$(sed -n 's/^[[:space:]]*LC_PANEL_LISTEN=//p' "$ENV_FILE" | tail -n 1 | tr -d '"')
+  case "$panel_listen" in
+    :[0-9]*) health_port=${panel_listen#:} ;;
+    *:[0-9]*) health_port=${panel_listen##*:} ;;
+    *) return 1 ;;
+  esac
+  case "$health_port" in ''|*[!0-9]*) return 1 ;; esac
+  printf 'http://127.0.0.1:%s/api/health\n' "$health_port"
+}
+
+start_background() {
+  mkdir -p "$STATE_DIR"
+  chmod 0700 "$STATE_DIR"
+  if pid=$(read_pid) && pid_is_ours "$pid"; then
+    echo "lc rootless is already running (pid ${pid})."
+    return 0
+  fi
+  rm -f "$PID_FILE" "$START_FILE"
+  [ -x "${BIN_DIR}/lcd" ] || die "missing ${BIN_DIR}/lcd; rerun the installer"
+  load_env
+  (
+    umask 077
+    # nohup + full redirection leaves no terminal or CI pipe attached.
+    nohup "${BIN_DIR}/lcd" -profile rootless >>"$LOG_FILE" 2>&1 </dev/null &
+    printf '%s\n' "$!" >"$PID_FILE"
+  )
+  sleep 1
+  pid=$(read_pid) || die "failed to record lcd pid"
+  proc_start_time "$pid" >"$START_FILE" || die "lcd exited during startup; inspect: ${BIN_DIR}/lc-user logs"
+  pid_is_ours "$pid" || die "lcd exited during startup; inspect: ${BIN_DIR}/lc-user logs"
+  echo "lc rootless started in the background (pid ${pid}); logs: ${BIN_DIR}/lc-user logs"
+}
+
+stop_background() {
+  if ! pid=$(read_pid) || ! pid_is_ours "$pid"; then
+    rm -f "$PID_FILE" "$START_FILE"
+    echo "lc rootless is not running."
+    return 0
+  fi
+  kill -TERM "$pid" 2>/dev/null || true
+  attempt=0
+  while [ "$attempt" -lt 25 ]; do
+    pid_is_ours "$pid" || break
+    sleep 1
+    attempt=$((attempt + 1))
+  done
+  if pid_is_ours "$pid"; then
+    echo "lc rootless did not stop within 25s; sending SIGKILL."
+    kill -KILL "$pid" 2>/dev/null || true
+    attempt=0
+    while [ "$attempt" -lt 10 ]; do
+      pid_is_ours "$pid" || break
+      sleep 1
+      attempt=$((attempt + 1))
+    done
+  fi
+  pid_is_ours "$pid" && die "could not stop background lcd pid ${pid}; refusing to report a clean stop"
+  rm -f "$PID_FILE" "$START_FILE"
+  echo "lc rootless stopped."
+}
+
+status_background() {
+  if pid=$(read_pid) && pid_is_ours "$pid"; then
+    echo "lc rootless: active (background pid ${pid})"
+    return 0
+  fi
+  echo "lc rootless: inactive (background)"
+  return 1
+}
+
+start_systemd() {
+  systemd_works || die "the user systemd manager is unavailable; start a login session or set LC_SERVICE_MANAGER=background on the next deploy"
+  [ -s "$UNIT_FILE" ] || die "missing ${UNIT_FILE}; rerun the rootless installer"
+  systemctl --user start "$unit"
+  echo "lc rootless start requested from ${unit}."
+}
+
+stop_systemd() {
+  if ! systemd_works; then
+    echo "lc rootless: cannot contact the user systemd manager from this shell." >&2
+    return 1
+  fi
+  if ! systemctl --user stop "$unit"; then
+    echo "lc-user: failed to stop ${unit}." >&2
+    return 1
+  fi
+  echo "lc rootless stopped from ${unit}."
+}
+
+status_systemd() {
+  if systemd_works && systemctl --user is-active --quiet "$unit"; then
+    pid=$(systemctl --user show -p MainPID --value "$unit" 2>/dev/null || true)
+    echo "lc rootless: active (systemd --user ${unit}, pid ${pid})"
+    return 0
+  fi
+  echo "lc rootless: inactive (systemd --user ${unit})"
+  return 1
+}
+
+uninstall() {
+  mgr=$(manager)
+  # Validate every deletion target before stopping or removing anything.
+  for path in "$BIN_DIR" "$DATA_DIR" "$STATE_DIR" "$ENV_FILE" "$UNIT_FILE"; do
+    valid_path "$path" || die "refusing unsafe path: $path"
+  done
+  for managed in "$DATA_DIR" "$STATE_DIR"; do
+    case "$managed" in
+      "$HOME"|/home|/tmp|/tmp/*|/var/tmp|/var/tmp/*|/usr|/usr/local|/etc|/var|/opt)
+        die "refusing to recursively delete home, temporary, or system directory: $managed" ;;
+    esac
+    [ ! -L "$managed" ] || die "refusing to recursively delete symbolic link: $managed"
+  done
+  [ "$DATA_DIR" != "$STATE_DIR" ] || die "refusing to uninstall with overlapping data and state directories"
+  # Only recursively remove data/state carrying the installer's own marker.
+  # This also prevents an accidental LC_DATA_DIR=$HOME from deleting a home.
+  [ -f "${DATA_DIR}/.lc-rootless-install" ] || die "refusing to delete ${DATA_DIR}: missing rootless installer marker"
+  [ -f "${STATE_DIR}/.lc-rootless-install" ] || die "refusing to delete ${STATE_DIR}: missing rootless installer marker"
+  if [ "$mgr" = "systemd-user" ]; then
+    if systemd_works; then
+      # Do not delete a running daemon's data and executable. Unlike the
+      # optional enablement cleanup below, stopping must actually succeed.
+      systemctl --user stop "$unit" || die "could not stop ${unit}; nothing was deleted"
+      if systemctl --user is-active --quiet "$unit"; then
+        die "${unit} is still active after stop; nothing was deleted"
+      fi
+      systemctl --user disable "$unit" >/dev/null 2>&1 || true
+      rm -f "$UNIT_FILE"
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+    else
+      echo "lc-user: user systemd bus unavailable; remove ${UNIT_FILE} after stopping ${unit} from your login session." >&2
+      return 1
+    fi
+  else
+    stop_background >/dev/null
+  fi
+
+  rm -rf "$DATA_DIR" "$STATE_DIR"
+  rm -f "${BIN_DIR}/lc" "${BIN_DIR}/lcd" "${BIN_DIR}/lc-user" "$ENV_FILE"
+  # Remove only empty directories, never a shared home or XDG directory.
+  rmdir "$(dirname "$ENV_FILE")" 2>/dev/null || true
+  rmdir "$(dirname "$UNIT_FILE")" 2>/dev/null || true
+  rmdir "$(dirname "$UNIT_FILE")/../systemd" 2>/dev/null || true
+  echo "Removed the rootless lc binaries, configuration, data, logs and state."
+}
+
+mgr=$(manager)
+case "$action" in
+  install-note)
+    echo "Manage this rootless installation with: ${BIN_DIR}/lc-user {status|logs|restart|stop|start|uninstall}"
+    ;;
+  start)
+    if [ "$mgr" = "systemd-user" ]; then start_systemd; else start_background; fi
+    ;;
+  stop)
+    if [ "$mgr" = "systemd-user" ]; then stop_systemd; else stop_background; fi
+    ;;
+  restart)
+    if [ "$mgr" = "systemd-user" ]; then
+      systemd_works || die "the user systemd manager is unavailable"
+      systemctl --user restart "$unit"
+      echo "lc rootless restart requested from ${unit}."
+    else
+      stop_background
+      start_background
+    fi
+    ;;
+  status)
+    if [ "$mgr" = "systemd-user" ]; then status_systemd; else status_background; fi
+    ;;
+  logs)
+    lines="${LC_LOG_LINES:-100}"
+    case "$lines" in ''|*[!0-9]*) die "LC_LOG_LINES must be numeric" ;; esac
+    if [ "$mgr" = "systemd-user" ]; then
+      systemd_works || die "the user systemd manager is unavailable"
+      command -v journalctl >/dev/null 2>&1 || die "journalctl is required for systemd user logs"
+      journalctl --user -u "$unit" -n "$lines" --no-pager
+    else
+      [ -r "$LOG_FILE" ] || die "no log file at ${LOG_FILE}"
+      tail -n "$lines" "$LOG_FILE"
+    fi
+    ;;
+  uninstall)
+    uninstall
+    ;;
+esac

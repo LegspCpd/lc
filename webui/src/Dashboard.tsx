@@ -211,6 +211,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
       <NotificationsPanel locale={locale} t={t} onUnauthorized={onUnauthorized} />
       <section className="runtime-strip">
         <div><span>{t("runtimeTitle")}</span><strong>{formatDuration(uptime, locale)}</strong><small>{t("runtimeUptime")}</small></div>
+        <div><span>PROFILE</span><strong>{data.profile === "rootless" ? t("profileRootless") : t("profileRoot")}</strong><small>{t("runtimeProfile")}</small></div>
         <div><span>VERSION</span><strong>{data.version}</strong><small>{t("runtimeVersion")}</small></div>
         <div><span>COMMIT</span><strong className="mono-value">{data.commit ? data.commit.slice(0, 12) : "—"}</strong><small>{t("runtimeCommit")}</small></div>
         <div><span>SESSION START</span><strong>{formatClock(data.started_at, locale)}</strong><small>{t("runtimeUptime")}</small></div>

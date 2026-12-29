@@ -13,7 +13,8 @@
   TypeScript 类型检查和 Vite 构建；Ubuntu amd64 上用 Go 1.24.x 运行
   `go vet ./...` 与完整单元/回环集成测试；另一作业运行 `gofmt`、`go test -race`、
   脚本语法、Playwright 测试文件的 `node --check` 和记录层微基准。Test 的失败
-  不会被构建或发布掩盖。
+  不会被构建或发布掩盖。`v2.10.0` 起脚本语法门还检查 `deploy-rootless.sh`
+  与 `lc-user`，Go 测试断言合法档位值的健康上报并拒绝未知档位。
 - **Build** 在 push 到 `main`、推送标签或手动触发时构建控制台，并只交叉编译
   17 个组合的 `lc` 与 `lcd`，每个组合上传一个 `release-<goos>-<goarch>` artifact。
   13 个 Linux 目标 `CGO_ENABLED=0`；Android 使用 Ubuntu runner 的 NDK clang、
@@ -57,9 +58,33 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
 
 该浏览器测试证明的是所测 Chromium 下的默认安装和管理 UX；不代替真实客户端
 连通性、不同浏览器的渲染兼容性、移动端布局或审计。测试的固定密码只存在于
-一次性 runner。只有 staging 与本作业成功，且标签匹配 `v*` 的 `publish` 才运行：
-校验归档后创建/更新 GitHub Release，上传上述 35 个受校验文件和安装器源码附件。
-含连字符后缀的标签按 prerelease 发布；正式标签更新 `latest`。
+一次性 runner。
+
+`v2.10.0` 起同一阶段增加 `rootless-e2e`，与 systemd 浏览器作业并行。它不申请
+管理员权限安装 lc，而是以 GitHub 托管 Ubuntu runner 的普通用户、只传 staging
+版本与本地 Release 地址，执行 `deploy-rootless.sh`（默认 XDG 路径、端口、UID、
+管理器，不传路径覆盖）：
+
+1. 断言没有创建 `/etc/lc`、`/var/lib/lc`、`/usr/local/bin/lc*` 或系统级
+   `lc.service`；用户二进制/脚本存在，数据/状态目录为 0700、环境文件为 0600，
+   配置是 `LC_PROFILE=rootless`、`:8443` 与 `127.0.0.1:2096`，版本精确匹配。
+2. 运行依赖用户 systemd 或背景模式：前者检查用户 unit 的 rootless ExecStart、
+   `NoNewPrivileges`、空 capabilities 与 active；后者检查 PID 属于当前普通用户、
+   进程名 `lcd`、日志含 `profile=rootless`，且没有用户 unit。两种分支都断言
+   健康为 `status=ok, profile=rootless`、未登录概览 401、TCP 与 UDP 8443
+   均有监听套接字，且 `lc-user logs` 可读。它不把 Playwright 安装所需的浏览器
+   系统依赖当作 lc 安装器的提权。
+3. E2E 同一真实 Chromium 场景以 `E2E_EXPECTED_PROFILE=rootless` 打开
+   `http://127.0.0.1:2096`，额外断言运行条显示 “Rootless user”；其余仍是管理员
+   初始化、客户端生命周期、bundle、传输持久化与通知表单边界。
+4. 用 `lc-user stop` 确认状态非活动且健康端点不再应答，再 `lc-user start`
+   等待同一安装重新健康；最后 `lc-user uninstall` 并检查二进制、脚本、环境、
+   unit、状态目录、数据目录和本用户 `lcd` 进程全部清除。失败时上传报告并尝试
+   清理这个一次性用户环境。其他 Linux 架构和 Android 不在这个真实运行范围内。
+
+只有 staging、`browser-e2e` 与 `rootless-e2e` 均成功，且标签匹配 `v*` 的
+`publish` 才运行：校验归档后创建/更新 GitHub Release，上传上述 35 个受校验文件
+和安装器源码附件。含连字符后缀的标签按 prerelease 发布；正式标签更新 `latest`。
 
 `published-install` 在发布后运行，使用公开资产而不是构建目录里的暂存文件：
 
@@ -72,6 +97,14 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
    systemd 安装该标签的公开 Linux amd64 归档。脚本以 root 运行但只操作专用
    `lc-release-smoke` 服务、`/opt/lc-release-smoke/bin`、`/var/lib/lc-release-smoke`、
    `/etc/lc-release-smoke/lc.env` 和对应 systemd unit。
+4. `v2.10.0` 起并行运行 `published-rootless`：在 Ubuntu 24.04 runner 上以普通
+   用户从公网 Release 经 `deploy-rootless.sh` 下载并校验正式 Linux amd64
+   归档，核对 rootless profile/版本/健康、TCP 与 UDP 8443 监听、未登录 401，
+   并断言不存在 `/etc/lc`、`/var/lib/lc` 或 `/usr/local/bin/lc*`；再以 `lc-user
+   uninstall` 检查一次性用户安装的清理。它不运行浏览器，也不接受 sudo。
+
+真实运行范围仍是 Ubuntu amd64 runner 上的 Linux amd64；其余 Linux 架构与
+Android 只编译、归档和静态校验。实际发布的证据在下一节，门槛存在不等于已通过。
 
 ## 3. 精确版本的 systemd 冒烟断言
 

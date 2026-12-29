@@ -64,6 +64,7 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":  "ok",
 		"product": "lc",
 		"version": a.version(),
+		"profile": a.opts.Profile,
 	})
 }
 
@@ -179,6 +180,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 type overviewResponse struct {
 	Product                string              `json:"product"`
+	Profile                string              `json:"profile"`
 	Version                string              `json:"version"`
 	Commit                 string              `json:"commit"`
 	BuildDate              string              `json:"build_date,omitempty"`
@@ -212,6 +214,7 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, overviewResponse{
 		Product:                "lc",
+		Profile:                a.opts.Profile,
 		Version:                a.version(),
 		Commit:                 a.opts.Commit,
 		BuildDate:              a.opts.BuildDate,

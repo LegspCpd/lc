@@ -29,6 +29,7 @@ export interface TransportUpdate {
 
 export interface Overview {
   product: string;
+  profile: "root" | "rootless";
   version: string;
   commit: string;
   build_date?: string;

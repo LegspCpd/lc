@@ -120,6 +120,9 @@ func TestDashboardLifecycle(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(body), `"status":"ok"`) {
 		t.Fatalf("health: %d %s", status, body)
 	}
+	if !strings.Contains(string(body), `"profile":"root"`) {
+		t.Fatalf("health did not report the default profile: %s", body)
+	}
 	if status, _, _ = api.request(http.MethodGet, "/api/overview", nil); status != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated overview status = %d", status)
 	}
@@ -153,7 +156,7 @@ func TestDashboardLifecycle(t *testing.T) {
 		t.Fatalf("overview: %d %s", status, body)
 	}
 	overview := decodeBody[overviewResponse](t, body)
-	if overview.Product != "lc" || overview.Host != "relay.example.test" || len(overview.StreamPath) != 25 || overview.ServerPublicKey == "" {
+	if overview.Product != "lc" || overview.Profile != "root" || overview.Host != "relay.example.test" || len(overview.StreamPath) != 25 || overview.ServerPublicKey == "" {
 		t.Fatalf("unexpected overview: %+v", overview)
 	}
 	if strings.Contains(string(body), "admin_password") || strings.Contains(string(body), "private_key") {
@@ -296,5 +299,31 @@ func TestDashboardLifecycle(t *testing.T) {
 	}
 	if status, _, _ = restarted.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
 		t.Fatalf("login after restart = %d", status)
+	}
+}
+
+func TestProfileReportingAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	app, err := NewApp(Options{DataDir: dir, Host: "relay.example.test", RelayListen: ":8443", Version: "test", Profile: "rootless"})
+	if err != nil {
+		t.Fatalf("rootless NewApp: %v", err)
+	}
+	srv := httptest.NewServer(app.PanelHandler())
+	t.Cleanup(srv.Close)
+	t.Cleanup(app.Close)
+	resp, err := http.Get(srv.URL + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"profile":"rootless"`) {
+		t.Fatalf("rootless health: %d %s", resp.StatusCode, body)
+	}
+	if _, err = NewApp(Options{DataDir: t.TempDir(), Profile: "administrator"}); err == nil {
+		t.Fatal("unknown profile accepted")
 	}
 }

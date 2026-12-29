@@ -89,6 +89,8 @@ jobs:
         run: |
           sh -n scripts/install.sh
           sh -n scripts/deploy.sh
+          sh -n scripts/deploy-rootless.sh
+          sh -n scripts/lc-user
           sh -n scripts/package-release.sh
           bash -n scripts/verify-release-deploy.sh
           for file in e2e/*.js e2e/tests/*.js; do node --check "$file"; done

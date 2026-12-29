@@ -8,9 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -33,28 +35,75 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// rootlessPort rejects privileged ports before the daemon tries to bind.
+// A rootless deployment gets no capabilities and never relies on a relaxed
+// net.ipv4.ip_unprivileged_port_start setting.
+func rootlessPort(label, address string) error {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("%s: invalid listen address %q: %w", label, address, err)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("%s: invalid port %q", label, port)
+	}
+	if n < 1024 {
+		return fmt.Errorf("%s: port %d is privileged; the rootless profile only binds ports 1024..65535", label, n)
+	}
+	return nil
+}
+
 func main() {
+	profile := envOr("LC_PROFILE", "root")
+	if profile != "root" && profile != "rootless" {
+		log.Fatalf("lcd: LC_PROFILE/-profile must be root or rootless, got %q", profile)
+	}
 	dataDir := flag.String("data-dir", envOr("LC_DATA_DIR", "/var/lib/lc"), "persistent state directory")
 	host := flag.String("host", envOr("LC_HOST", ""), "public server hostname or IP (first boot only)")
 	relayListen := flag.String("relay-listen", envOr("LC_RELAY_LISTEN", ":443"), "public TLS relay listen address (first boot only)")
 	panelListen := flag.String("panel-listen", envOr("LC_PANEL_LISTEN", "127.0.0.1:2095"), "admin HTTP listen address; keep on loopback and use an SSH tunnel")
 	certFile := flag.String("tls-cert", envOr("LC_TLS_CERT", ""), "optional PEM certificate path; default self-signed in data-dir")
 	keyFile := flag.String("tls-key", envOr("LC_TLS_KEY", ""), "optional PEM private key path; default self-signed in data-dir")
+	profileFlag := flag.String("profile", profile, "deployment profile: root or rootless (never uses elevation)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("lcd %s (commit %s, built %s)\n", version, commit, buildDate)
 		return
 	}
+	profile = *profileFlag
+	if profile != "root" && profile != "rootless" {
+		log.Fatalf("lcd: -profile must be root or rootless, got %q", profile)
+	}
+	if profile == "rootless" {
+		if os.Geteuid() == 0 {
+			log.Fatal("lcd: rootless profile refuses to run as uid 0; run it as an ordinary user without sudo")
+		}
+		if err := rootlessPort("relay", *relayListen); err != nil {
+			log.Fatalf("lcd: %v", err)
+		}
+		if err := rootlessPort("dashboard", *panelListen); err != nil {
+			log.Fatalf("lcd: %v", err)
+		}
+	}
 	app, err := panel.NewApp(panel.Options{
 		DataDir: *dataDir, Host: *host, RelayListen: *relayListen,
 		CertFile: *certFile, KeyFile: *keyFile,
+		Profile: profile,
 		Version: version, Commit: commit, BuildDate: buildDate,
 	})
 	if err != nil {
 		log.Fatalf("lcd: startup failed: %v", err)
 	}
 	defer app.Close()
+	if profile == "rootless" {
+		// The persisted listen address wins after first boot. Reject a state
+		// directory bootstrapped with a privileged port even if the flags now
+		// look safe.
+		if err := rootlessPort("relay", app.RelayListen()); err != nil {
+			log.Fatalf("lcd: %v", err)
+		}
+	}
 	relayServer := &http.Server{
 		Addr:              app.RelayListen(),
 		Handler:           app.RelayHandler(),
@@ -102,7 +151,7 @@ func main() {
 		defer servers.Done()
 		errCh <- quicServer.Serve(ctx)
 	}()
-	log.Printf("lc relay %s listening on %s (TLS TCP and UDP/QUIC %s); dashboard http://%s", version, app.RelayListen(), lc.QUICALPN, *panelListen)
+	log.Printf("lc relay %s profile=%s listening on %s (TLS TCP and UDP/QUIC %s); dashboard http://%s", version, profile, app.RelayListen(), lc.QUICALPN, *panelListen)
 	var runErr error
 	select {
 	case <-ctx.Done():

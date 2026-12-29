@@ -5,6 +5,9 @@ import { baseURL } from "../playwright.config.js";
 
 const password = process.env.E2E_ADMIN_PASSWORD || "E2E-correct-horse-battery-staple-2026";
 const expectedVersion = process.env.E2E_EXPECTED_VERSION || "";
+const expectedProfile = process.env.E2E_EXPECTED_PROFILE || "root";
+if (!["root", "rootless"].includes(expectedProfile)) throw new Error(`Unknown E2E_EXPECTED_PROFILE: ${expectedProfile}`);
+const expectedProfileLabel = expectedProfile === "root" ? "Root-assisted" : "Rootless user";
 const zipMembers = ["README.txt", "ca.pem", "client.json", "client.key"];
 
 function inspectZip(archivePath) {
@@ -68,6 +71,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
   await expect(page.locator(".endpoint-card .soft-badge")).toContainText("HTTPS / TLS 1.3");
   if (expectedVersion) await expect(page.locator(".runtime-strip")).toContainText(expectedVersion);
+  await expect(page.locator(".runtime-strip")).toContainText(expectedProfileLabel);
 
   // The HttpOnly administrator session survives a real browser reload.
   await page.reload();

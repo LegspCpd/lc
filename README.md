@@ -14,7 +14,9 @@ QUIC/UDP 到达中继，再在一条经过双向认证的加密会话里复用�
 细节与限制见 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
 
 从 `v2.1.0` 开始，归档同时包含 **`lc`**（客户端、独立中继与配置工具）和
-**`lcd`**（内置 Web 控制台的主机守护进程）。`lcd` 提供首次启动初始化、登录、
+**`lcd`**（内置 Web 控制台的主机守护进程）；`v2.10.0` 起，Linux 归档另带
+可选的用户态生命周期管理脚本 `lc-user`，Android 归档仍只有两个二进制。
+`lcd` 提供首次启动初始化、登录、
 概览、客户端创建/停用/轮换/删除、流量统计和可下载客户端 bundle。它是 **LC-1
 实验性控制台**，不是 Xray-core 面板，不能导入或管理 VLESS/VMess/Trojan/
 Shadowsocks/REALITY/Hysteria 节点。
@@ -87,6 +89,13 @@ UDP 关联仍由 LC-1 封装在 QUIC 可靠流内，保留 lc 自己的尽力而
 的会话计数和观察者统计现在只在内层客户端身份认证成功后开始；细节与部署要求见
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
 
+`v2.10.0` 把主机部署明确拆为两个档位。**root-assisted** 仍由 `deploy.sh`
+以管理员权限安装系统单元、创建专用服务账户并仅授予绑定低端口的能力；**rootless**
+由普通登录用户运行 `deploy-rootless.sh`，不需要 sudo，不写系统目录、不创建服务
+账户、不申请 capabilities，默认用 `8443/tcp+udp` 和回环 `2096/tcp`。两者运行同一套
+LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或隔离容器保证。
+首次引导值之外的面板配置、加密、备份与清理边界见下文“无 Root 用户态部署”。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
@@ -150,14 +159,18 @@ lc update -bin-dir /opt/lc/bin
 GitHub Actions 的一次性 Linux amd64 runner 上验收；Android 只交叉编译和静态
 校验，未在设备上执行更新。
 
+`lc update` 只替换 `lc` 与 `lcd`；rootless 安装的 `lc-user` 管理脚本随安装归档
+发布，重新运行 `deploy-rootless.sh` 或 `install.sh` 才会更新它，不影响自更新对
+两个主二进制的校验、回退与服务重启边界。
+
 ## Web 控制台（v2.8.0 起）
 
 ### 启动
 
-先安装包含 Web 控制台的版本（这里固定 `v2.9.0`，或省略版本以获取最新正式版）：
+先安装包含 Web 控制台的版本（这里固定 `v2.10.0`，或省略版本以获取最新正式版）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.9.0 sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.10.0 sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -228,18 +241,24 @@ lc client --config ./client.json
 ## 安装
 
 Release 资产是**免安装的 Linux 与 Android 可执行档**：`v2.1.0` 起的 `.tar.gz`
-归档包含 `lc` 与 `lcd`、许可证和文档，不包含安装器或运行时依赖。本项目不再提供
+归档包含 `lc` 与 `lcd`、许可证和文档；`v2.10.0` 起 Linux 归档还带 `lc-user`
+管理脚本，所有归档都不包含安装器或运行时依赖。本项目不再提供
 Windows 或 macOS 构建。发布由推送 `v*` 标签自动触发，只有前端类型检查/构建、Linux
 原生测试、竞态测试、格式检查和全部 Linux/Android 交叉编译均成功后才创建 Release。
 带 `-rc` 等预发布后缀的标签会创建 prerelease，不会覆盖稳定版的 `latest`。
 
 ### Linux
 
-自动识别架构、下载、校验 SHA-256 并把 `lc` 与 `lcd` 安装到 `~/.local/bin`：
+自动识别架构、下载、校验 SHA-256，把 `lc` 与 `lcd` 安装到 `~/.local/bin`；
+在 Linux 归档带有 `lc-user` 时也一并安装该可选脚本（不会自动启动服务）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sh
 ```
+
+只想要两个二进制、不安装用户态管理脚本时，向安装器传入
+`LC_INSTALL_USER_HELPER=0`（Android 归档本来就不含它）。`deploy.sh` 的
+root-assisted systemd 安装由系统服务管理，亦会自动禁用此 helper。
 
 安装到系统目录或指定版本、架构：
 
@@ -247,8 +266,8 @@ curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh
 # 安装到 /usr/local/bin；目录需要当前用户可写
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | sudo env LC_INSTALL_DIR=/usr/local/bin sh
 
-# 固定版本；版本号可以写 v2.9.0 或 2.9.0
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.9.0 sh
+# 固定版本；版本号可以写 v2.10.0 或 2.10.0
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.10.0 sh
 
 # 显式选择归档架构（amd64/arm64/386/arm/loong64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/riscv64/s390x）
 curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_ARCH=arm64 sh
@@ -286,7 +305,7 @@ Release 一致的 13 个 Linux 架构之一。`LC_HOST` 是客户端连接用的
 | 环境文件（仅首次写入） | `/etc/lc/lc.env` |
 | systemd 单元 | `/etc/systemd/system/lc.service` |
 | 服务账户 | 系统用户/组 `lc`，无登录 shell、只授予 `CAP_NET_BIND_SERVICE` |
-| 公网中继 | TLS 监听 `:443`；证书缺失时首次启动自动生成自签证书 |
+| 公网中继 | TLS TCP `:443` 与 UDP/QUIC `:443`；证书缺失时首次启动自动生成自签证书 |
 | 管理面板 | 明文 HTTP，仅监听 `127.0.0.1:2095`，无公网暴露 |
 
 部署后通过 SSH 隧道完成首次管理员设置：
@@ -299,7 +318,8 @@ journalctl -u lc.service -f
 ```
 
 默认自签证书适合先跑通私有客户端；正式域名请在 `/etc/lc/lc.env` 设置
-`LC_TLS_CERT`、`LC_TLS_KEY`（需重启服务）并在防火墙/云安全组放行 `443/tcp`。
+`LC_TLS_CERT`、`LC_TLS_KEY`（需重启服务）；使用 QUIC 时还需在防火墙/云安全组
+同时放行 `443/tcp` 与 `443/udp`（仅用 TCP 载体可只开 TCP）。
 可用 `LC_PORT`、`LC_PANEL_PORT` 避开已占用端口，或用 `LC_VERSION` 固定版本。
 如自定义了 `LC_BIN_DIR`、`LC_DATA_DIR`、`LC_ENV_FILE`、`LC_UNIT_FILE`、
 `LC_SERVICE_NAME` 等路径/名称，后续升级请传入相同覆盖值。脚本支持 `apt-get`、
@@ -320,10 +340,105 @@ sudo groupdel lc 2>/dev/null || true
 sudo systemctl daemon-reload
 ```
 
+#### 无 Root 用户态部署（`v2.10.0`）
+
+没有 root、不能使用 sudo，或不想改动系统目录时，用同一个公开仓库的用户态入口。
+它以**当前普通登录用户**安装并运行 `lc`/`lcd`，不会自动用 sudo 安装依赖，也不会
+创建系统账户、systemd 系统单元或 capabilities：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/deploy-rootless.sh \
+  | env LC_HOST=relay.example.com sh
+```
+
+上面是当前用户自己的 `curl`，**不要**在它前面加 `sudo`。`LC_HOST` 是首次引导的
+客户端可达域名或 IP 字面量，不接受 URL scheme、路径或端口。交互式终端里首次安装
+会依次询问公网地址、公网中继端口和本机面板端口，回车接受默认值；`CI` 或
+`LC_NONINTERACTIVE=1` 下改用主网卡地址与默认端口。稍后想换个域名、端口或清理
+安装，可用 `lc-user` 管理；面板负责传输、客户端、流量设置与通知，**自定义 TLS
+证书路径仍由环境文件里的 `LC_TLS_CERT`/`LC_TLS_KEY` 配置**，不是在浏览器中上传。
+
+rootless 只支持普通 Linux 用户会话；Android/Termux 仍只能用上面的二进制安装器。
+它需要事先存在 `curl` 或 `wget`、`tar` 以及 `sha256sum` 或 `shasum`；缺少时明确
+报错退出，不会偷偷提权。建议确认服务账户可以 `scp`/SSH 登录自己的账号，默认
+中继端口未被云防火墙或安全组遮挡。
+
+默认布局与行为：
+
+| 项目 | rootless 默认值 |
+| --- | --- |
+| 可执行文件 | `~/.local/bin/lc`、`~/.local/bin/lcd`、`~/.local/bin/lc-user` |
+| 持久数据（`0700`） | `${XDG_DATA_HOME:-~/.local/share}/lc` |
+| 运行状态与日志（`0700`） | `${XDG_STATE_HOME:-~/.local/state}/lc` |
+| 环境文件（仅首次写入，`0600`） | `${XDG_CONFIG_HOME:-~/.config}/lc/lc.env` |
+| 用户 systemd 单元（仅该模式） | `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lc.service` |
+| 进程身份 | 安装者本人的普通 UID；无 root、无 `CAP_NET_BIND_SERVICE` 或其他授权 |
+| 公网中继 | TCP TLS `:8443` 与 UDP/QUIC `:8443`；默认自签证书，缺证书时首启生成 |
+| 管理面板 | 明文 HTTP，仅 `127.0.0.1:2096`；不会自动绑定公网或开防火墙 |
+| 配置档位标识 | 环境文件 `LC_PROFILE=rootless`，命令行 `-profile rootless` |
+
+`8443/tcp` 和 `8443/udp` 都由当前用户绑定，因此必须 ≥1024；要对外使用 443 或
+其他低端口时，应由管理员另行配置路由器/云负载均衡或防火墙端口转发，不能把
+rootless 进程提升到特权端口。使用 QUIC 载体时记得放行 UDP；管理面保持回环，
+远程操作仍用 SSH 隧道：
+
+```sh
+ssh -N -L 2096:127.0.0.1:2096 user@relay.example.com
+# 本机浏览器打开 http://127.0.0.1:2096
+```
+
+可用 `LC_PORT`、`LC_PANEL_PORT` 在**首次安装**时替换默认端口，或通过
+`LC_DATA_DIR`、`LC_STATE_DIR`、`LC_ENV_FILE`、`LC_UNIT_FILE`、`LC_BIN_DIR`、
+`LC_SERVICE_NAME` 自定义隔离布局。端口范围均为 `1024..65535` 且互不相同；
+它们是首次引导值，已有安装重跑时保留下来的环境文件优先。自定义路径后，
+后续调用 `lc-user` 也必须传入相同的路径/服务名覆盖值。安装器在写任何文件前
+拒绝 root、临时目录、其他系统目录、符号链接、互相重叠的目录，以及带无关内容
+的非空目录，避免升级或卸载误删其他数据。
+
+**服务管理。** 安装器优先用本会话可访问的 `systemctl --user`；它只启用用户级单元，
+进程仍然以调用者 UID 运行，并设置 `NoNewPrivileges`、空的 capabilities 集合、
+只读系统文件与仅数据目录可写等防护。用户级 systemd 可以在登录时拉起服务；
+开机无人登录也启动需要管理员单独开启 [systemd lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER)，安装器不会代为执行
+`sudo`。若当前 shell 没有可用的用户 systemd/D-Bus，安装器自动降级到普通后台
+进程并记录 `STATE_DIR/lcd.log`；此模式不会在崩溃或重启后自动拉起，需要在登录后
+运行 `lc-user start`。也可在首次部署或切换时显式设置
+`LC_SERVICE_MANAGER=systemd-user` 或 `background`；`auto` 会保留既有的可用模式。
+
+日常命令（`~/.local/bin` 通常已在登录 shell 的 `PATH` 中；没有时写绝对路径）：
+
+```sh
+lc-user status          # 默认动作；活动时退出 0，背景模式未运行返回非零
+lc-user logs            # 背景日志或 journalctl --user；可用 LC_LOG_LINES 调整行数
+lc-user restart         # 升级后或手动改环境文件后重启
+lc-user stop
+lc-user start           # 重启机器后，background 模式需要这一步
+lc-user uninstall       # 先停止，再删除本安装器创建/覆盖的 rootless 资源
+```
+
+**升级与配置保留。** 重跑同一条 `deploy-rootless.sh`（可固定 `LC_VERSION`）会重新
+校验并替换 `lc`/`lcd`/`lc-user`，保留已有 `lc.env`、数据目录、证书、客户端身份、
+面板设置和所选管理器，然后重启并检查新版本健康。重装不会清除管理员密码或撤销
+列表；要保留历史请先备份数据，不要只备份二进制。`lc update` 自更新仍可用，但
+只替换两个主二进制，不更新 `lc-user` 或 unit；管理脚本升级来自安装器。旧版
+Linux Release 没有 `lc-user` 时 `scripts/install.sh` 仍能安装两个二进制。
+
+**卸载边界。** `lc-user uninstall` 只处理当前用户拥有的这些安装资源，使用
+`LC_DATA_DIR`、`LC_STATE_DIR`、`LC_ENV_FILE` 等覆盖时必须与安装时一致。它在
+停止任何进程之前验证两个专用目录确带 `.lc-rootless-install` 标记、非符号链接、
+非 HOME/临时/系统目录；用户 systemd 模式下如果无法停止单元，会报错并保留文件。
+校验通过后删除数据、状态/日志、环境文件、用户 unit 和 `BIN_DIR` 下的 `lc`、
+`lcd`、`lc-user`，只尝试 `rmdir` 空的父目录。不要把这个 helper 指向个人主目录、
+共享目录或手工在无关目录写标记；它会停机并不可逆删除该安装的数据、证书与客户端
+私钥。以上是操作清理安全，不是对同 UID 恶意程序的隔离：rootless 进程仍能访问
+该登录用户本来可访问的文件；需要更强主机隔离时应由管理员另设专用账户、容器或
+最小权限服务，而不是把普通用户进程当作沙箱。root-assisted 的 `lcd` 实际也是以
+受限的专用 `lc` 账户运行；“rootless”指不借 root 权限完成部署，而不是匿名承诺。
+
 ### Android（Termux）
 
 Android 支持的是在 [Termux](https://termux.dev/) 中运行的 `lc` / `lcd` 命令行
-二进制，不是 APK，也不包含 Android VPNService 或系统前台服务。安装脚本通过
+二进制，不是 APK，也不包含 Android VPNService 或系统前台服务；Android 归档
+不含 rootless 的 Linux shell helper，且不在 Android 上运行主机安装器。安装脚本通过
 Termux 环境识别 `android` 目标，接受 `arm64`、`arm`（ARMv7）、`amd64` 和 `386`：
 
 ```sh
@@ -335,7 +450,7 @@ lcd -version
 固定版本或显式选择 ABI：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.9.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
+curl -fsSL https://raw.githubusercontent.com/LegspCpd/lc/main/scripts/install.sh | env LC_VERSION=v2.10.0 LC_ARCH=arm64 LC_INSTALL_DIR="$PREFIX/bin" sh
 ```
 
 也可用 `LC_OS=android` 显式覆盖目标系统。安装到 `$PREFIX/bin` 可省去修改 `PATH`。
@@ -515,20 +630,28 @@ go build -trimpath -o lc ./cmd/lc
    错误密码及前端异常监控；测试后清理服务、账户、unit 与数据。浏览器场景不会
    向外部 Webhook 投递真实事件。该作业只验证默认端口的本机浏览器流程，不把
    浏览器当成分组密码或数据面正确性的测试器。
-4. 只有 `v*` 标签且 staging、浏览器验收均成功，`publish` 才创建或更新 Release，
+   同阶段另有 `rootless-e2e`：以 Ubuntu runner 的普通非 root 用户、仅传版本与
+   本地产物地址安装 staging 归档，断言无系统级文件、文件权限、rootless
+   profile/版本、TCP+QUIC 服务启动、未登录 401、`lc-user` 停止/启动/卸载，
+   并用真实 Chromium 跑管理员初始化、客户端生命周期、传输切换与通知界面；
+   systemd-user 可用时验证其 hardening，否则验证无特权的背景模式。它证明的是
+   GitHub runner 用户态，不等于每台桌面发行版或 Android 都实测过。
+4. 只有 `v*` 标签且 staging、两种浏览器验收均成功，`publish` 才创建或更新 Release，
    发布 17 个归档、17 个独立校验文件和 `SHA256SUMS`，并提供 `install.sh` 源码
-   附件（不混入用户的校验清单）。随后 `published-install` 从公网 Release 下载
-   指定标签的正式资产，经 `deploy.sh` 安装到隔离临时服务；验证版本、认证边界、
-   健康与幂等重部署后清理。这个作业在 Ubuntu 24.04 runner 上真实运行 Linux
-   amd64；其余 Linux 架构与 Android 只编译、归档和静态校验。
+   附件（不混入用户的校验清单）。随后 `published-install` 与
+   `published-rootless` 分别从公网 Release 下载指定标签的正式资产：前者经
+   `deploy.sh` 安装并验证隔离的 root-assisted systemd 服务，后者以普通用户经
+   `deploy-rootless.sh` 下载、校验、启动并验证 rootless profile/版本/认证边界，
+   最后卸载并检查清理。它们只在 Ubuntu 24.04 runner 上真实运行 Linux amd64；
+   其余 Linux 架构与 Android 只编译、归档和静态校验。
 
 构建时向 `lc` 与 `lcd` 注入版本、提交与构建时间。Android 的安装器只解压并核对
 内嵌版本和 ELF/Go 构建信息，不执行 ARM/MIPS 等目标程序；实际的 Android 运行
 验证仍需在对应设备或 Termux 环境完成。
 
 ```sh
-git tag v2.9.0
-git push origin v2.9.0
+git tag v2.10.0
+git push origin v2.10.0
 ```
 
 ## 许可证

@@ -59,6 +59,10 @@ for target in $targets; do
   cp "$source_file" "$pkg/lc"
   cp "$server_file" "$pkg/lcd"
   chmod 0755 "$pkg/lc" "$pkg/lcd"
+  if [ "$os" = linux ]; then
+    cp "$ROOT/scripts/lc-user" "$pkg/lc-user"
+    chmod 0755 "$pkg/lc-user"
+  fi
   cp "$ROOT/LICENSE" "$ROOT/README.md" "$pkg/"
   for doc in "$ROOT"/docs/*.md; do
     [ -f "$doc" ] && cp "$doc" "$pkg/docs/"

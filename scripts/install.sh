@@ -1,17 +1,22 @@
 #!/bin/sh
 # Install published Linux or Android binaries.
 # Overrides: LC_REPO, LC_VERSION, LC_ARCH, LC_OS, LC_INSTALL_DIR,
-# LC_SKIP_DEPS. LC_INSTALL_BASE_URL is an internal/CI and mirror hook for
-# staging artifacts that have not been published to GitHub Releases yet.
+# LC_SKIP_DEPS, LC_NO_ELEVATE, LC_INSTALL_USER_HELPER. LC_INSTALL_BASE_URL is an
+# internal/CI and mirror hook for staging artifacts that have not been published
+# to GitHub Releases yet.
 set -eu
 
 REPO="${LC_REPO:-LegspCpd/lc}"
 INSTALL_DIR="${LC_INSTALL_DIR:-${HOME}/.local/bin}"
 SKIP_DEPS="${LC_SKIP_DEPS:-0}"
+NO_ELEVATE="${LC_NO_ELEVATE:-0}"
+INSTALL_USER_HELPER="${LC_INSTALL_USER_HELPER:-1}"
 arch="${LC_ARCH:-}"
 os="${LC_OS:-}"
 
 case "$SKIP_DEPS" in 0|1) ;; *) echo "LC_SKIP_DEPS must be 0 or 1." >&2; exit 1 ;; esac
+case "$NO_ELEVATE" in 0|1) ;; *) echo "LC_NO_ELEVATE must be 0 or 1." >&2; exit 1 ;; esac
+case "$INSTALL_USER_HELPER" in 0|1) ;; *) echo "LC_INSTALL_USER_HELPER must be 0 or 1." >&2; exit 1 ;; esac
 
 have_downloader() {
   command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1
@@ -24,6 +29,8 @@ have_sha256() {
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then
     "$@"
+  elif [ "$NO_ELEVATE" = 1 ]; then
+    return 1
   elif command -v sudo >/dev/null 2>&1; then
     sudo "$@"
   else
@@ -35,6 +42,10 @@ as_root() {
 # those prerequisites rather than failing halfway through an otherwise
 # supported Linux/Android system. LC_SKIP_DEPS=1 keeps this strictly offline.
 if [ "$SKIP_DEPS" != 1 ] && { ! have_downloader || ! command -v tar >/dev/null 2>&1 || ! have_sha256; }; then
+  if [ "$NO_ELEVATE" = 1 ] && [ "$(id -u)" -ne 0 ] && [ -z "${TERMUX_VERSION:-}" ]; then
+    echo "Missing curl/wget, tar, or a SHA-256 tool. LC_NO_ELEVATE=1 forbids sudo; ask your user package manager or administrator to provide them, then rerun without granting this installer elevated privileges." >&2
+    exit 1
+  fi
   packages=""
   have_downloader || packages="$packages curl"
   command -v tar >/dev/null 2>&1 || packages="$packages tar"
@@ -176,6 +187,15 @@ for name in lc lcd; do
   mv -f "${INSTALL_DIR}/.${name}-install.$$" "${INSTALL_DIR}/${name}"
   echo "Installed ${INSTALL_DIR}/${name}"
 done
+# The optional user-space lifecycle helper is shipped only with Linux
+# archives. Older releases do not contain it; binary-only installation stays
+# backward compatible. It is never needed for foreground lc/lcd usage.
+if [ "$INSTALL_USER_HELPER" = 1 ] && [ -f "${tmp}/lc-${os}-${arch}/lc-user" ]; then
+  cp "${tmp}/lc-${os}-${arch}/lc-user" "${INSTALL_DIR}/.lc-user-install.$$"
+  chmod 0755 "${INSTALL_DIR}/.lc-user-install.$$"
+  mv -f "${INSTALL_DIR}/.lc-user-install.$$" "${INSTALL_DIR}/lc-user"
+  echo "Installed ${INSTALL_DIR}/lc-user"
+fi
 case ":${PATH:-}:" in
   *":${INSTALL_DIR}:"*) ;;
   *)

@@ -311,7 +311,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .notifications-unavailable .inline-error { flex: 1; margin: 0; }
 .notifications-unavailable .btn { height: 38px; font-size: 12px; }
 
-.runtime-strip { margin-top: 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: rgba(138, 170, 185, .09); border: 1px solid var(--line); border-radius: 15px; overflow: hidden; }
+.runtime-strip { margin-top: 18px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; background: rgba(138, 170, 185, .09); border: 1px solid var(--line); border-radius: 15px; overflow: hidden; }
 .runtime-strip > div { background: rgba(11, 19, 28, .93); padding: 13px 17px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .runtime-strip span { font-family: var(--mono); font-size: 8.5px; letter-spacing: .11em; color: #58727f; }
 .runtime-strip strong { font-size: 13px; font-weight: 560; color: #cbdcd9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

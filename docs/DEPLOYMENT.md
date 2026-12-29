@@ -129,7 +129,43 @@ Go 二进制，`lcd` 不依赖容器引擎、外部数据库或消息队列。�
 服务化、升级验证、多语言 Web 操作面做可靠，并明确说明没有实现的东西。
 后续如新增功能，优先保持这一职责边界，仅引入有测试和恢复路径的必要依赖。
 
-## 6. 相关文档
+## 6. LC-1 的实现：同一可执行文件，两个部署档位
+
+`v2.10.0` 把“如何运行”从二进制本身拆成两个明确的运维档位。它不是再引入一个
+代理内核或一份协议实现：两者使用相同的 `lc`/`lcd` 归档、相同的校验和及 LC-1
+会话；差别在入口脚本、进程权限、路径、端口和生命周期管理器。
+
+| 维度 | root-assisted（`scripts/deploy.sh`） | rootless（`scripts/deploy-rootless.sh`） |
+| --- | --- | --- |
+| 调用身份 | 管理员通过 `sudo` 执行部署脚本 | 普通登录用户直接执行，脚本与 `lc-user` 都拒绝 UID 0 |
+| 安装位置 | `/usr/local/bin/lc`、`lcd`；系统侧 helper 不随装 | `~/.local/bin/lc`、`lcd`、`lc-user` |
+| 数据/配置 | `/var/lib/lc`、`/etc/lc/lc.env`、`/etc/systemd/system/lc.service` | XDG 数据/状态/配置目录和 `${XDG_CONFIG_HOME}/systemd/user/lc.service` |
+| 进程权限 | 专用无登录账户 `lc`，只加 `CAP_NET_BIND_SERVICE` 及 systemd 最小权限限制 | 调用者自己的普通 UID，不加任何 capabilities，无系统级 unit |
+| 依赖处理 | 可调用发行版包管理器补齐下载/校验工具 | 缺 `curl`/`wget`、`tar`、SHA-256 工具时明确退出，**不调用 sudo** |
+| 默认端口 | 公网 TCP+UDP/QUIC `443`，回环面板 HTTP `2095` | 公网 TCP+UDP/QUIC `8443`，回环面板 HTTP `2096`；端口均 ≥1024 |
+| 启停 | `systemctl … lc.service` / `journalctl -u` | 可用的 `systemctl --user` 优先；否则普通后台进程，用 `lc-user` 管理 |
+| 开机行为 | 系统 unit，开机由 init 管理 | user unit 通常登录拉起；无人登录开机需管理员配置 linger；无 user systemd 时背景模式重启后须手工 `lc-user start` |
+
+两种档位可在同一主机共存：路径、管理端口、中继端口与服务标识不同，默认不共享
+状态或密钥。rootless 启动入口校验 `LC_PROFILE=rootless`、非 UID 0 与端口，并在
+读取持久化中继配置后再次检查，避免环境覆盖绕过限制。两个档位均以管理面板默认
+回环明文 HTTP 为边界，自定义 TLS 证书通过环境文件指定，证书信任与传输配置的
+现有边界没有因部署档位而改变。部署档位会出现在健康/概览与 Web 运行条，见
+[DASHBOARD.md](DASHBOARD.md)。
+
+rootless 的安装器只引导首装需要的公网地址与两个端口、校验/安装二进制并启动；
+传输、客户端、整形与通知在面板管理，自定义证书路径仍在环境文件配置。它拒绝
+把 HOME、临时/系统目录、指向这些位置的符号链接、与二进制/配置重叠的路径或
+带无关文件的目录接管为数据/状态目录；`lc-user uninstall` 只在停机成功并验证
+`.lc-rootless-install` 标记后删除本安装器拥有的目录和其同名二进制。重跑安装器
+替换三个用户态文件、保留已有状态与配置、沿用既有管理器并检查健康。
+完整命令、取消安装/升级语义和安全边界属于用户契约，以 [README.md](../README.md)
+的 rootless 章节为准；不把“无 root”表述为恶意同 UID 进程隔离或无日志、无网络
+痕迹的匿名性。与上游对照的意义是采用成熟的**分用户安装、权限与端口最小化、
+幂等重部署和可见的服务管理**模式，而不是声称 LC-1 已实现上游的完整面板或
+抗审查能力。
+
+## 7. 相关文档
 
 - [README.md](../README.md)：用户安装、发布资产与限制。
 - [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md)：公开 release 的系统服务冒烟细节。

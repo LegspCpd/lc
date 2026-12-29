@@ -34,6 +34,7 @@ type Options struct {
 	Version     string
 	Commit      string
 	BuildDate   string
+	Profile     string
 }
 
 func firstNonEmpty(values ...string) string {
@@ -196,6 +197,13 @@ func ensureRelayConfig(dataDir, host, listen, streamPath, certPath, keyPath stri
 // NewApp bootstraps identities, relay configuration, admin state and routes.
 // It does not listen on any socket, which keeps it directly testable.
 func NewApp(opts Options) (*App, error) {
+	switch opts.Profile {
+	case "":
+		opts.Profile = "root"
+	case "root", "rootless":
+	default:
+		return nil, errors.New("panel: profile must be root or rootless")
+	}
 	dataDir := firstNonEmpty(opts.DataDir, "data")
 	store, err := newStore(dataDir)
 	if err != nil {

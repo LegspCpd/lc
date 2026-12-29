@@ -36,6 +36,29 @@ LC_HOST=relay.example.com sh`）完成 systemd 主机部署。它把发布版二
 的容器，且不会把面板暴露到公网；详细覆盖变量、健康检查、SSH 隧道和卸载步骤见
 仓库 README 的“一键部署为 systemd 服务”。
 
+`v2.10.0` 起增加了非特权部署档：`scripts/deploy-rootless.sh` 以普通登录用户把
+同一套二进制安装到 XDG 用户目录，默认监听公共 `8443/tcp+udp` 和回环
+`127.0.0.1:2096`，并用 `lc-user` 管理背景进程或 `systemd --user`。它不是另一套
+协议：`lcd` 默认 `-profile root`（也读 `LC_PROFILE`，空值等价于 `root`），
+`deploy-rootless.sh` 显式传 `-profile rootless`。`root` 指 root-assisted 部署
+档位，不表示受限服务账户 `lc` 的进程 EUID 为 0。rootless 模式拒绝 EUID 0，
+要求公开中继与面板监听端口都在 `1024..65535`，并在加载持久化配置后再次验证
+保存的中继端口，防止篡改环境把已有 rootless 状态切到特权端口。它仍使用相同的
+TLS 证书路径、LC-1 握手、管理员认证与客户端；自定义证书仍写在环境文件中，
+不是浏览器上传项。普通用户部署、升级、日志与带标记保护的卸载边界见仓库 README。
+
+公开的 `/api/health` 以及登录后的 `/api/overview` 返回部署字段：
+
+```json
+{"product":"lc","status":"ok","version":"v2.10.0","profile":"rootless"}
+```
+
+`profile` 只会是 `root` 或 `rootless`。Web 概览的运行信息区据此显示
+“Root-assisted”或“Rootless user”（中文“Root 协助服务化”或“无 Root 用户态”），
+方便确认实际使用的部署档；已有会话刷新后仍由服务端 `/api/overview` 给出，不靠
+浏览器缓存判断。该字段是运维可观测性标签，**不是认证因子、权限等级或抗审查
+证明**；健康接口本来就公开产品与版本，rootless 安装器也用它等待服务就绪。
+
 ## 首次启动和状态
 
 ```sh
@@ -314,4 +337,9 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
   的时间与客户端显示名，敏感命名不应放入标签；接收端不可达时事件可能丢失。
 - gRPC 风格载体只有长度前缀分帧，不是完整 gRPC；WebSocket 只支持二进制帧；
   HTTP Upgrade 之后没有额外应用层子协议，均不等同于相应标准生态的通用服务。
+- rootless 档只消除部署时对 root 的依赖，不把普通用户进程变成安全沙箱；同一
+  UID 的代码仍可访问数据目录内的私钥、身份和配置。它不申请 capabilities，不能
+  绑定 1024 以下端口，也不会自动改防火墙、开启管理员 linger 或保证崩溃/重启
+  后后台进程自动恢复；管理面仍应只走回环或可信加密通道。`profile` 只是档位
+  观测字段，不是额外授权或匿名性证明。
 - 全量自动化由 GitHub Actions 执行；公开 Release 代表通过了当次流水线，不等同于第三方安全审计或生产适用性认证。
