@@ -322,6 +322,7 @@ jobs:
               # ~ avoids an unprivileged manager trying PR_CAPBSET_DROP (which
               # fails with status 218/CAPABILITIES); it does not grant caps.
               grep -Fx 'CapabilityBoundingSet=~' "$unit_file"
+              ! grep -Fx 'ProtectKernelModules=true' "$unit_file"
               ! grep -Eq '^(User|Group|AmbientCapabilities)=' "$unit_file"
               ;;
             *) echo "unexpected rootless manager: $manager" >&2; exit 1 ;;

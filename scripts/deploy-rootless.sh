@@ -333,7 +333,6 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectKernelTunables=true
-ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
@@ -343,6 +342,9 @@ LockPersonality=true
 # status=218/CAPABILITIES before exec. ~ resets the *bounding mask* to the
 # full set without granting capabilities: the caller's effective/permitted
 # sets stay empty, and NoNewPrivileges/RestrictSUIDSGID prevent gaining any.
+# Keep the mask full: in particular do not add ProtectKernelModules, which
+# makes systemd clear CAP_SYS_MODULE from the mask and re-enter the failing
+# drop path. An ordinary UID cannot load kernel modules in the first place.
 CapabilityBoundingSet=~
 ReadWritePaths=${DATA_DIR}
 
