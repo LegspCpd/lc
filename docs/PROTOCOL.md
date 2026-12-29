@@ -301,7 +301,7 @@ Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入
 填充与可选空闲 cover。详细参数、六种 TLS ClientHello 档和热切换限制见
 [TRANSPORTS.md](TRANSPORTS.md)。
 
-`v2.13.0` 候选在 `quic` 模式下可选一层默认关闭的 lc 自有 UDP 包信封；它不是
+`v2.13.0` 在 `quic` 模式下可选一层默认关闭的 lc 自有 UDP 包信封；它不是
 新的 LC 套件，也不改变 TLS/QUIC 的握手或流内记录。启用 `salamander` 时，
 BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外层数据报为
 `nonce(12) || ChaCha20Poly1305_ciphertext_and_tag`，内含
@@ -309,7 +309,7 @@ BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外�
 每次加密取随机 nonce，认证或长度检查失败的 UDP 数据报在交给 quic-go 前丢弃。
 该层不改变 LC-1 握手与记录，不提供额外身份、前向保密或独立防重放保证；TLS 与
 内层认证仍是安全边界。默认 `none` 保持普通 QUIC 线上格式。详见
-[TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130-候选)。
+[TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
 
 ## 7. 实现状态
 

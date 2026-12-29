@@ -142,7 +142,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 线兼容**，不提供独立防重放、流量分类抗性、GSO/PMTU/ECN 优化或性能提升；共享
 密钥会进入受保护的配置、bundle 与导出，默认普通 QUIC 完全不变。启用、关闭或
 换密钥会关闭旧 QUIC 会话，客户端需重新下载 bundle。格式、校验、热切换与验证边界见
-[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的-quic-包信封v2130-候选)。
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
 
 **`v2.11.0` 的实验增量**先交付了统一链接与浏览器启发式整形：
 新 `lc init` 生成 `lc_traffic_profile: "browser"`，每记录随机追加最多 12 个
@@ -161,7 +161,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.12.0 发布说明](docs/RELEASE_v2.12.0.md)。
+> 与限制见 [v2.13.0 发布说明](docs/RELEASE_v2.13.0.md)。
 
 ## 自动更新（v2.7.0）
 

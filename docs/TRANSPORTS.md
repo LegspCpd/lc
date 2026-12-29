@@ -112,7 +112,7 @@ Bandwidth 配置、UDP 数据报/丢包优先调度、端口跳跃、原生 Sala
 或只允许 TCP 443 时不能靠此档穿透；它增加了一条不通向原生 Hysteria/其它 QUIC
 代理的 LC-1 路径，不保证提升抗封锁性。
 
-#### 实验性可选的 QUIC 包信封（`v2.13.0` 候选）
+#### 实验性可选的 QUIC 包信封（`v2.13.0`）
 
 默认关闭；省略两个字段或 `lc_quic_packet_obfuscation: "none"` 时，线上仍是普通
 QUIC 数据报。`lc_quic_packet_obfuscation: "salamander"` 开启 lc 自有的 UDP
@@ -208,7 +208,7 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
 面板更新 API 为管理员 `PUT /api/transport`，body：
 `{"transport":{"mode":"grpc","path":"/media/stream","fingerprint":"firefox"}}`。
 它受与其它管理操作相同的会话、同源和 CSRF 保护；传输设置本身是热更新，无需
-  重启 `lcd`，重启后仍持久化。该卡片不管理 TLS 证书、域名、代理/CDN 规则。
+重启 `lcd`，重启后仍持久化。该卡片不管理 TLS 证书、域名、代理/CDN 规则。
 
 `v2.4.0` 在同一 `transport` 对象中增加两个可选整数：`padding_blocks`（0..64，
 默认 0）和 `idle_cover_ms`（0 或 100..60000，默认 0）。例如：
@@ -231,7 +231,7 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
 填充与 cover 在记录层生效，因此对五种载体都可用；两条设置独立，可只开一种或都关。
 切换后现有会话保留旧设置直到关闭，新会话使用新设置，客户端需重新下载 bundle
 并重启。它们不改变外层 ALPN、HTTP 形态、证书或 uTLS 指纹，也不替代 REALITY、
-原生 Salamander 等协议级设计。`v2.13.0` 候选另有默认关闭的 lc 自有 QUIC 包信封，
+原生 Salamander 等协议级设计。`v2.13.0` 另有默认关闭的 lc 自有 QUIC 包信封，
 见上节；它是外层的独立可选层，不是记录层整形的替代，也不是原生 Salamander。
 
 ### 3.1 当前 `main`：浏览器启发式档与兼容
