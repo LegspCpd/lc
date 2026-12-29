@@ -96,6 +96,15 @@ UDP 关联仍由 LC-1 封装在 QUIC 可靠流内，保留 lc 自己的尽力而
 LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或隔离容器保证。
 首次引导值之外的面板配置、加密、备份与清理边界见下文“无 Root 用户态部署”。
 
+**当前 `main` 的下一阶段实验增量**先交付了统一链接与浏览器启发式整形：
+新 `lc init` 生成 `lc_traffic_profile: "browser"`，每记录随机追加最多 12 个
+认证桶、真实写前 0..4 ms 抖动、空闲时 1..3 条 `CHAFF` 突发，以及首个真实帧前
+的 1..3 条随机认证开头填充。它们是有界启发式参数，**没有**用真实浏览器抓包
+拟合、没有改变固定长度握手，也没有独立审计；旧配置省略档位时完整保留原
+互操作行为。`lc link` / `lc import-link` 提供 `lc://`（导入也接受 `lc1://`）
+自包含节点链接。完整清单的正确性边界、兼容矩阵与逐项状态见
+[docs/LC_VNEXT.md](docs/LC_VNEXT.md)；未完成项不存在于本版本，不能由名称推断。
+
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
@@ -517,6 +526,19 @@ lc client -config ./state/client.json
 curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 ```
 
+也可以从现有客户端配置导出一次性节点链接，在另一目录导入；链接内含客户端
+私钥及可选私有 CA，按密码同等敏感处理，不要粘贴到公开聊天或日志：
+
+```sh
+lc link -config ./state/client.json -name "东京-01"
+lc import-link -link 'lc://…' -dir ./imported -name "东京-01"
+lc client -config ./imported/client.json
+```
+
+导出器接受 `lc://` 链接并始终输出带 `lc_` 字段名的版本化 payload；导入器同时
+接受 `lc://` 与 `lc1://`。不会覆盖已有文件，新建目录/文件分别用 `0700/0600`。
+链接目前不是订阅，也不包含服务器证书或自动决定 TUN/路由。
+
 客户端 SOCKS5 默认监听 `127.0.0.1:1080`，支持无认证的 CONNECT 与 UDP ASSOCIATE。
 它没有用户名密码认证；**不要**把监听地址设为公网接口。UDP 可由支持 SOCKS5 UDP
 的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析时使用 `--socks5-hostname`。
@@ -543,6 +565,7 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 | 字段 | 含义 |
 | --- | --- |
 | `listen` | 本地 SOCKS5 监听地址，模板默认 `127.0.0.1:1080` |
+| `lc_name` | 可选节点显示名；导入时可覆盖，不参与认证 |
 | `server_url` | 完整外网 URL，模板为 `https://<host>/lc/v1/stream` |
 | `server_name` | TLS 校验与证书 SNI 使用的服务器名 |
 | `server_public_key` | base64 Ed25519 公钥，固定服务器内层身份 |
@@ -554,6 +577,14 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
 `lc init` 同时生成两端配置，部署时请拆分文件；多客户端可通过管理脚本在
 `server.json` 的 `clients` 注册各自公钥，或为每组身份运行一次 `init` 后合并允许
 列表。一个进程只运行一个服务器或客户端实例；需要多实例时分别启动。
+
+`transport` 的 `lc_traffic_profile` 可取 `legacy` 或 `browser`。新生成的两端
+模板为 `browser`；必须成对使用支持认证 `CHAFF` 的新版端点。可调 `lc_jitter_ms`
+（0..500）、`lc_chaff_burst`（0..16）、`lc_opening_padding`（0..8）；`browser`
+的显式 0 表示采用档位默认值，不能用于单独关闭某项，需完整选择 `legacy`。
+旧配置没有该字段时按 `legacy` 处理，不会突然发送旧端不认识的帧。旧客户端连接
+新服务端时，服务端也不知其能力，因此当前**没有自动线协商**；两侧需使用匹配
+档位。旧证书、固定握手长度和浏览器 TLS 指纹的局限没有因新档位消失。
 
 ## 设计和边界
 
@@ -586,8 +617,8 @@ curl --socks5-hostname 127.0.0.1:1080 https://example.com/
   没有 Hysteria 的原生协议/UDP 数据报与拥塞调优、Salamander 或多层混淆协议，
   没有自适应或恒定速率整形、
   全链路填充或完整浏览器握手模拟。记录填充与空闲 CHAFF 只提供有限的粗粒度
-  掩护，首次握手、活跃突发与长期流量模式仍可观察；它们默认关闭、可能增加带宽
-  消耗。主动探测、流量分类与抗封锁有效性未做外部实测，不能从这些选项推导出
+  掩护，首次握手、活跃突发与长期流量模式仍可观察；它们在新模板中开启、可显著
+  增加带宽消耗，且未经过流量拟合。主动探测、流量分类与抗封锁有效性未做外部实测，不能从这些选项推导出
   匿名性、不可检测性或对 GFW 的有效性。
 
 完整帧格式见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，与 AnyTLS/REALITY、QUIC 系

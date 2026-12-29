@@ -85,9 +85,17 @@ type Conn struct {
 	// idleCover is zero when chaff is disabled. lastWrite lets chaff fill only
 	// quiet periods; it is updated after every successfully written record.
 	idleCover time.Duration
-	lastWrite atomic.Int64
-	done      chan struct{}
-	coverWG   sync.WaitGroup
+	// The following are read-only after construction. writeJitter delays real
+	// records, coverBurst controls how many CHAFF records an idle event emits,
+	// and openingPad emits authenticated CHAFF records before real traffic.
+	// The payload length is random within [16, coverPayloadMax].
+	writeJitter     time.Duration
+	coverBurst      int
+	coverPayloadMax int
+	openingPad      int
+	lastWrite       atomic.Int64
+	done            chan struct{}
+	coverWG         sync.WaitGroup
 }
 
 func newConn(rw io.ReadWriteCloser, send, recv cipher.AEAD, isClient bool) *Conn {
@@ -95,7 +103,18 @@ func newConn(rw io.ReadWriteCloser, send, recv cipher.AEAD, isClient bool) *Conn
 }
 
 func newConnWithShaping(rw io.ReadWriteCloser, send, recv cipher.AEAD, isClient bool, tc TransportConfig) *Conn {
-	c := &Conn{rw: rw, send: send, recv: recv, paddingBlocks: tc.PaddingBlocks, done: make(chan struct{})}
+	c := &Conn{
+		rw: rw, send: send, recv: recv, paddingBlocks: tc.PaddingBlocks,
+		writeJitter: time.Duration(tc.JitterMS) * time.Millisecond,
+		coverBurst:  tc.ChaffBurst, coverPayloadMax: 241, openingPad: tc.OpeningPadCount,
+		done: make(chan struct{}),
+	}
+	if c.coverBurst < 1 {
+		c.coverBurst = 1
+	}
+	if tc.TrafficProfile == TrafficBrowser {
+		c.coverPayloadMax = MaxCoverPayload
+	}
 	if isClient {
 		c.sendLabel, c.recvLabel = clientRecordLabel, serverRecordLabel
 	} else {
@@ -166,6 +185,62 @@ func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	if typ != FrameChaff && c.openingPad > 0 {
+		// Emit opening padding only once. It uses authenticated CHAFF records
+		// so the receiver authenticates their length and discards the bytes.
+		count := c.openingPad
+		c.openingPad = 0
+		for i := 0; i < count; i++ {
+			if err := c.writeWireFrameLocked(FrameChaff, 0, nil, true); err != nil {
+				return err
+			}
+		}
+	}
+	if typ != FrameChaff {
+		if err := c.waitWriteJitter(); err != nil {
+			return err
+		}
+	}
+	return c.writeWireFrameLocked(typ, id, payload, false)
+}
+
+func (c *Conn) waitWriteJitter() error {
+	if c.writeJitter <= 0 {
+		return nil
+	}
+	delay := randomDurationBelow(c.writeJitter + 1)
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-c.done:
+		return errConnClosed
+	}
+}
+
+// writeWireFrameLocked writes one encrypted record. The caller holds writeMu;
+// opening is true only for synthetic records generated before the first real
+// write, where a random authenticated payload length selects the record size.
+func (c *Conn) writeWireFrameLocked(typ FrameType, id uint64, payload []byte, opening bool) error {
+	if opening {
+		maxLen := 16
+		if c.coverPayloadMax > 16 {
+			maxLen = c.coverPayloadMax
+		}
+		n, err := randomIntBelow(maxLen - 15)
+		if err != nil {
+			return fmt.Errorf("lc: opening padding length: %w", err)
+		}
+		payload = make([]byte, 16+n)
+		if _, err = cryptorand.Read(payload); err != nil {
+			return fmt.Errorf("lc: opening padding bytes: %w", err)
+		}
+		id = 0
+	}
 	if c.sendSeq == math.MaxUint64 {
 		return errors.New("lc: send sequence exhausted")
 	}
@@ -213,10 +288,11 @@ func (c *Conn) WriteFrame(typ FrameType, id uint64, payload []byte) error {
 	return nil
 }
 
-// idleCoverLoop sends a single authenticated CHAFF frame after a randomized
-// quiet period in [idleCover, 2*idleCover). Any real write postpones it. Chaff
-// gives away no payload or stream state; it only reduces the observability of
-// completely idle intervals and is deliberately opt-in.
+// idleCoverLoop sends one to coverBurst authenticated CHAFF frames after a
+// randomized quiet period in [idleCover, 2*idleCover). Any real write
+// postpones it. Chaff gives away no payload or stream state; it reduces the
+// observability of completely idle intervals. A zero cover payload budget
+// selects the bounded legacy behavior; browser mode raises that budget.
 func (c *Conn) idleCoverLoop() {
 	defer c.coverWG.Done()
 	for {
@@ -243,18 +319,46 @@ func (c *Conn) idleCoverLoop() {
 			return
 		default:
 		}
-		// Random payload bytes prevent a recognisable all-zero chaff body.
-		// The length is independent of the application's real traffic.
-		var size [2]byte
-		if _, err := cryptorand.Read(size[:]); err != nil {
-			return
+		burst := c.coverBurst
+		if burst > 1 {
+			n, err := randomIntBelow(burst)
+			if err != nil {
+				return
+			}
+			burst = 1 + n
 		}
-		payload := make([]byte, 16+int(binary.BigEndian.Uint16(size[:]))%241)
-		if _, err := cryptorand.Read(payload); err != nil {
-			return
+		for i := 0; i < burst; i++ {
+			// Random payload bytes prevent a recognisable all-zero chaff body.
+			n, err := randomIntBelow(c.coverPayloadMax - 15)
+			if err != nil {
+				return
+			}
+			payload := make([]byte, 16+n)
+			if _, err := cryptorand.Read(payload); err != nil {
+				return
+			}
+			if err := c.WriteFrame(FrameChaff, 0, payload); err != nil {
+				return
+			}
 		}
-		if err := c.WriteFrame(FrameChaff, 0, payload); err != nil {
-			return
+	}
+}
+
+// randomIntBelow returns an unbiased value in [0, n) from the system CSPRNG.
+func randomIntBelow(n int) (int, error) {
+	if n <= 1 {
+		return 0, nil
+	}
+	limit := uint64(n)
+	cutoff := ^uint64(0) - (^uint64(0) % limit)
+	var b [8]byte
+	for {
+		if _, err := cryptorand.Read(b[:]); err != nil {
+			return 0, err
+		}
+		v := binary.BigEndian.Uint64(b[:])
+		if v < cutoff {
+			return int(v % limit), nil
 		}
 	}
 }

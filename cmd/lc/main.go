@@ -45,6 +45,10 @@ func main() {
 		err = runServer(os.Args[2:])
 	case "client":
 		err = runClient(os.Args[2:])
+	case "link":
+		err = runLink(os.Args[2:])
+	case "import-link":
+		err = runImportLink(os.Args[2:])
 	case "update":
 		err = runUpdate(os.Args[2:])
 	case "version", "--version", "-version":
@@ -69,6 +73,8 @@ Usage:
   lc init    -dir DIR -host HOST [-url HTTPS_URL] [-listen :443] [-local 127.0.0.1:1080]
   lc server  -config server.json
   lc client  -config client.json
+  lc link    -config client.json [-name NAME]       (prints a secret lc:// link)
+  lc import-link -link lc://... -dir DIR [-name NAME] (writes client.json + client.key)
   lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
   lc version
 
@@ -81,6 +87,50 @@ atomically replaces lc and lcd beside the running lc executable. A failed
 replacement restores the previous binaries. Restart a running lcd service
 after an update; configuration, identities and the web panel are not touched.
 `)
+}
+
+func runLink(args []string) error {
+	fs := flag.NewFlagSet("link", flag.ContinueOnError)
+	configPath := fs.String("config", "", "client configuration to export")
+	name := fs.String("name", "", "optional node name (at most 64 characters)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *configPath == "" || fs.NArg() != 0 {
+		return errors.New("usage: lc link -config client.json [-name NAME]")
+	}
+	cfg, err := lc.LoadClientConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	if *name == "" {
+		*name = cfg.Name
+	}
+	link, err := lc.CreateShareLink(cfg, *name)
+	if err != nil {
+		return err
+	}
+	fmt.Println(link)
+	return nil
+}
+
+func runImportLink(args []string) error {
+	fs := flag.NewFlagSet("import-link", flag.ContinueOnError)
+	link := fs.String("link", "", "lc:// or lc1:// link (contains a private client key)")
+	dir := fs.String("dir", "", "new directory for client.json, client.key and optional ca.pem")
+	name := fs.String("name", "", "override the optional node name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *link == "" || *dir == "" || fs.NArg() != 0 {
+		return errors.New("usage: lc import-link -link lc://... -dir DIR [-name NAME]")
+	}
+	imported, err := lc.ImportShareLink(*link, *dir, *name)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("imported %s into %s\n", imported.Name, filepath.Join(*dir, "client.json"))
+	return nil
 }
 
 func runUpdate(args []string) error {

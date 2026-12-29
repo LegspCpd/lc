@@ -38,6 +38,7 @@ type ServerConfig struct {
 // ClientConfig is the on-disk configuration of an lc client.
 type ClientConfig struct {
 	Listen               string          `json:"listen"`
+	Name                 string          `json:"lc_name,omitempty"`
 	ServerURL            string          `json:"server_url"`
 	ServerName           string          `json:"server_name"`
 	ServerPublicKey      string          `json:"server_public_key"`
@@ -109,7 +110,7 @@ func InitState(dir, host, rawURL, listen, local string) (InitResult, error) {
 		TLSKeyFile:   "privkey.pem",
 		IdentityFile: "server.key",
 		Clients:      map[string]string{out.ClientID: pubText},
-		Transport:    TransportConfig{Mode: TransportHTTPS, Path: StreamPath, Fingerprint: FingerprintGo},
+		Transport:    TransportConfig{Mode: TransportHTTPS, Path: StreamPath, Fingerprint: FingerprintGo, TrafficProfile: TrafficBrowser},
 	}
 	clientCfg := ClientConfig{
 		Listen:               local,
@@ -118,7 +119,7 @@ func InitState(dir, host, rawURL, listen, local string) (InitResult, error) {
 		ServerPublicKey:      base64.StdEncoding.EncodeToString(serverPub),
 		ClientID:             out.ClientID,
 		ClientPrivateKeyFile: "client.key",
-		Transport:            TransportConfig{Mode: TransportHTTPS, Path: StreamPath, Fingerprint: FingerprintGo},
+		Transport:            TransportConfig{Mode: TransportHTTPS, Path: StreamPath, Fingerprint: FingerprintGo, TrafficProfile: TrafficBrowser},
 	}
 	serverJSON, err := json.MarshalIndent(serverCfg, "", "  ")
 	if err != nil {

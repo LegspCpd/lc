@@ -36,6 +36,19 @@ const (
 	MaxPaddingBlocks = 64
 	MinIdleCoverMS   = 100
 	MaxIdleCoverMS   = 60000
+	MaxJitterMS      = 500
+	MaxChaffBurst    = 16
+	MaxOpeningPad    = 8
+	MaxCoverPayload  = 2048
+)
+
+// Traffic profiles. "legacy" (and the empty value written by releases before
+// v2.10) preserves the old opt-in shaping fields exactly. A new profile is a
+// coordinated pair setting: both ends must run a release that recognizes
+// FrameChaff. It is not negotiated on the wire with legacy peers.
+const (
+	TrafficLegacy  = "legacy"
+	TrafficBrowser = "browser"
 )
 
 // Fingerprints select the offered TLS ClientHello. "golang" uses the standard
@@ -55,9 +68,13 @@ const (
 // Empty fields mean the legacy HTTPS/HTTP2 carrier with the Go TLS stack, the
 // configured path, and no extra padding or chaff.
 type TransportConfig struct {
-	Mode        string `json:"mode,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	Path            string `json:"path,omitempty"`
+	Fingerprint     string `json:"fingerprint,omitempty"`
+	TrafficProfile  string `json:"lc_traffic_profile,omitempty"`
+	JitterMS        int    `json:"lc_jitter_ms,omitempty"`
+	ChaffBurst      int    `json:"lc_chaff_burst,omitempty"`
+	OpeningPadCount int    `json:"lc_opening_padding,omitempty"`
 	// PaddingBlocks adds 0..N random extra 256-byte zero blocks to each record.
 	PaddingBlocks int `json:"padding_blocks"`
 	// IdleCoverMS enables authenticated dummy frames after an idle period.
@@ -69,11 +86,15 @@ type TransportConfig struct {
 // the existing stream_path (or URL path) used when Path is omitted.
 func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig, error) {
 	out := TransportConfig{
-		Mode:          strings.ToLower(strings.TrimSpace(in.Mode)),
-		Path:          strings.TrimSpace(in.Path),
-		Fingerprint:   strings.ToLower(strings.TrimSpace(in.Fingerprint)),
-		PaddingBlocks: in.PaddingBlocks,
-		IdleCoverMS:   in.IdleCoverMS,
+		Mode:            strings.ToLower(strings.TrimSpace(in.Mode)),
+		Path:            strings.TrimSpace(in.Path),
+		Fingerprint:     strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+		TrafficProfile:  strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
+		PaddingBlocks:   in.PaddingBlocks,
+		IdleCoverMS:     in.IdleCoverMS,
+		JitterMS:        in.JitterMS,
+		ChaffBurst:      in.ChaffBurst,
+		OpeningPadCount: in.OpeningPadCount,
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -113,11 +134,50 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 			return TransportConfig{}, errors.New("lc: transport path contains whitespace or a control character")
 		}
 	}
+	switch out.TrafficProfile {
+	case "", TrafficLegacy:
+		out.TrafficProfile = TrafficLegacy
+		if out.JitterMS != 0 || out.ChaffBurst != 0 || out.OpeningPadCount != 0 {
+			return TransportConfig{}, errors.New("lc: jitter, chaff bursts and opening padding require lc_traffic_profile=browser; legacy preserves the opt-in wire format")
+		}
+	case TrafficBrowser:
+		// A fresh browser profile enables every shaping mechanism. This is a
+		// heuristic profile, not a claim of capture-fitted browser traffic.
+		if out.PaddingBlocks == 0 {
+			out.PaddingBlocks = 12
+		}
+		if out.IdleCoverMS == 0 {
+			out.IdleCoverMS = 1800
+		}
+		if out.JitterMS == 0 {
+			out.JitterMS = 4
+		}
+		if out.ChaffBurst == 0 {
+			out.ChaffBurst = 3
+		}
+		if out.OpeningPadCount == 0 {
+			out.OpeningPadCount = 3
+		}
+	default:
+		return TransportConfig{}, fmt.Errorf("lc: unsupported lc_traffic_profile %q", in.TrafficProfile)
+	}
 	if out.PaddingBlocks < 0 || out.PaddingBlocks > MaxPaddingBlocks {
 		return TransportConfig{}, fmt.Errorf("lc: padding_blocks must be between 0 and %d", MaxPaddingBlocks)
 	}
 	if out.IdleCoverMS != 0 && (out.IdleCoverMS < MinIdleCoverMS || out.IdleCoverMS > MaxIdleCoverMS) {
 		return TransportConfig{}, fmt.Errorf("lc: idle_cover_ms must be 0 or between %d and %d", MinIdleCoverMS, MaxIdleCoverMS)
+	}
+	if out.TrafficProfile == TrafficLegacy && (out.PaddingBlocks > 0 || out.IdleCoverMS > 0) && out.JitterMS != 0 {
+		return TransportConfig{}, errors.New("lc: legacy profile cannot combine enhanced shaping")
+	}
+	if out.JitterMS < 0 || out.JitterMS > MaxJitterMS {
+		return TransportConfig{}, fmt.Errorf("lc: lc_jitter_ms must be between 0 and %d", MaxJitterMS)
+	}
+	if out.ChaffBurst < 0 || out.ChaffBurst > MaxChaffBurst {
+		return TransportConfig{}, fmt.Errorf("lc: lc_chaff_burst must be between 0 and %d", MaxChaffBurst)
+	}
+	if out.OpeningPadCount < 0 || out.OpeningPadCount > MaxOpeningPad {
+		return TransportConfig{}, fmt.Errorf("lc: lc_opening_padding must be between 0 and %d", MaxOpeningPad)
 	}
 	return out, nil
 }

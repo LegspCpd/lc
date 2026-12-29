@@ -28,7 +28,8 @@ func startTransportIntegration(t *testing.T, mode, fingerprint string, shaping .
 	if err != nil {
 		t.Fatalf("LoadServerConfig: %v", err)
 	}
-	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS}
+	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
+		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount}
 	relay, err := NewServer(sc)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -62,7 +63,8 @@ func startTransportIntegration(t *testing.T, mode, fingerprint string, shaping .
 	cc.ServerURL = ts.URL + StreamPath
 	cc.ServerName = "example.com"
 	cc.CAFile = filepath.Join(dir, "test-ca.pem")
-	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS}
+	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
+		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
 	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
 		t.Fatalf("write test CA: %v", err)
@@ -225,6 +227,73 @@ func TestTrafficShapingAcrossCarriersEndToEnd(t *testing.T) {
 			}
 			if !used {
 				t.Fatalf("shaped session did not use carrier %s", mode)
+			}
+		})
+	}
+}
+
+func TestBrowserShapingAcrossCarriersEndToEnd(t *testing.T) {
+	echoAddr := startTCPEcho(t)
+	payload := make([]byte, maxFramePayload+29)
+	for i := range payload {
+		payload[i] = byte((i*43 + 13) % 251)
+	}
+	// Explicit values keep unit CI fast while exercising every mechanism. The
+	// browser profile defaults are checked separately in traffic_v2_test.go.
+	shaping := TransportConfig{TrafficProfile: TrafficBrowser, JitterMS: 3, ChaffBurst: 4, OpeningPadCount: 4}
+	carriers := []struct {
+		mode string
+		fp   string
+	}{
+		{TransportHTTPS, FingerprintChrome},
+		{TransportGRPC, FingerprintChrome},
+		{TransportWS, FingerprintChrome},
+		{TransportHTTPUpgrade, FingerprintChrome},
+		{TransportQUIC, FingerprintGo},
+	}
+	for _, carrier := range carriers {
+		mode := carrier.mode
+		t.Run(mode, func(t *testing.T) {
+			proxyAddr, relay := startTransportIntegration(t, mode, carrier.fp, shaping)
+			conn, err := dialSOCKSConnect(proxyAddr, echoAddr, 15*time.Second)
+			if err != nil {
+				t.Fatalf("SOCKS CONNECT: %v", err)
+			}
+			writeDone := make(chan error, 1)
+			go func() {
+				if _, writeErr := conn.Write(payload); writeErr != nil {
+					writeDone <- writeErr
+					return
+				}
+				half, ok := conn.(interface{ CloseWrite() error })
+				if !ok {
+					writeDone <- nil
+					return
+				}
+				writeDone <- half.CloseWrite()
+			}()
+			if err := conn.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(conn)
+			_ = conn.Close()
+			if err != nil {
+				t.Fatalf("reading browser-shaped echo: %v (received %d of %d)", err, len(got), len(payload))
+			}
+			if err := <-writeDone; err != nil {
+				t.Fatalf("browser-shaped write/half-close: %v", err)
+			}
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("browser-shaped echo mismatch: got %d bytes, want %d", len(got), len(payload))
+			}
+			used := false
+			for _, usage := range relay.TransportUsage() {
+				if usage.Mode == mode && usage.Accepted > 0 {
+					used = true
+				}
+			}
+			if !used {
+				t.Fatalf("browser-shaped session did not use carrier %s", mode)
 			}
 		})
 	}

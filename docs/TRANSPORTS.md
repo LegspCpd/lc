@@ -203,6 +203,23 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
 并重启。它们不改变外层 ALPN、HTTP 形态、证书或 uTLS 指纹，也不替代 REALITY、
 Salamander 等协议级设计。
 
+### 3.1 当前 `main`：浏览器启发式档与兼容
+
+新 `lc init` 的两端模板显式写入 `"lc_traffic_profile":"browser"`。归一化默认：
+`padding_blocks=12`、`idle_cover_ms=1800`、`lc_jitter_ms=4`、`lc_chaff_burst=3`、
+`lc_opening_padding=3`。显式数值范围分别为 0..64、100..60000（或旧档 0）、
+0..500、0..16、0..8；`browser` 中显式 0 仍取该档默认值，没有单字段禁用语义。
+`legacy` 是空档位的兼容别名；它保留原来的 `padding_blocks`/`idle_cover_ms`
+解释并拒绝新抖动/突发/开头字段。新模板带认证开头填充和突发空闲 `CHAFF`，只有
+识别第 9 型帧的端能接收；当前不自动探测对端能力，需两端同步配置。旧配置文件
+不修改；旧客户端连接新端也不保证收到正确的对称档位。
+
+`browser` 是静态参数组合，不是从真实站点的浏览器 trace 训练出的生成模型：
+它不增加固定握手尺寸、自适应活跃流突发、上下行解耦或伪造 HTTP 头。会增加
+CPU/带宽/尾延迟，具体耗损取决于应用记录大小和静默间隔，尚未端到端基准测试。
+为兼容部署可把两端都设回 `legacy` 并保留原来的显式字段。详见
+[PROTOCOL.md](PROTOCOL.md) 的 `browser` 节与 [LC_VNEXT.md](LC_VNEXT.md)。
+
 ## 4. 可以期待什么，不能期待什么
 
 - **有实际变化的观察面。** 默认 HTTPS 是 h2 内容流；`ws` 有标准 HTTP/1.1
