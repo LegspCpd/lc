@@ -3,7 +3,6 @@ package panel
 import (
 	"errors"
 	"net/http"
-	"net/url"
 	"testing"
 	"time"
 
@@ -295,7 +294,6 @@ func TestTrafficRateAPIPersistsValidatesAndAppliesLive(t *testing.T) {
 	if created.Client.TrafficRateBytesPerSec != 0 {
 		t.Fatalf("new client unexpectedly shaped: %+v", created.Client)
 	}
-	path := "/api/clients/" + url.PathEscape(id)
 	status, body := updateAccessClient(t, api, id, map[string]any{"traffic_rate_bytes_per_sec": uint64(1 << 20)})
 	if status != http.StatusOK {
 		t.Fatalf("set rate: %d %s", status, body)
