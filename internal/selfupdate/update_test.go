@@ -22,12 +22,14 @@ import (
 )
 
 type releaseFixture struct {
-	server   *httptest.Server
-	tag      string
-	archive  []byte
-	checksum string
-	asset    string
-	gets     atomic.Int32
+	server       *httptest.Server
+	tag          string
+	archive      []byte
+	checksum     string
+	asset        string
+	gets         atomic.Int32
+	metadataAuth atomic.Value
+	downloadAuth atomic.Value
 }
 
 func (f *releaseFixture) handler(w http.ResponseWriter, r *http.Request) {
@@ -37,12 +39,15 @@ func (f *releaseFixture) handler(w http.ResponseWriter, r *http.Request) {
 	}}
 	switch r.URL.Path {
 	case "/releases/latest", "/releases/tags/" + f.tag:
+		f.metadataAuth.Store(r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(rel)
 	case "/download/" + f.asset:
+		f.downloadAuth.Store(r.Header.Get("Authorization"))
 		f.gets.Add(1)
 		_, _ = w.Write(f.archive)
 	case "/download/" + f.asset + ".sha256":
+		f.downloadAuth.Store(r.Header.Get("Authorization"))
 		f.gets.Add(1)
 		_, _ = w.Write([]byte(f.checksum + "  " + f.asset + "\n"))
 	default:
@@ -162,6 +167,57 @@ func TestCheckOnlyDoesNotDownloadOrModify(t *testing.T) {
 	}
 	if got := readInstalled(t, dir, "lcd"); got != "old-lcd" {
 		t.Fatalf("lcd modified by check: %q", got)
+	}
+	if got := f.metadataAuth.Load(); got != "" {
+		t.Fatalf("anonymous metadata request sent Authorization: %v", got)
+	}
+}
+
+func TestUpdateAuthenticatesOnlyMetadataRequest(t *testing.T) {
+	f := newReleaseFixture(t, "v3.1.0")
+	dir := t.TempDir()
+	writeInstalled(t, dir, "old-lc", "old-lcd", 0o750, 0o700)
+	const secret = "test-update-token-not-for-logs"
+	opts := testOptions(f, dir, "v2.6.0", noVerify)
+	opts.Token = "  " + secret + "\n"
+	result, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("authenticated update failed: %v", err)
+	}
+	if !result.Updated {
+		t.Fatalf("authenticated update did not replace binaries: %+v", result)
+	}
+	if got := f.metadataAuth.Load(); got != "Bearer "+secret {
+		t.Fatalf("metadata Authorization = %q", got)
+	}
+	if got := f.downloadAuth.Load(); got != "" {
+		t.Fatalf("artifact download received Authorization: %v", got)
+	}
+	if f.gets.Load() != 2 {
+		t.Fatalf("downloaded %d artifacts, want archive + checksum", f.gets.Load())
+	}
+}
+
+func TestMetadataRateLimitGuidanceDoesNotExposeToken(t *testing.T) {
+	const secret = "test-rate-limit-token-do-not-print"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+secret {
+			t.Errorf("metadata Authorization = %q", got)
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(server.Close)
+	opts := Options{
+		CurrentVersion: "v2.13.0", Repo: "LegspCpd/lc", APIBase: server.URL,
+		Client: server.Client(), Token: secret, CheckOnly: true,
+		Verify: noVerify,
+	}
+	_, err := Run(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), "rate limit") {
+		t.Fatalf("403 error = %v", err)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatal("403 error exposed the metadata token")
 	}
 }
 

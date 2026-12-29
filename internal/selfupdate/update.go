@@ -47,11 +47,14 @@ type Options struct {
 	Repo             string
 	BinDir           string
 	APIBase          string
-	CheckOnly        bool
-	Force            bool
-	Client           *http.Client
-	Verify           func(ctx context.Context, binary, name, wantVersion string) error
-	replace          func(oldPath, newPath string) error
+	// Token is an optional GitHub credential sent only on the release metadata
+	// request. It is never attached to archive or checksum downloads.
+	Token     string
+	CheckOnly bool
+	Force     bool
+	Client    *http.Client
+	Verify    func(ctx context.Context, binary, name, wantVersion string) error
+	replace   func(oldPath, newPath string) error
 }
 
 // Result describes what Run discovered or changed.
@@ -199,12 +202,21 @@ func fetchRelease(ctx context.Context, opts Options) (release, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "lc-selfupdate")
+	if token := strings.TrimSpace(opts.Token); token != "" {
+		if strings.ContainsAny(token, "\r\n") {
+			return release{}, errors.New("release metadata token contains invalid control characters")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := opts.Client.Do(req)
 	if err != nil {
 		return release{}, fmt.Errorf("query release metadata: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			return release{}, fmt.Errorf("query release metadata: HTTP %d (GitHub API rate limit or access denied; an optional update token may help, or retry later)", resp.StatusCode)
+		}
 		return release{}, fmt.Errorf("query release metadata: HTTP %d", resp.StatusCode)
 	}
 	raw, err := readLimited(resp.Body, maxMetadataBytes)

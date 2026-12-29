@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -165,7 +166,7 @@ func runUpdate(args []string) error {
 	}
 	result, err := selfupdate.Run(context.Background(), selfupdate.Options{
 		CurrentVersion: version, RequestedVersion: *requested, Repo: *repo,
-		BinDir: dir, APIBase: *apiBase, CheckOnly: *check, Force: *force,
+		BinDir: dir, APIBase: *apiBase, Token: updateToken(*apiBase), CheckOnly: *check, Force: *force,
 	})
 	if result.RolledBack {
 		fmt.Fprintln(os.Stderr, "lc update: replacement failed; previous binaries were restored")
@@ -184,6 +185,22 @@ func runUpdate(args []string) error {
 		fmt.Printf("lc is up to date (%s)\n", result.TargetVersion)
 	}
 	return nil
+}
+
+// updateToken returns an optional credential for the official GitHub API.
+// An explicit API base is used by staging/tests, so ambient credentials must
+// never be forwarded there. The self-updater only sends the result on its
+// metadata request, never on public archive or checksum downloads.
+func updateToken(apiBase string) string {
+	if apiBase != "" {
+		return ""
+	}
+	for _, name := range []string{"LC_UPDATE_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
+		if token := strings.TrimSpace(os.Getenv(name)); token != "" {
+			return token
+		}
+	}
+	return ""
 }
 
 func runInit(args []string) error {
