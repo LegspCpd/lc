@@ -890,7 +890,9 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   for (const event of trail.events) {
     expect(event.actor).toBe("Primary administrator");
     expect(event.role).toBe("admin");
-    expect(event.status).toBe(200);
+    // Creation routes answer 201; the trail preserves the original 2xx status.
+    expect(event.status).toBeGreaterThanOrEqual(200);
+    expect(event.status).toBeLessThan(300);
     expect(event.operator).toBeUndefined();
     expect(Object.keys(event).sort()).toEqual(["action", "actor", "method", "path", "role", "sequence", "status", "timestamp"]);
   }
