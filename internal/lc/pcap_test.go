@@ -275,7 +275,6 @@ func TestTrafficReportRejectsUnsafeOrUnsupportedInput(t *testing.T) {
 	if _, err := AnalyzePCAP(bytes.NewReader(valid), TrafficReportOptions{}); err != nil {
 		t.Fatalf("baseline valid input failed: %v", err)
 	}
-	otherFrame := testIPv4Packet(17, [4]byte{192, 0, 2, 1}, [4]byte{192, 0, 2, 2}, 0, testUDPSegment(1001, 2001, []byte{1}))
 	missingData := append([]byte(nil), testPCAP(binary.LittleEndian, false, 101)...)
 	var missingPrefix [16]byte
 	binary.LittleEndian.PutUint32(missingPrefix[8:12], uint32(len(validFrame)))
@@ -319,6 +318,7 @@ func (r errorReaderForTest) Read([]byte) (int, error) { return 0, r.err }
 
 func TestAnalyzePCAPRecordValidationAndLimits(t *testing.T) {
 	frame := testIPv4Packet(17, [4]byte{192, 0, 2, 1}, [4]byte{192, 0, 2, 2}, 0, testUDPSegment(1000, 2000, []byte{9}))
+	otherFrame := testIPv4Packet(17, [4]byte{192, 0, 2, 1}, [4]byte{192, 0, 2, 2}, 0, testUDPSegment(1001, 2001, []byte{1}))
 	tests := []struct {
 		name     string
 		capture  []byte
