@@ -325,6 +325,17 @@ func (c *Client) dialContextError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// A socket deadline derived from ctx can fire just before the context's
+	// timer marks ctx done. In that window a read returns os.ErrDeadlineExceeded
+	// even though the caller's deadline has already elapsed. Preserve the
+	// public cancellation contract without relabeling an independent, earlier
+	// network timeout as a caller deadline.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return context.DeadlineExceeded
+		}
+	}
 	return err
 }
 
