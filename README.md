@@ -76,8 +76,9 @@ QUIC 或 gRPC 消息前缀。总量在进程内累计，重启归零，不是账
 （19 MiB 内存、2 轮、单通道、16 字节随机盐、32 字节输出）计算，`panel.json`
 只保存验证器与盐。旧版 PBKDF2-HMAC-SHA256 记录仍可验证；旧管理员成功登录后
 会原子升级为 Argon2id，磁盘写入失败则保留原验证器，不阻断登录。此变更不改变
-LC-1 线协议，也不把当前回环明文 HTTP 管理面变成远程 HTTPS 服务；远程访问仍应
-经 SSH 隧道或等价的可信加密通道。
+LC-1 线协议，也不把当时默认的回环明文 HTTP 管理面自动变成远程 HTTPS 服务；
+远程访问仍可经 SSH 隧道或等价的可信加密通道。`v2.19.0` 起另提供默认关闭的
+可选 HTTPS 管理入口，见下文与 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
 
 `v2.7.0` 增加面向 Linux/Android 发布档的 `lc update` 自更新命令：按当前
 架构从公开 GitHub Release 下载归档及其 SHA-256 摘要，核对摘要后在安装目录内
@@ -132,6 +133,14 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 重置或重启不会抹掉后者，轮换保留最后成功落盘的配额基线而不迁移旧身份的
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
+
+**`v2.19.0` 的实验增量**是默认关闭、按需启用的 HTTPS 管理面板入口：
+`lcd` 可在同一进程同时保留回环明文监听并增加一个 TLS 1.3 HTTPS listener，
+共用路由、API 与管理员会话，不改 LC-1 协议或客户端 bundle。只指定监听时
+复用中继证书，也可通过独立证书/私钥配置；TLS 响应带 HSTS、会话 Cookie 为
+`Secure`，明文响应不伪装。它没有自动签发/续期证书、HTTP 跳转、mTLS 或多管理员，
+也不会自动修改防火墙。配置、启动失败条件与验证边界见
+[docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
 
 **`v2.18.0` 的实验增量**是面向 fleet 节点的主动存活探测
 `lc probe -config fleet.json [-node NAME] [-timeout 5s] [-json]`。它按顺序
@@ -214,7 +223,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.18.0 发布说明](docs/RELEASE_v2.18.0.md)。
+> 与限制见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)。
 
 ## 自动更新（v2.7.0）
 
@@ -325,12 +334,21 @@ lcd -data-dir "$HOME/.local/share/lc" \
 - `stream_path`：首次启动随机生成、保存在 `panel.json` 中的中继路径。不要公开
   数据目录或包含完整连接 URL 的诊断信息。
 
-控制台只监听回环地址的**明文 HTTP**。本机打开 `http://127.0.0.1:2095`；远程
-服务器通过 SSH 隧道访问，不要把 `2095` 暴露到公网：
+默认控制台只监听回环地址的**明文 HTTP**。本机打开 `http://127.0.0.1:2095`；
+远程服务器通过 SSH 隧道访问，不要把明文 `2095` 直接暴露到公网：
 
 ```sh
 ssh -L 2095:127.0.0.1:2095 user@relay.example.com
 ```
+
+需要直接 HTTPS 入口时，可显式设置 `LC_PANEL_TLS_LISTEN`（命令行
+`-panel-tls-listen`）；仅设置它时复用中继证书，也可同时配置
+`LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY`（或对应 `-panel-tls-cert` /
+`-panel-tls-key`）指定独立证书。独立证书和私钥必须成对提供，HTTPS 监听关闭时
+不接受多余的证书选项。两种部署脚本只在新安装的环境文件里写入空默认项，
+已有安装请手工编辑；rootless 的 HTTPS 端口也必须在 `1024..65535`。默认明文
+入口仍运行，证书签发/续期、自动跳转和防火墙仍需自行处理，详见
+[docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
 
 首次打开设置管理员密码（10–128 个字符），之后登录。密码仅以加盐的 Argon2id
 验证器保存；从旧版本升级后会在首次成功登录时自动迁移。在“客户端”页新建身份，
@@ -364,9 +382,10 @@ lc client --config ./client.json
   也不能当持久化账单。`last_seen` 是会话事件时间，不表示持续在线探测。
   有效载荷配额计数是单独的持久化例外，但它只是可丢失未落盘尾数的软预算，
   同样不能当账单。
-- 面板不提供自动 TLS 续期、多管理员/RBAC、公网 HTTPS、审计日志导出或持久化
-  流量账本或完整计费审计。默认自签证书适合预览/私有客户端；正式站点请使用受信证书并限制
-  面板访问。
+- 面板不提供自动 TLS 签发/续期或热重载、HTTP 自动跳转、mTLS、多管理员/RBAC、
+  审计日志导出或持久化流量账本或完整计费审计。`v2.19.0` 的可选 HTTPS 监听
+  是直接访问基础，不会替部署者配置证书或防火墙；默认自签证书适合预览/受控
+  客户端，正式站点请使用受信证书并限制面板与中继的暴露面。
 - “生命周期通知”默认关闭。Webhook URL 可能内含第三方令牌，保存后只显示
   `https://主机/…`，不再返回完整路径或查询串；该 URL 随 `panel.json` 以
   `0600` 保护，但没有独立加密。通知只记录操作元数据，不保证远端收到、不重放
@@ -450,7 +469,7 @@ Release 一致的 13 个 Linux 架构之一。`LC_HOST` 是客户端连接用的
 | systemd 单元 | `/etc/systemd/system/lc.service` |
 | 服务账户 | 系统用户/组 `lc`，无登录 shell、只授予 `CAP_NET_BIND_SERVICE` |
 | 公网中继 | TLS TCP `:443` 与 UDP/QUIC `:443`；证书缺失时首次启动自动生成自签证书 |
-| 管理面板 | 明文 HTTP，仅监听 `127.0.0.1:2095`，无公网暴露 |
+| 管理面板 | 默认明文 HTTP，仅监听 `127.0.0.1:2095`，无公网暴露；可选 HTTPS 监听默认关闭 |
 
 部署后通过 SSH 隧道完成首次管理员设置：
 
@@ -462,7 +481,9 @@ journalctl -u lc.service -f
 ```
 
 默认自签证书适合先跑通私有客户端；正式域名请在 `/etc/lc/lc.env` 设置
-`LC_TLS_CERT`、`LC_TLS_KEY`（需重启服务）；使用 QUIC 时还需在防火墙/云安全组
+`LC_TLS_CERT`、`LC_TLS_KEY`（需重启服务）；可选 HTTPS 面板的
+`LC_PANEL_TLS_LISTEN` 与独立证书项见 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
+使用 QUIC 时还需在防火墙/云安全组
 同时放行 `443/tcp` 与 `443/udp`（仅用 TCP 载体可只开 TCP）。
 可用 `LC_PORT`、`LC_PANEL_PORT` 避开已占用端口，或用 `LC_VERSION` 固定版本。
 如自定义了 `LC_BIN_DIR`、`LC_DATA_DIR`、`LC_ENV_FILE`、`LC_UNIT_FILE`、
@@ -518,7 +539,7 @@ rootless 只支持普通 Linux 用户会话；Android/Termux 仍只能用上面�
 | 用户 systemd 单元（仅该模式） | `${XDG_CONFIG_HOME:-~/.config}/systemd/user/lc.service` |
 | 进程身份 | 安装者本人的普通 UID；无 root、无 `CAP_NET_BIND_SERVICE` 或其他授权 |
 | 公网中继 | TCP TLS `:8443` 与 UDP/QUIC `:8443`；默认自签证书，缺证书时首启生成 |
-| 管理面板 | 明文 HTTP，仅 `127.0.0.1:2096`；不会自动绑定公网或开防火墙 |
+| 管理面板 | 默认明文 HTTP，仅 `127.0.0.1:2096`；HTTPS 监听默认关闭，任何新增监听都不会自动开防火墙 |
 | 配置档位标识 | 环境文件 `LC_PROFILE=rootless`，命令行 `-profile rootless` |
 
 `8443/tcp` 和 `8443/udp` 都由当前用户绑定，因此必须 ≥1024；要对外使用 443 或

@@ -10,11 +10,29 @@ Docker、Node、数据库或面板代理，也不是第三方代理内核的管�
 | --- | --- | --- | --- |
 | Public relay | `:443` | TLS 1.3 + 当前 `transport.mode` 的 LC-1 中继与 cover | 公网，需要客户端可达 |
 | Admin panel | `127.0.0.1:2095` | 明文 HTTP 管理页面和 `/api/*` | 仅本机；远程用 SSH 本地转发 |
+| Admin panel TLS（可选，`v2.19.0`） | 默认不监听 | 同一管理应用与 `/api/*` 的 HTTPS 入口 | 仅显式配置时监听；公网暴露需自行限制与保护 |
 
-两个服务由同一个 `lcd` 进程管理；任一监听异常退出，进程进入关闭流程并返回非零。
-`SIGINT`/`SIGTERM` 有 10 秒优雅关闭窗口。面板不是公网 HTTPS 服务，部署者不得
-把 `-panel-listen` 改成 `0.0.0.0` 后直接暴露；需要反向代理时由可信网关终止 TLS
-并把管理面置于认证/访问控制之后。预览版不附带该反向代理配置。
+默认服务由同一个 `lcd` 进程管理；任一已启用监听异常退出，进程进入关闭流程并
+返回非零，`SIGINT`/`SIGTERM` 有 10 秒优雅关闭窗口。部署者不得把明文
+`-panel-listen` 改成 `0.0.0.0` 后直接暴露；默认远程访问用 SSH 本地转发，需要
+反向代理时由可信网关终止 TLS 并把管理面置于访问控制之后，预览版不附带该
+反向代理配置。
+
+### 可选 HTTPS 管理入口（`v2.19.0`）
+
+`-panel-tls-listen`（或 `LC_PANEL_TLS_LISTEN`）显式开启**额外**的 HTTPS
+management listener；空值不开启，已有安装无需迁移。它最低使用 TLS 1.3，
+支持 HTTP/2 与 HTTP/1.1，复用当前进程的管理路由、登录 CSRF 规则与会话。
+证书/私钥可用 `-panel-tls-cert`/`-panel-tls-key`（或
+`LC_PANEL_TLS_CERT`/`LC_PANEL_TLS_KEY`）单独指定，二者必须成对；都省略则
+复用中继证书。HTTPS 监听关闭时提供证书项、仅提供配对中的一项或密钥加载失败
+都在服务启动前报错。rootless 的该端口与其他面板端口一样须在 `1024..65535`。
+新增监听不会关闭明文入口，也不会改防火墙；默认明文入口应继续留在回环地址。
+HTTPS 响应带 `Strict-Transport-Security: max-age=31536000`（无
+`includeSubDomains`/preload），明文响应不带 HSTS；登录 Cookie 在 TLS 上带
+`Secure`，继续是 `HttpOnly`、`SameSite=Strict`。没有自动跳转、证书自动签发、
+续期、热重载、mTLS 或证书上传页面。配置、例子与实测边界见
+[PANEL_HTTPS.md](PANEL_HTTPS.md)。
 
 `v2.3.0` 起公网中继默认仍是 HTTPS/HTTP2，也可由管理员在面板切换为 gRPC 风格
 分帧、WebSocket 或 HTTP Upgrade。模式、路径与客户端 TLS 指纹一起保存在
@@ -91,7 +109,7 @@ lcd -data-dir /var/lib/lc -host relay.example.com \
   比较使用常量时间。旧版 PBKDF2-HMAC-SHA256 验证器仍可登录，并在成功登录后
   原子升级为 Argon2id，磁盘写入失败则保留旧验证器而不阻断登录。
 - 登录成功生成 256 位随机会话令牌，仅保存在进程内存；Cookie 为 HttpOnly、
-  SameSite=Strict、12 小时，直接 HTTPS 访问时带 Secure。经 SSH HTTP 隧道访问时
+  SameSite=Strict、12 小时，直接经 HTTPS 可选监听访问时带 Secure。经 SSH HTTP 隧道访问时
   Cookie 不要求 Secure，因为浏览器看到的是 `http://127.0.0.1`。
 - 除 logout 外，受保护 API 要有效会话。写请求还要求
   `X-LC-Request: dashboard`。跨站简单表单不能附加该头，配合 SameSite=Strict
@@ -512,7 +530,8 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
 ## 已知限制
 
 - 实验性版本：管理面和仪表盘尚未经过独立审计，也未做真实公网/跨单位部署验证。
-- 没有自动证书续期、多实例共享状态、数据库、集群、备份恢复 UI 或高可用。
+- 没有自动证书签发/续期或热重载、HTTP 自动跳转、mTLS、多管理员/RBAC、多实例
+  共享状态、数据库、集群、备份恢复 UI 或高可用。可选 HTTPS 入口不自动开防火墙。
 - 在线、有效载荷、认证记录和开销的传输遥测均为单进程内存统计，不含目标级
   明细、历史曲线或持久化；重启归零，崩溃时未提交的瞬时值可能丢失，不能当
   账单或流量封顶。独立的有效载荷配额是持久化软预算：最后在途块可能使实际
@@ -535,6 +554,6 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
 - rootless 档只消除部署时对 root 的依赖，不把普通用户进程变成安全沙箱；同一
   UID 的代码仍可访问数据目录内的私钥、身份和配置。它不申请 capabilities，不能
   绑定 1024 以下端口，也不会自动改防火墙、开启管理员 linger 或保证崩溃/重启
-  后后台进程自动恢复；管理面仍应只走回环或可信加密通道。`profile` 只是档位
+  后后台进程自动恢复；明文管理面仍应只走回环或可信加密通道。`profile` 只是档位
   观测字段，不是额外授权或匿名性证明。
 - 全量自动化由 GitHub Actions 执行；公开 Release 代表通过了当次流水线，不等同于第三方安全审计或生产适用性认证。

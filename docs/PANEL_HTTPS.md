@@ -1,0 +1,80 @@
+# 可选的 HTTPS 管理面板（`v2.19.0`）
+
+`v2.19.0` 为 `lcd` 增加一个**默认关闭**的 HTTPS 管理监听。它与原有回环明文
+管理端口、管理 API 和 LC-1 中继共用同一进程，但使用独立 listener 和 TLS
+配置；它不是新的 LC-1 载体，不改变客户端 bundle、线协议、部署档位或管理员
+认证。默认安装仍只有 `127.0.0.1:2095`（rootless 为 `:2096`）的明文 HTTP，
+不需要升级后重新配置。仓库仍不自动申请证书、续期、开放防火墙或配置公网
+反向代理。
+
+## 启用方式
+
+设置可从命令行或环境文件提供；systemd 部署通过环境文件配置：
+
+| 命令行 | 环境变量 | 作用 |
+| --- | --- | --- |
+| `-panel-tls-listen` | `LC_PANEL_TLS_LISTEN` | HTTPS 管理监听地址；空值关闭，可写 `host:port` 或 `:port` |
+| `-panel-tls-cert` | `LC_PANEL_TLS_CERT` | 独立 PEM 证书链；空值复用中继证书 |
+| `-panel-tls-key` | `LC_PANEL_TLS_KEY` | 与证书配对的 PEM 私钥；必须与上述证书成对提供 |
+
+只设置监听地址时，HTTPS 入口复用中继的证书与私钥，包括首次启动生成的自签
+证书。正式对外使用时建议给面板单独签发受浏览器信任的证书/密钥，减少共享
+同一私钥的范围，并让中继与面板使用各自匹配的主机名。也可以复用明确的公信
+中继证书；自签证书需要客户端显式信任，不能期待普通浏览器无提示接受。
+
+例如在 rootless 安装的环境文件中保留回环明文端口，同时增加：
+
+```sh
+LC_PANEL_TLS_LISTEN=panel.example.com:9443
+LC_PANEL_TLS_CERT=/home/user/.config/lc/panel-fullchain.pem
+LC_PANEL_TLS_KEY=/home/user/.config/lc/panel-key.pem
+```
+
+随后按安装方式执行 `lc-user restart` 或 `systemctl restart lc`，在防火墙或
+云安全组只放行所需的 TCP 端口，再访问 `https://panel.example.com:9443`。
+rootless 档的 HTTPS 端口必须为 `1024..65535`，由启动时的档位检查约束。
+配置了专用证书但未设置监听、只配置证书或私钥其中之一、证书和私钥不能读取
+或配对、或端口已被占用时，启动失败而不是回退到未加密的公网入口。
+
+`deploy.sh` 与 `deploy-rootless.sh` 只为**新安装**生成的 `lc.env` 加入三个
+空默认项；升级不会覆盖已有环境文件。新增 HTTPS 监听不会自动修改防火墙。
+目标机已有的中继证书若被替换，共享它的 HTTPS 入口也随下次重启使用新证书。
+
+## 同时运行的两个面
+
+- 新入口复用同一套路由、HTML、API、CSRF 校验和管理员凭据，不复制数据目录。
+  明文监听仍然保持运行；本版没有单独关闭明文监听的开关。若启用公网 HTTPS，
+  应让 `LC_PANEL_LISTEN` 继续留在回环地址，而不是把明文端口也公开。
+- HTTPS 最低为 TLS 1.3，ALPN 提供 HTTP/2 和 HTTP/1.1。Go 的 HTTP 服务负责
+  握手和会话，证书校验由访问它的浏览器或客户端完成；仓库不实现 TLS。
+- 响应只在请求本身经 TLS 到达时带
+  `Strict-Transport-Security: max-age=31536000`；明文响应不带该头。会话 Cookie
+  的 `Secure` 也按当前连接是否为 TLS 设置，因此 HTTPS 登录得到 `Secure`、
+  `HttpOnly`、`SameSite=Strict`。这不把已经明文发出的密码或 Cookie 变成加密，
+  也没有明文到 HTTPS 的自动跳转。
+- 管理面仍要求 `X-LC-Request: dashboard` 写请求头、同源 CSP、防帧和
+  `no-store`；每个客户端、一次性会话、概述与 `/api/health` 的语义均不变。
+
+## 边界
+
+这是**可选的远程 HTTPS 入口基础**，不是完整远程访问网关。没有自动 ACME/
+Let's Encrypt 签发或续期、证书上传页面、热重载、自动 HTTP→HTTPS 跳转、
+客户端证书/mTLS、多管理员/RBAC、源地址允许列表或内建 WAF。证书变更需要
+手动替换文件并重启。HSTS 只作用于浏览器所见的主机，不含
+`includeSubDomains` 或 preload；它不能代替正确证书、最小暴露面和访问控制。
+没有 QUIC/HTTP3 管理监听，也不提供面板流量与 LC-1 数据面的性能/抗探测结论。
+
+自签证书和直接暴露 TLS 端口只适合受控环境；直接公网 HTTPS 需要自行签发并
+保护证书私钥、限制网络入口、保持版本更新，并承担证书与浏览器兼容测试之外的
+运维责任。它不会自动改变 rootless/root-assisted 的权限或网络边界。
+
+## 验证口径
+
+Go 回环测试检查默认关闭、默认复用中继证书、独立证书路径、TLS 1.3 与
+HTTP/2、TLS 响应 HSTS、明文不发送 HSTS、`Secure` 会话 Cookie 和启动前错误
+配置拒绝。真实安装的两档 Chromium 验收各加跑一个独立场景：使用已安装的
+`lcd` 同时启动临时中继、回环明文面板与 HTTPS 面板，打开 HTTPS 页面完成首次
+管理员设置与刷新，检查协议、HSTS、Cookie 属性和运行条，并确认同进程的明文
+健康接口仍可用且无 HSTS。该测试显式接受临时自签证书，只验证浏览器行为和
+配置回环，不等价于公网 DNS、可信 CA、真实防火墙、长期值班或对所有浏览器
+的兼容认证。实际提交与流水线见 [RELEASE_v2.19.0.md](RELEASE_v2.19.0.md)。

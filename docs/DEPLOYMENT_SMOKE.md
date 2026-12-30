@@ -113,6 +113,13 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
    unit、状态目录、数据目录和本用户 `lcd` 进程全部清除。失败时上传报告并尝试
    清理这个一次性用户环境。其他 Linux 架构和 Android 不在这个真实运行范围内。
 
+`v2.19.0` 起两档 Playwright 验收还会各自自动运行第二个独立场景：使用刚安装
+的 `lcd` 在临时目录同时启动中继、回环明文管理面和额外的 HTTPS 管理监听，
+由真实 Chromium 打开临时自签 HTTPS 地址完成首次设置、检查 TLS/HTTP2、HSTS、
+`Secure` 会话 Cookie、刷新保留与版本/档位显示，并核对同进程明文健康接口仍
+可用且不带 HSTS。它不修改系统安装的默认回环明文端口或防火墙，也不验证公网
+证书签发/续期、mTLS 或长期公网暴露；边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md)。
+
 只有 staging、`browser-e2e` 与 `rootless-e2e` 均成功，且标签匹配 `v*` 的
 `publish` 才运行：校验归档后创建/更新 GitHub Release，上传上述 35 个受校验文件
 和安装器源码附件。含连字符后缀的标签按 prerelease 发布；正式标签更新 `latest`。
