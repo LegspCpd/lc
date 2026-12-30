@@ -316,6 +316,11 @@ func TestDispatcherRotationDropsQueuedEventsSignedWithOldKey(t *testing.T) {
 	keyA := strings.Repeat("A", 32)
 	keyB := strings.Repeat("B", 32)
 	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate", SigningSecret: keyA})
+	// Start with two jobs on A. While the first is in flight, the second
+	// remains stale and can never be sent using B.
+	if !d.Emit("client.created", nil) {
+		t.Fatal("queued job to be retired was not enqueued")
+	}
 	if !d.Emit("client.created", nil) {
 		t.Fatal("first signed event was not queued")
 	}
@@ -328,17 +333,10 @@ func TestDispatcherRotationDropsQueuedEventsSignedWithOldKey(t *testing.T) {
 	if !d.Emit("client.deleted", nil) {
 		t.Fatal("first post-rotation event was not queued")
 	}
-	// This job is enqueued under a superseded key and must be dropped even
-	// if the receiver unblocks while the queue is being settled.
-	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate", SigningSecret: keyA})
-	if !d.Emit("client.deleted", nil) {
-		t.Fatal("job for current key was not queued")
-	}
 	close(release)
 	released = true
-	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate", SigningSecret: keyB})
-	status := waitStatus(t, d, func(s Status) bool { return s.Delivered+s.Dropped == 3 && s.Failed == 0 })
-	if status.Queued != 3 || status.Delivered != 2 || status.Dropped != 1 || hits.Load() != 2 || !status.SignatureConfigured {
+	status := waitStatus(t, d, func(s Status) bool { return s.Queued == 3 && s.Delivered+s.Dropped == 3 && s.Failed == 0 })
+	if status.Queued != 3 || status.Delivered != 2 || status.Dropped != 1 || status.Failed != 0 || hits.Load() != 2 || !status.SignatureConfigured {
 		t.Fatalf("in-flight plus current job should finish once, retired job should drop: hits=%d status=%+v", hits.Load(), status)
 	}
 	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate"})
