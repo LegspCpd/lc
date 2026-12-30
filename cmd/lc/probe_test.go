@@ -179,3 +179,111 @@ func TestProbeRejectsOutOfRangeSamplesBeforeLoadingFleet(t *testing.T) {
 		}
 	}
 }
+
+func probeResultNames(results []probeNodeResult) []string {
+	names := make([]string, len(results))
+	for i := range results {
+		names[i] = results[i].Node
+	}
+	return names
+}
+
+func TestRankProbeResultsByFirstReplyIsStableAndPlacesFailuresLast(t *testing.T) {
+	report := probeReport{
+		Samples: 1,
+		Results: []probeNodeResult{
+			{Node: "failed-first", Error: "timeout"},
+			{Node: "tie-a", OK: true, LatencyMS: 20},
+			{Node: "slow", OK: true, LatencyMS: 80},
+			{Node: "failed-second", Error: "refused"},
+			{Node: "fast", OK: true, LatencyMS: 5},
+			{Node: "tie-b", OK: true, LatencyMS: 20},
+		},
+	}
+	rankProbeResults(&report)
+	if report.RankedBy != probeRankLatency {
+		t.Fatalf("ranked_by = %q, want %q", report.RankedBy, probeRankLatency)
+	}
+	want := []string{"fast", "tie-a", "tie-b", "slow", "failed-first", "failed-second"}
+	got := probeResultNames(report.Results)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("ranked order = %v, want %v", got, want)
+	}
+	// Ranking is display ordering only; it must not rewrite measurements or errors.
+	if report.Results[3].LatencyMS != 80 || report.Results[4].Error != "timeout" || report.Results[5].Error != "refused" {
+		t.Fatalf("ranking changed result data: %+v", report.Results)
+	}
+}
+
+func TestRankProbeResultsByMedianRTTPreservesTies(t *testing.T) {
+	report := probeReport{
+		Samples: 3,
+		Results: []probeNodeResult{
+			{Node: "median-8", OK: true, LatencyMS: 5, RTTMedianMS: 8},
+			{Node: "median-2-first", OK: true, LatencyMS: 90, RTTMedianMS: 2},
+			{Node: "failed", Error: "timeout"},
+			{Node: "median-2-second", OK: true, LatencyMS: 3, RTTMedianMS: 2},
+			{Node: "median-4.5", OK: true, LatencyMS: 100, RTTMedianMS: 4.5},
+		},
+	}
+	rankProbeResults(&report)
+	if report.RankedBy != probeRankMedianRTT {
+		t.Fatalf("ranked_by = %q, want %q", report.RankedBy, probeRankMedianRTT)
+	}
+	want := []string{"median-2-first", "median-2-second", "median-4.5", "median-8", "failed"}
+	got := probeResultNames(report.Results)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("ranked order = %v, want %v", got, want)
+	}
+	// Setup latency is not a tie-breaker: equal median RTT keeps config order.
+	if report.Results[0].LatencyMS != 90 || report.Results[1].LatencyMS != 3 {
+		t.Fatalf("tie order or latency changed: %+v", report.Results)
+	}
+}
+
+func TestRankedProbeReportAdvertisesBasisOnlyWhenRequested(t *testing.T) {
+	report := probeReport{
+		Format:    probeReportFormat,
+		TimeoutMS: 5000,
+		Samples:   3,
+		Results: []probeNodeResult{
+			{Node: "slow-setup", Transport: "https", OK: true, LatencyMS: 90, RTTMS: []int64{2, 2, 3}, RTTMinMS: 2, RTTMedianMS: 2, RTTMaxMS: 3},
+			{Node: "fast-setup", Transport: "quic", OK: true, LatencyMS: 10, RTTMS: []int64{9, 10, 10}, RTTMinMS: 9, RTTMedianMS: 10, RTTMaxMS: 10},
+		},
+	}
+	render := func(r probeReport) (string, map[string]any) {
+		var out bytes.Buffer
+		if err := writeProbeReport(&out, r, true); err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		return out.String(), decoded
+	}
+	before, plain := render(report)
+	if _, present := plain["ranked_by"]; present {
+		t.Fatalf("default report unexpectedly contains ranked_by: %s", before)
+	}
+	rankProbeResults(&report)
+	_, ranked := render(report)
+	if ranked["ranked_by"] != probeRankMedianRTT {
+		t.Fatalf("ranked_by = %#v, want %q", ranked["ranked_by"], probeRankMedianRTT)
+	}
+	results, ok := ranked["results"].([]any)
+	if !ok || len(results) != 2 {
+		t.Fatalf("ranked results = %#v", ranked["results"])
+	}
+	first, ok := results[0].(map[string]any)
+	if !ok || first["node"] != "slow-setup" || first["rtt_median_ms"] != float64(2) || first["latency_ms"] != float64(90) {
+		t.Fatalf("first ranked result = %#v", results[0])
+	}
+	var human bytes.Buffer
+	if err := writeProbeReport(&human, report, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(human.String(), "node \"slow-setup\"") {
+		t.Fatalf("human output was not reordered: %s", human.String())
+	}
+}

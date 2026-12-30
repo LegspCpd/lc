@@ -25,12 +25,15 @@ const (
 	defaultProbeSamples = 1
 	maxProbeSamples     = lc.MaxProbeSamples
 	probeReportFormat   = "lc.probe.v1"
+	probeRankLatency    = "latency_ms"
+	probeRankMedianRTT  = "rtt_median_ms"
 )
 
 type probeReport struct {
 	Format    string            `json:"format"`
 	TimeoutMS int64             `json:"timeout_ms"`
 	Samples   int               `json:"samples,omitempty"`
+	RankedBy  string            `json:"ranked_by,omitempty"`
 	Results   []probeNodeResult `json:"results"`
 }
 
@@ -123,6 +126,31 @@ func writeProbeReport(w io.Writer, report probeReport, asJSON bool) error {
 	return nil
 }
 
+// rankProbeResults is an optional, manual ordering aid, not a routing policy.
+// With multiple samples it compares only the rounded median control RTT;
+// otherwise it compares the first-reply setup latency. Stable sorting keeps
+// configuration order for equal scores, and failed nodes always follow all
+// successful ones in their original relative order.
+func rankProbeResults(report *probeReport) {
+	report.RankedBy = probeRankLatency
+	if report.Samples > 1 {
+		report.RankedBy = probeRankMedianRTT
+	}
+	sort.SliceStable(report.Results, func(i, j int) bool {
+		left, right := report.Results[i], report.Results[j]
+		if left.OK != right.OK {
+			return left.OK
+		}
+		if !left.OK {
+			return false
+		}
+		if report.RankedBy == probeRankMedianRTT {
+			return left.RTTMedianMS < right.RTTMedianMS
+		}
+		return left.LatencyMS < right.LatencyMS
+	})
+}
+
 func probeFleetNode(parent context.Context, timeout time.Duration, samples int, node lc.FleetNodeConfig) probeNodeResult {
 	result := probeNodeResult{Node: node.Name, Transport: "unknown"}
 	cfg, err := lc.LoadClientConfig(node.ConfigFile)
@@ -167,12 +195,13 @@ func runProbe(args []string) error {
 	nodeName := fs.String("node", "", "probe only this enabled node (default: all enabled nodes in order)")
 	timeout := fs.Duration("timeout", defaultProbeTimeout, "per-node handshake timeout (100ms..30s)")
 	samples := fs.Int("samples", defaultProbeSamples, "sequential authenticated control round trips per node (1..10)")
+	rank := fs.Bool("rank", false, "sort successful nodes fastest first, failed nodes last (manual ordering aid only)")
 	asJSON := fs.Bool("json", false, "write stable JSON report to stdout")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: lc probe -config fleet.json [-node NAME] [-timeout 5s] [-samples N] [-json]")
+		return errors.New("usage: lc probe -config fleet.json [-node NAME] [-timeout 5s] [-samples N] [-rank] [-json]")
 	}
 	if *timeout < minProbeTimeout || *timeout > maxProbeTimeout {
 		return fmt.Errorf("probe timeout %s is outside %s..%s", *timeout, minProbeTimeout, maxProbeTimeout)
@@ -207,6 +236,9 @@ func runProbe(args []string) error {
 			failed++
 		}
 		report.Results = append(report.Results, result)
+	}
+	if *rank {
+		rankProbeResults(&report)
 	}
 	if err := writeProbeReport(os.Stdout, report, *asJSON); err != nil {
 		return err
