@@ -454,15 +454,15 @@ func TestFleetServeActivelyRecoversCoolingNode(t *testing.T) {
 	})
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		status := fleet.Status()[0]
-		if !status.Cooling {
-			if status.Failures != 1 || status.LastError != "" || !status.CooldownUntil.IsZero() {
-				t.Fatalf("actively recovered status = %+v", status)
-			}
+		status, gotCalls := fleet.Status()[0], calls.Load()
+		// The short cooldown can elapse before a loaded -race runner observes
+		// it. Require the successful probe itself, not just Cooling=false,
+		// which can also mean that time-based cooldown expiry alone occurred.
+		if gotCalls >= 2 && status.Failures == 1 && status.LastError == "" && status.CooldownUntil.IsZero() {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("Serve did not actively recover the cooling node: status=%+v calls=%d", status, calls.Load())
+			t.Fatalf("Serve did not actively recover and clear the cooling node: status=%+v calls=%d", status, gotCalls)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
