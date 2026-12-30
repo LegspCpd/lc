@@ -41,10 +41,15 @@ type Options struct {
 	// HTTPS dashboard only. The PEM bundle is the complete trust store; the
 	// plaintext loopback listener and relay are unaffected.
 	PanelTLSClientCAFile string
-	Version              string
-	Commit               string
-	BuildDate            string
-	Profile              string
+	// PanelTLSReloadSeconds enables periodic last-known-good reloading of the
+	// explicit dashboard certificate/key and/or explicit client CA bundle.
+	// Zero disables reloading. It never reloads the relay certificate, enables
+	// HTTPS, or reloads credentials that were not explicitly configured.
+	PanelTLSReloadSeconds int
+	Version               string
+	Commit                string
+	BuildDate             string
+	Profile               string
 }
 
 func firstNonEmpty(values ...string) string {
@@ -280,11 +285,15 @@ func NewApp(opts Options) (*App, error) {
 		NextProtos:   []string{"h2", "http/1.1"},
 	}
 	if opts.PanelTLSListen != "" {
+		if opts.PanelTLSReloadSeconds < 0 || opts.PanelTLSReloadSeconds > 86400 {
+			return nil, errors.New("panel: dashboard TLS reload interval must be between 1 and 86400 seconds (0 disables it)")
+		}
 		if _, _, splitErr := net.SplitHostPort(opts.PanelTLSListen); splitErr != nil {
 			return nil, fmt.Errorf("panel: invalid dashboard TLS listen address: %w", splitErr)
 		}
 		panelCertPath := firstNonEmpty(opts.PanelTLSCertFile)
 		panelKeyPath := firstNonEmpty(opts.PanelTLSKeyFile)
+		dedicatedPanelCert := panelCertPath != ""
 		if (panelCertPath == "") != (panelKeyPath == "") {
 			return nil, errors.New("panel: dashboard TLS certificate and key must be configured together")
 		}
@@ -312,12 +321,37 @@ func NewApp(opts Options) (*App, error) {
 			panelTLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 		}
 		app.panelTLSConfig = panelTLSConfig
+		if opts.PanelTLSReloadSeconds > 0 {
+			reloadCA := strings.TrimSpace(opts.PanelTLSClientCAFile) != ""
+			if !dedicatedPanelCert && !reloadCA {
+				return nil, errors.New("panel: dashboard TLS reload requires an explicit dashboard certificate/key or client CA; the relay certificate is not reloaded")
+			}
+			reloader := &panelTLSReloader{
+				interval:   time.Duration(opts.PanelTLSReloadSeconds) * time.Second,
+				base:       panelTLSConfig,
+				reloadCert: dedicatedPanelCert,
+				certPath:   panelCertPath,
+				keyPath:    panelKeyPath,
+				reloadCA:   reloadCA,
+				caPath:     strings.TrimSpace(opts.PanelTLSClientCAFile),
+				stop:       make(chan struct{}),
+				now:        time.Now,
+			}
+			reloader.current.Store(panelTLSConfig)
+			app.panelTLSReload = reloader
+			app.panelTLSConfig = reloader.serverConfig()
+		}
 	} else if strings.TrimSpace(opts.PanelTLSCertFile) != "" || strings.TrimSpace(opts.PanelTLSKeyFile) != "" || strings.TrimSpace(opts.PanelTLSClientCAFile) != "" {
 		return nil, errors.New("panel: dashboard TLS certificate or client CA requires the dashboard TLS listener")
+	} else if opts.PanelTLSReloadSeconds != 0 {
+		return nil, errors.New("panel: dashboard TLS reload requires the dashboard TLS listener")
 	}
 	relay.SetObserver(app.traffic)
 	if err = relay.ReloadClients(store.enabledKeys()); err != nil {
 		return nil, err
+	}
+	if app.panelTLSReload != nil {
+		app.panelTLSReload.start()
 	}
 	return app, nil
 }

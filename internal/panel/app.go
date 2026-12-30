@@ -24,6 +24,7 @@ type App struct {
 	keyPath        string
 	tlsConfig      *tls.Config
 	panelTLSConfig *tls.Config
+	panelTLSReload *panelTLSReloader
 	mux            http.Handler
 	transportMu    sync.Mutex
 	notifyMu       sync.Mutex
@@ -58,9 +59,13 @@ func newApp(store *Store, relay *lc.Server, opts Options) *App {
 	return a
 }
 
-// Close stops background notification delivery. It does not alter persisted
-// settings or relay state and is safe to call during process shutdown.
+// Close stops background notification delivery and any opt-in dashboard TLS
+// credential polling. It does not alter persisted settings or relay state and
+// is safe to call during process shutdown.
 func (a *App) Close() {
+	if a.panelTLSReload != nil {
+		a.panelTLSReload.Close()
+	}
 	if a.notify != nil {
 		a.notify.Close()
 	}
@@ -81,6 +86,9 @@ func (a *App) TLSConfig() *tls.Config { return a.tlsConfig.Clone() }
 func (a *App) PanelTLSConfig() *tls.Config {
 	if a == nil || a.panelTLSConfig == nil {
 		return nil
+	}
+	if a.panelTLSReload != nil {
+		return a.panelTLSReload.serverConfig()
 	}
 	return a.panelTLSConfig.Clone()
 }

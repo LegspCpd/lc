@@ -69,6 +69,7 @@ func main() {
 	panelTLSCertFile := flag.String("panel-tls-cert", envOr("LC_PANEL_TLS_CERT", ""), "optional PEM certificate for HTTPS dashboard; empty reuses -tls-cert")
 	panelTLSKeyFile := flag.String("panel-tls-key", envOr("LC_PANEL_TLS_KEY", ""), "optional PEM private key for HTTPS dashboard; empty reuses -tls-key")
 	panelTLSClientCAFile := flag.String("panel-tls-client-ca", envOr("LC_PANEL_TLS_CLIENT_CA", ""), "optional PEM CA bundle; require a trusted client certificate on the HTTPS dashboard")
+	panelTLSReload := flag.String("panel-tls-reload-seconds", envOr("LC_PANEL_TLS_RELOAD_SECONDS", "0"), "optional dashboard TLS reload interval in seconds (1..86400; 0 disables); reloads only explicit dashboard cert/key and/or client CA")
 	profileFlag := flag.String("profile", profile, "deployment profile: root or rootless (never uses elevation)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -96,13 +97,18 @@ func main() {
 			}
 		}
 	}
+	panelTLSReloadSeconds, err := strconv.Atoi(*panelTLSReload)
+	if err != nil {
+		log.Fatalf("lcd: -panel-tls-reload-seconds must be an integer: %v", err)
+	}
 	app, err := panel.NewApp(panel.Options{
 		DataDir: *dataDir, Host: *host, RelayListen: *relayListen,
 		CertFile: *certFile, KeyFile: *keyFile,
 		PanelTLSListen: *panelTLSListen, PanelTLSCertFile: *panelTLSCertFile, PanelTLSKeyFile: *panelTLSKeyFile,
-		PanelTLSClientCAFile: *panelTLSClientCAFile,
-		Profile:              profile,
-		Version:              version, Commit: commit, BuildDate: buildDate,
+		PanelTLSClientCAFile:  *panelTLSClientCAFile,
+		PanelTLSReloadSeconds: panelTLSReloadSeconds,
+		Profile:               profile,
+		Version:               version, Commit: commit, BuildDate: buildDate,
 	})
 	if err != nil {
 		log.Fatalf("lcd: startup failed: %v", err)

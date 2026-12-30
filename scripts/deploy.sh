@@ -276,6 +276,9 @@ LC_PANEL_TLS_LISTEN=
 LC_PANEL_TLS_CERT=
 LC_PANEL_TLS_KEY=
 LC_PANEL_TLS_CLIENT_CA=
+# Optional dashboard TLS reload interval in seconds (1..86400; 0/empty off).
+# Only an explicit dashboard cert/key pair and/or explicit client CA reload.
+LC_PANEL_TLS_RELOAD_SECONDS=
 EOF
   )
   chmod 0644 "$env_tmp"
