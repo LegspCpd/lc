@@ -11,7 +11,7 @@ export interface Traffic {
 
 export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade" | "quic";
 export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios";
-export type QUICPacketObfuscation = "none" | "salamander";
+export type QUICPacketObfuscation = "none" | "salamander" | "salamander-native";
 
 export interface TransportConfig {
   mode: TransportMode;

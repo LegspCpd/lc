@@ -30,15 +30,18 @@ const (
 // the inner LC-1 handshake separately authenticates the client and server.
 const QUICALPN = "lc-quic-v1"
 
-// Experimental outer UDP packet envelopes for QUIC. "salamander" applies a
-// fresh-nonce XChaCha20-Poly1305 envelope with random padding to each UDP
-// datagram. It is an lc-specific, Salamander-inspired design, not a claim of
-// wire compatibility with Hysteria or sing-box.
+// Experimental outer UDP packet envelopes for QUIC. "salamander" keeps the
+// original lc AEAD envelope for compatibility. "salamander-native" selects
+// the upstream Salamander XOR construction for packet-level compatibility
+// with tools that implement it; neither value makes LC-1 a Hysteria peer.
 const (
-	QUICPacketObfuscationNone       = "none"
-	QUICPacketObfuscationSalamander = "salamander"
-	MinQUICPacketPasswordBytes      = 16
-	MaxQUICPacketPasswordBytes      = 128
+	QUICPacketObfuscationNone             = "none"
+	QUICPacketObfuscationSalamander       = "salamander"
+	QUICPacketObfuscationNativeSalamander = "salamander-native"
+	MinQUICPacketPasswordBytes            = 16
+	MaxQUICPacketPasswordBytes            = 128
+	MinQUICNativeSalamanderPSKBytes       = 4
+	MaxQUICNativeSalamanderPSKBytes       = 1024
 )
 
 // Traffic-shaping bounds. Zero disables each feature. Extra padding is drawn
@@ -148,7 +151,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	switch out.QUICPacketObfuscation {
 	case "", QUICPacketObfuscationNone:
 		out.QUICPacketObfuscation = ""
-	case QUICPacketObfuscationSalamander:
+	case QUICPacketObfuscationSalamander, QUICPacketObfuscationNativeSalamander:
 	default:
 		return TransportConfig{}, fmt.Errorf("lc: unsupported lc_quic_packet_obfuscation %q", in.QUICPacketObfuscation)
 	}
@@ -156,11 +159,16 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		return TransportConfig{}, errors.New("lc: lc_quic_packet_obfuscation requires the QUIC carrier")
 	}
 	if out.QUICPacketObfuscation == "" && out.QUICPacketPassword != "" {
-		return TransportConfig{}, errors.New("lc: lc_quic_packet_password requires lc_quic_packet_obfuscation=salamander")
+		return TransportConfig{}, errors.New("lc: lc_quic_packet_password requires an enabled QUIC packet envelope")
 	}
 	if out.QUICPacketObfuscation == QUICPacketObfuscationSalamander {
 		if size := len(out.QUICPacketPassword); size < MinQUICPacketPasswordBytes || size > MaxQUICPacketPasswordBytes {
 			return TransportConfig{}, fmt.Errorf("lc: QUIC packet password must be %d-%d bytes after trimming whitespace", MinQUICPacketPasswordBytes, MaxQUICPacketPasswordBytes)
+		}
+	}
+	if out.QUICPacketObfuscation == QUICPacketObfuscationNativeSalamander {
+		if size := len(out.QUICPacketPassword); size < MinQUICNativeSalamanderPSKBytes || size > MaxQUICNativeSalamanderPSKBytes {
+			return TransportConfig{}, fmt.Errorf("lc: native Salamander PSK must be %d-%d bytes after trimming whitespace", MinQUICNativeSalamanderPSKBytes, MaxQUICNativeSalamanderPSKBytes)
 		}
 	}
 	if out.QUICDatagrams && out.Mode != TransportQUIC {

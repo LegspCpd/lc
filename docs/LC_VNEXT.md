@@ -1,6 +1,12 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-状态基线：`v2.20.0` 的增量是在既有的默认关闭
+最新实验增量是 `v2.29.0`：在默认关闭的可选 QUIC 包信封中保留 `v2.13.0` 的
+lc 自有 AEAD `salamander` 档，并增加采用上游 Salamander 盐值 XOR 数据报格式的
+`salamander-native` 档（8 字节随机盐、BLAKE2b-256(PSK || salt) 循环掩码、无标签
+或填充）。它是外层包格式增量，不是完整 Hysteria2 协议、原生对端端到端互通、
+Brutal、Gecko 或抗流量分析证明；见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
+
+历史状态基线：`v2.20.0` 的增量是在既有的默认关闭
 **可选 HTTPS 管理面板入口**上增加同样默认关闭的**客户端证书 mTLS**。
 只有显式设置 `LC_PANEL_TLS_LISTEN` 与该 HTTPS listener 专属的
 `LC_PANEL_TLS_CLIENT_CA`，直接访问该 HTTPS 端口的握手才要求由显式 CA 信任包
@@ -45,7 +51,8 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 可选远程 HTTPS 管理面板 | 实验性基础入口（`v2.19.0`）；可选客户端 mTLS（`v2.20.0`） | `-panel-tls-listen` / `LC_PANEL_TLS_LISTEN` 默认关闭；显式设置后同进程新增 TLS 1.3 HTTPS listener，复用同一管理应用与 API。证书默认复用中继，亦可由 `LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY` 成对指定独立 PEM；TLS 响应 HSTS，HTTPS 会话 Cookie `Secure`。`v2.20.0` 可另设 `-panel-tls-client-ca` / `LC_PANEL_TLS_CLIENT_CA`，仅该 HTTPS listener 要求可信客户端证书；明文回环入口仍运行、LC-1 中继与客户端 bundle 不变。无自动签发/续期/轮换、CRL/OCSP、热重载、跳转、管理员身份映射/RBAC 或防火墙自动化；配置与边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。 |
 | 命名运维账户与面板 RBAC | 已实现（`v2.24.0`） | 内置主管理员保留，新增持久化命名 `admin`/`viewer`、独立 Argon2id 凭据与服务端会话角色绑定；viewer 只读且概览脱敏，账户变更撤销该账户全部会话。不是 OIDC/MFA、细粒度授权或 mTLS 身份映射，不改客户端或 LC-1 线协议；详见 [RBAC.md](RBAC.md)。 |
 | 面板管理操作审计 | 实验性（`v2.26.0`；`v2.27.0` 增加只读管理员视图） | 成功的客户端、传输、通知与命名账户操作以固定动作名持久化元数据，与业务分别原子保存；容量 256、序号单调、重载保留、无清空接口。仅管理员可读且 viewer 拒绝；不记请求体/秘密/登录，非不可变、事务或集中日志。审计写失败可返回 500 而业务已生效。`v2.27.0` 仅在仪表盘展示已有事件、累计/保留/容量，支持手动及可见时每 15 秒刷新，不新增后端范围或日志操作；详见 [DASHBOARD.md](DASHBOARD.md#管理操作审计v2260实验性) 与 [只读审计视图](DASHBOARD.md#只读审计视图v2270实验性)。 |
-| lc 自有 QUIC 包信封 | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选 `salamander` 名称的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，预共享密钥随受保护配置与 bundle 下发。不是原生 Salamander 或 Hysteria 的互操作实现，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
+| lc 自有 QUIC 包信封（legacy AEAD） | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选历史名 `salamander` 的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，16–128 字节预共享密码随受保护配置与 bundle 下发。这个保留档不是原生 Salamander 或 Hysteria 互操作，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
+| 原生 Salamander 同格式包层 | 实验性可选（`v2.29.0`） | 仅 `quic` 模式的外层数据报；`salamander-native` 使用随机 8 字节盐 + `BLAKE2b-256(PSK \|\| salt)` 循环 XOR 掩码，4–1024 字节 PSK，开销固定 8 字节，无标签/填充/独立认证。数据报构造对照 apernet/hysteria 上游源码并用独立金标准向量核验；未做原生对端端到端互通。不是完整 Hysteria2 协议、独立安全层或抗分类实证；详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
 | LC-REALITY 证书借用、透明回落、spiderX | 未实现 | 当前是普通真实证书 TLS + 可选 cover upstream；不能把名称或本增量当作 REALITY 已交付。 |
@@ -82,12 +89,12 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
    阈值或对照验证。保留 legacy 作为默认
    兼容档直到完成。
 2. **优先级 2**：`v2.25.0` 增加默认关闭、仅供内置 lc SOCKS5 UDP 使用的 RFC 9221
-  原生 QUIC 数据报关联，但这不是 LC-UDP 套接字协议、Brutal 带宽/丢包补偿、
-  第三方原生 Salamander 互操作、Gecko 分片，以下仍待实现。
-  `v2.13.0` 仅增加默认关闭的 lc 自有 UDP
-   包信封；不能把 QUIC 可靠流中的 SOCKS UDP 叫原生 UDP 加速，也不能把自有
-   信封当作原生 Salamander 线兼容或抗探测实证。BLAKE2b 当前用于 lc 自有包层
-   的密钥派生，不表示已实现 Hysteria/sing-box 的协议。
+  原生 QUIC 数据报关联；`v2.29.0` 在可选的 QUIC 包信封内增加上游 Salamander
+  同格式的盐值 XOR 掩码，已有独立向量和环回测试，但尚未运行原生对端的端到端
+  互通实验。`v2.13.0` 的 legacy `salamander` 仍是 lc 自有 AEAD，不能把两档
+  混称。完整 Hysteria2 协议互操作、LC-UDP 套接字套件、Brutal 带宽/丢包补偿、
+  Gecko 分片、经测量的抗探测有效性等仍待实现；也不能把 QUIC 可靠流中的 SOCKS
+  UDP 叫原生 UDP 加速。
 3. **优先级 3**：Android/Windows 官方 GUI/TUN、分流规则与 geoip/process、
    Clash/sing-box 等第三方订阅互操作与在线订阅服务、节点测速。`v2.17.0`
    只交付 lc 自有链接的离线 plain/标准 base64 文件包及导入到新 fleet 目录，

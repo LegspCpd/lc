@@ -436,6 +436,25 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persistedEnvelope.locator("select.quic-packet-select")).toHaveValue("salamander");
   await expect(persistedEnvelope.locator("input.quic-packet-password")).toHaveValue(quicSecret);
   await expect(persistedEnvelope.locator(".transport-dirty")).toHaveCount(0);
+  // The opt-in native profile has a different PSK length range and no AEAD
+  // claim. Prove both the client-side boundary and persistence through reload.
+  await persistedEnvelope.locator("select.quic-packet-select").selectOption({ label: "Salamander native (salt XOR)" });
+  const nativeSecret = persistedEnvelope.locator("input.quic-packet-password");
+  await expect(nativeSecret).toBeEnabled();
+  await expect(nativeSecret).toHaveAttribute("placeholder", "4–1024 bytes; shared PSK on both peers");
+  await expect(persistedEnvelope.locator(".quic-packet-fieldset")).toContainText("There is no authentication tag or random padding");
+  await nativeSecret.fill("k3y");
+  await persistedEnvelope.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persistedEnvelope.getByRole("alert")).toContainText("4–1024 UTF-8 bytes");
+  await nativeSecret.fill("k3y!");
+  await persistedEnvelope.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persistedEnvelope.getByRole("status")).toContainText("Enabling, disabling or changing the QUIC packet envelope closes old QUIC sessions");
+  await expect(persistedEnvelope.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  const persistedNative = page.locator("form.transport-form");
+  await expect(persistedNative.locator("select.quic-packet-select")).toHaveValue("salamander-native");
+  await expect(persistedNative.locator("input.quic-packet-password")).toHaveValue("k3y!");
+  await expect(persistedNative.locator(".transport-dirty")).toHaveCount(0);
   // Return to gRPC for the measured installed-client echo below. Selecting a
   // non-QUIC carrier clears the packet envelope and secret in the draft.
   await transport.getByRole("radio", { name: /gRPC/ }).click();

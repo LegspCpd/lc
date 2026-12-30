@@ -99,8 +99,8 @@ Webhook 或零丢失事件总线；接口、负载、限制与验证方式见
 `v2.9.0` 增加第五种外层载体 `quic`：中继在同一个公开监听端口上同时接收 TCP/TLS
 与 UDP，QUIC 使用 TLS 1.3 和专用 ALPN `lc-quic-v1`，每条连接的一条双向流承载
 一条 LC-1 会话。它使用 Go `crypto/tls`，因此浏览器 uTLS 指纹档只适用于此前的
-TCP 载体；没有 0-RTT、HTTP/3 伪装或原生 Salamander 兼容。另有默认关闭的实验性
-lc 自有 UDP 包信封，见下文。`v2.9.0` 初始的 SOCKS5 UDP 关联由 LC-1 封装在
+TCP 载体；没有 0-RTT、HTTP/3 伪装；`v2.9.0` 当时也没有原生 Salamander。
+`v2.29.0` 的实验包层选项见下文（`v2.13.0` 自有 AEAD 档仍保留）。`v2.9.0` 初始的 SOCKS5 UDP 关联由 LC-1 封装在
 QUIC 可靠流内；`v2.25.0` 起可两端显式开启 RFC 9221 原生 QUIC 数据报，让该 UDP
 关联不做重传，但不会因此获得 Hysteria2 的原生调度、拥塞调优或丢包容忍性能
 保证。所有载体
@@ -206,6 +206,21 @@ UDP，不是 Hysteria/其它 QUIC 客户端兼容层，也未为本机 TUN、第
 名称和路径按文本呈现，路径仍可能含标识且不应写入秘密。细节见
 [只读审计视图](docs/DASHBOARD.md#只读审计视图v2270实验性)和
 [v2.27.0 发布说明](docs/RELEASE_v2.27.0.md)。
+
+**`v2.29.0` 的实验增量**是在既有可选 QUIC 包信封中增加
+`lc_quic_packet_obfuscation: "salamander-native"`。它不新增传输、端口或
+ALPN，只对 `quic` 外层交给 UDP 套接字的整份数据报做上游 Salamander 同格式的
+掩码：每包以系统 CSPRNG 生成 8 字节盐并置于线上，用
+`BLAKE2b-256(PSK || salt)` 循环 XOR 后续负载，固定开销 8 字节，没有认证标签
+或填充。PSK 在首尾去空白后为 4–1024 个 UTF-8 字节；该档有意不认证，错误
+密钥或损坏数据由后续 QUIC TLS 拒绝，不能把包层本身当作额外身份认证、独立
+防重放或抗流量分析证明。默认 `none` 与 `v2.13.0` 的 legacy `salamander`
+AEAD 档不变。线上构造与 [apernet/hysteria](https://github.com/apernet/hysteria/blob/8dcf134363dfbb333ad7c312a745d463aa8f5218/extras/obfs/salamander.go)
+的该文件一致，并做独立金标准向量检查；但 ALPN、TLS 认证、会话与流量调度仍为
+lc 自己的协议，**不是完整 Hysteria2 兼容实现，也未做原生对端端到端互通测试**。
+配置、兼容语义、控制台操作与人工核验边界见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的-quic-包信封v2130) 与
+[v2.29.0 发布说明](docs/RELEASE_v2.29.0.md)。
 
 **`v2.28.0` 的实验增量**是离线诊断命令
 `lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]`。
@@ -313,8 +328,10 @@ TCP 会按流切片等待信用，普通 UDP 数据报等到筹足整包才发�
 16–128 字节的 `lc_quic_packet_password` 经 BLAKE2b-256 派生密钥，对每份 UDP
 数据报做随机 nonce 的 ChaCha20-Poly1305 认证加密和 0–3 字节随机填充。它只伪装
 UDP 负载外形，报文开销 29–32 字节，适配 IPv6 最小 MTU；TLS 1.3 证书校验和
-LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salamander 实现或
-线兼容**，不提供独立防重放、流量分类抗性、GSO/PMTU/ECN 优化或性能提升；共享
+LC-1 双向身份仍是安全边界。`salamander` 只是 lc 自有 AEAD 档的保留名称，
+**不是** Hysteria/sing-box 的原生 Salamander；`v2.29.0` 另增的
+`salamander-native` 档才采用后者的包格式，仍不是完整 Hysteria2 互操作。
+legacy 档不提供独立防重放、流量分类抗性、GSO/PMTU/ECN 优化或性能提升；共享
 密钥会进入受保护的配置、bundle 与导出，默认普通 QUIC 完全不变。启用、关闭或
 换密钥会关闭旧 QUIC 会话，客户端需重新下载 bundle。格式、校验、热切换与验证边界见
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
@@ -337,8 +354,9 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.21.0 发布说明](docs/RELEASE_v2.21.0.md)；前一发布见
-> [v2.20.0 发布说明](docs/RELEASE_v2.20.0.md)，可选 HTTPS 面板的
+> 与限制见 [v2.29.0 发布说明](docs/RELEASE_v2.29.0.md)；前一发布见
+> [v2.28.0 发布说明](docs/RELEASE_v2.28.0.md)，较早的面板热重载见
+> [v2.21.0 发布说明](docs/RELEASE_v2.21.0.md)，可选 HTTPS 面板的
 > 基础验收见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)，维护补丁见
 > [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)。
 
@@ -882,7 +900,7 @@ UDP 的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析�
 - **外网**：真实 TLS 1.3；默认 HTTPS 使用 HTTP/2 双向 POST，`grpc` 在 HTTP/2
   数据流里用 5 字节消息头分帧，`ws` 使用 RFC 6455 二进制帧，`httpupgrade`
   使用 HTTP/1.1 Upgrade 后的原始双向字节流，`quic` 在 UDP 上以 QUIC 双向流承载
-  LC-1；可选实验性 lc 包信封另在 UDP 外包裹 QUIC 数据报，默认关闭。每条外层流只承载一条 LC-1 会话，
+  LC-1；可选实验性 QUIC 包信封（legacy lc AEAD 或原生 Salamander 盐值 XOR 格式）另在 UDP 外包裹数据报，默认关闭。每条外层流只承载一条 LC-1 会话，
   其正文始终是长度前缀的 AES-256-GCM 记录。服务器一次只接受配置的一个载体，
   已有会话通常不被热切换强制中断；启用、关闭或更换 QUIC 包信封会关闭旧 QUIC
   会话，需用新 bundle 重连。
@@ -908,9 +926,10 @@ UDP 的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析�
 - **状态**：票据防重放表位于单进程内存，重启或部署多实例会失去跨实例防重放；
   票据有效期只有 ±90 秒且还受 TLS 保护。
 - **不是现成抗审查产品的替代品**：可配置 uTLS ClientHello、五种代理传输外形、
-  可选的每记录随机额外分桶和空闲 `CHAFF`，以及实验性 lc QUIC 包信封；但没有
-  REALITY 式的真实目标站点借用、Hysteria 的原生协议/UDP 数据报与拥塞调优、
-  原生 Salamander 或多层混淆协议，
+  可选的每记录随机额外分桶和空闲 `CHAFF`，以及实验性 QUIC 包信封；但没有
+  REALITY 式的真实目标站点借用、完整 Hysteria2 协议、拥塞调优或多层混淆协议。
+  `v2.29.0` 只增加了上游 Salamander 数据报掩码的同格式构造，不是可直接连接
+  Hysteria2 节点的整套实现；
   没有自适应或恒定速率整形、
   全链路填充或完整浏览器握手模拟。记录填充与空闲 CHAFF 只提供有限的粗粒度
   掩护，首次握手、活跃突发与长期流量模式仍可观察；它们在新模板中开启、可显著

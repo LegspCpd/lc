@@ -4,7 +4,7 @@ import { formatBytes } from "./format";
 import { IconCheck, IconShield } from "./icons";
 import type { MessageKey } from "./i18n";
 import type {
-  Locale, TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
+  Locale, QUICPacketObfuscation, TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
 } from "./types";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -92,12 +92,21 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
       return;
     }
     const envelope = draft.mode === "quic" ? (draft.lc_quic_packet_obfuscation ?? "none") : "none";
-    const packetPassword = envelope === "salamander" ? (draft.lc_quic_packet_password ?? "").trim() : "";
+    const nativeEnvelope = envelope === "salamander-native";
+    const packetPassword = envelope === "none" ? "" : (draft.lc_quic_packet_password ?? "").trim();
     if (envelope === "salamander") {
       const passwordBytes = new TextEncoder().encode(packetPassword).length;
       if (passwordBytes < 16 || passwordBytes > 128) {
         setNotice("");
         setError(t("quicPacketInvalid"));
+        return;
+      }
+    }
+    if (nativeEnvelope) {
+      const pskBytes = new TextEncoder().encode(packetPassword).length;
+      if (pskBytes < 4 || pskBytes > 1024) {
+        setNotice("");
+        setError(t("quicNativePacketInvalid"));
         return;
       }
     }
@@ -200,7 +209,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                     className="text-input transport-select quic-packet-select"
                     value={draft.lc_quic_packet_obfuscation ?? "none"}
                     onChange={event => {
-                      const envelope = event.target.value as "none" | "salamander";
+                      const envelope = event.target.value as QUICPacketObfuscation;
                       edit(envelope === "none"
                         ? { lc_quic_packet_obfuscation: envelope, lc_quic_packet_password: "" }
                         : { lc_quic_packet_obfuscation: envelope });
@@ -209,6 +218,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   >
                     <option value="none">{t("quicPacketNone")}</option>
                     <option value="salamander">{t("quicPacketSalamander")}</option>
+                    <option value="salamander-native">{t("quicPacketNativeSalamander")}</option>
                   </select>
                   <small>{t("quicPacketEnvelopeHint")}</small>
                 </label>
@@ -219,13 +229,13 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                     type="password"
                     value={draft.lc_quic_packet_password ?? ""}
                     onChange={event => edit({ lc_quic_packet_password: event.target.value })}
-                    placeholder={t("quicPacketPasswordPlaceholder")}
+                    placeholder={t(draft.lc_quic_packet_obfuscation === "salamander-native" ? "quicNativePacketPasswordPlaceholder" : "quicPacketPasswordPlaceholder")}
                     spellCheck={false}
                     autoComplete="new-password"
-                    maxLength={128}
+                    maxLength={draft.lc_quic_packet_obfuscation === "salamander-native" ? 1024 : 128}
                     disabled={busy || (draft.lc_quic_packet_obfuscation ?? "none") === "none"}
                   />
-                  <small>{t("quicPacketPasswordHint")}</small>
+                  <small>{t(draft.lc_quic_packet_obfuscation === "salamander-native" ? "quicNativePacketPasswordHint" : "quicPacketPasswordHint")}</small>
                 </label>
               </div>
               <label className="native-datagram-option">

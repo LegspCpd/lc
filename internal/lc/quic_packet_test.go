@@ -2,6 +2,7 @@ package lc
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -32,6 +33,21 @@ func TestNormalizeQUICPacketObfuscation(t *testing.T) {
 			in:   TransportConfig{Mode: "QUIC", Path: "/quic", Fingerprint: "Go", QUICPacketObfuscation: " Salamander ", QUICPacketPassword: "  " + password + "\t"},
 			want: TransportConfig{Mode: TransportQUIC, Path: "/quic", Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationSalamander, QUICPacketPassword: password},
 		},
+		{
+			name: "native Salamander accepts a short PSK and canonicalizes the profile",
+			in:   TransportConfig{Mode: "QUIC", Path: "/quic", Fingerprint: "Go", QUICPacketObfuscation: " Salamander-Native ", QUICPacketPassword: " k3y! "},
+			want: TransportConfig{Mode: TransportQUIC, Path: "/quic", Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: "k3y!"},
+		},
+		{
+			name: "native Salamander accepts the minimum PSK",
+			in:   TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: "abcd"},
+			want: TransportConfig{Mode: TransportQUIC, Path: "/unused", Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: "abcd"},
+		},
+		{
+			name: "native Salamander accepts the maximum PSK",
+			in:   TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: strings.Repeat("z", MaxQUICNativeSalamanderPSKBytes)},
+			want: TransportConfig{Mode: TransportQUIC, Path: "/unused", Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: strings.Repeat("z", MaxQUICNativeSalamanderPSKBytes)},
+		},
 	}
 	for _, test := range valid {
 		t.Run(test.name, func(t *testing.T) {
@@ -55,6 +71,10 @@ func TestNormalizeQUICPacketObfuscation(t *testing.T) {
 		{"password without envelope", TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketPassword: password}},
 		{"envelope forbidden on TCP carrier", TransportConfig{Mode: TransportHTTPS, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationSalamander, QUICPacketPassword: password}},
 		{"unknown envelope", TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketObfuscation: "rot13", QUICPacketPassword: password}},
+		{"native short PSK", TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: "k3y"}},
+		{"native missing PSK", TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander}},
+		{"native oversize PSK", TransportConfig{Mode: TransportQUIC, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: strings.Repeat("z", MaxQUICNativeSalamanderPSKBytes+1)}},
+		{"native envelope forbidden on TCP carrier", TransportConfig{Mode: TransportHTTPS, Fingerprint: FingerprintGo, QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: "abcd"}},
 	}
 	for _, test := range invalid {
 		t.Run(test.name, func(t *testing.T) {
@@ -62,6 +82,145 @@ func TestNormalizeQUICPacketObfuscation(t *testing.T) {
 				t.Fatalf("invalid envelope accepted: %+v", got)
 			}
 		})
+	}
+}
+
+func TestNativeSalamanderPacketGoldenVectorAndSemantics(t *testing.T) {
+	const psk = "k3y!"
+	tc := TransportConfig{
+		Mode: TransportQUIC, Fingerprint: FingerprintGo,
+		QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: psk,
+	}
+	obfuscator, err := newQUICPacketObfuscator(tc)
+	if err != nil {
+		t.Fatalf("newQUICPacketObfuscator: %v", err)
+	}
+	if obfuscator.aead != nil || !obfuscator.native || obfuscator.nativePSK == nil {
+		t.Fatal("native profile must use the XOR obfuscator, not the legacy AEAD")
+	}
+	// Independently computed with Python hashlib.blake2b(digest_size=32):
+	// key = BLAKE2b-256("k3y!" || 0001020304050607), repeated over 70 bytes.
+	want, err := hex.DecodeString("000102030405060791447526dc6ba5ee723dfdd65853142dc3c3006268de2eb5245965e927bdac51b1645506fc4b85ce521dddf67873340de3e3204248fe0e95047945c9079d8c71d10435669c2b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, 70)
+	for index := range payload {
+		payload[index] = byte(index)
+	}
+	obfuscator.nativeSaltSource = bytes.NewReader([]byte{0, 1, 2, 3, 4, 5, 6, 7})
+	wire, err := obfuscator.encryptDatagram(payload)
+	if err != nil {
+		t.Fatalf("encrypt native Salamander datagram: %v", err)
+	}
+	if !bytes.Equal(wire, want) {
+		t.Fatalf("native Salamander wire differs from independent upstream-format vector:\n got %x\nwant %x", wire, want)
+	}
+	if len(wire) != len(payload)+nativeSalamanderSaltSize {
+		t.Fatalf("native overhead = %d bytes, want exactly %d", len(wire)-len(payload), nativeSalamanderSaltSize)
+	}
+	plain, ok := obfuscator.decryptDatagram(wire)
+	if !ok || !bytes.Equal(plain, payload) {
+		t.Fatalf("native round trip failed: ok=%v payload=%x", ok, plain)
+	}
+	empty, ok := obfuscator.decryptDatagram(wire[:nativeSalamanderSaltSize])
+	if ok || empty != nil {
+		t.Fatalf("native salt-only datagram must not produce a packet: ok=%v plain=%x", ok, empty)
+	}
+
+	// Native Salamander deliberately has no integrity tag. Wrong keys and bit
+	// flips are accepted at this layer and yield different bytes; QUIC TLS is
+	// responsible for rejecting them. The stronger guarantees in the legacy
+	// lc AEAD profile are tested separately above.
+	wrong := tc
+	wrong.QUICPacketPassword = "k3y?"
+	wrongObfuscator, err := newQUICPacketObfuscator(wrong)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongPlain, accepted := wrongObfuscator.decryptDatagram(wire)
+	if !accepted || bytes.Equal(wrongPlain, payload) {
+		t.Fatalf("native obfuscator unexpectedly authenticated or accepted wrong PSK unchanged: accepted=%v", accepted)
+	}
+	corrupted := append([]byte(nil), wire...)
+	corrupted[len(corrupted)-1] ^= 0x80
+	changedPlain, accepted := obfuscator.decryptDatagram(corrupted)
+	if !accepted || bytes.Equal(changedPlain, payload) {
+		t.Fatalf("native obfuscator unexpectedly authenticated or ignored ciphertext flip: accepted=%v", accepted)
+	}
+	if sameQUICPacketKey(obfuscator, wrongObfuscator) {
+		t.Fatal("different native PSKs derived the same profile key")
+	}
+	same, err := newQUICPacketObfuscator(tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameQUICPacketKey(obfuscator, same) {
+		t.Fatal("equivalent native PSKs did not match")
+	}
+
+	// Each encryption reads a fresh wire salt. Even a short PSK is accepted.
+	obfuscator.nativeSaltSource = bytes.NewReader(append([]byte{8, 9, 10, 11, 12, 13, 14, 15}, make([]byte, nativeSalamanderSaltSize*3)...))
+	first, err := obfuscator.encryptDatagram([]byte("same input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := obfuscator.encryptDatagram([]byte("same input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(first, second) || bytes.Equal(first[:nativeSalamanderSaltSize], second[:nativeSalamanderSaltSize]) {
+		t.Fatal("native profile reused a wire salt for two datagrams")
+	}
+}
+
+func TestNativeSalamanderPacketLimitsAndProfileSwitching(t *testing.T) {
+	tc := TransportConfig{
+		Mode: TransportQUIC, Fingerprint: FingerprintGo,
+		QUICPacketObfuscation: QUICPacketObfuscationNativeSalamander, QUICPacketPassword: "profile-switch-shared-secret",
+	}
+	native, err := newQUICPacketObfuscator(tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{1, 31, 32, 33, 1192, 1200, maxQUICWireDatagram - nativeSalamanderSaltSize} {
+		payload := bytes.Repeat([]byte{byte(size + 1)}, size)
+		wire, err := native.encryptDatagram(payload)
+		if err != nil {
+			t.Fatalf("native encrypt %d bytes: %v", size, err)
+		}
+		if len(wire) != size+nativeSalamanderSaltSize {
+			t.Fatalf("native wire length = %d for payload %d, want %d", len(wire), size, size+nativeSalamanderSaltSize)
+		}
+		plain, ok := native.decryptDatagram(wire)
+		if !ok || !bytes.Equal(plain, payload) {
+			t.Fatalf("native round trip failed for %d bytes", size)
+		}
+	}
+	if wire, err := native.encryptDatagram(nil); err == nil || wire != nil {
+		t.Fatalf("native accepted empty payload: wire=%x err=%v", wire, err)
+	}
+	if wire, err := native.encryptDatagram(make([]byte, maxQUICWireDatagram-nativeSalamanderSaltSize+1)); err == nil || wire != nil {
+		t.Fatalf("native accepted datagram exceeding UDP wire budget: len=%d err=%v", len(wire), err)
+	}
+	native.nativeSaltSource = bytes.NewReader(make([]byte, nativeSalamanderSaltSize-1))
+	if wire, err := native.encryptDatagram([]byte("salt source exhausted")); err == nil || wire != nil {
+		t.Fatalf("native continued after short CSPRNG read: len=%d err=%v", len(wire), err)
+	}
+	for size := 0; size <= nativeSalamanderSaltSize; size++ {
+		if plain, ok := native.decryptDatagram(make([]byte, size)); ok || plain != nil {
+			t.Fatalf("native accepted %d-byte salt-only/short wire: ok=%v plain=%x", size, ok, plain)
+		}
+	}
+
+	legacyConfig := tc
+	legacyConfig.QUICPacketObfuscation = QUICPacketObfuscationSalamander
+	legacy, err := newQUICPacketObfuscator(legacyConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sameQUICPacketKey(native, legacy) {
+		t.Fatal("switching between AEAD and native XOR profiles was not detected")
 	}
 }
 
@@ -243,49 +402,60 @@ func TestQUICPacketObfuscatedCarrierEndToEnd(t *testing.T) {
 	for index := range payload {
 		payload[index] = byte((index*71 + 13) % 251)
 	}
-	obfuscated := TransportConfig{
-		Mode: TransportQUIC, QUICPacketObfuscation: QUICPacketObfuscationSalamander,
-		QUICPacketPassword: "integration-test-quic-envelope-secret",
-	}
-	proxyAddr, relay := startTransportIntegration(t, TransportQUIC, FingerprintGo, obfuscated)
-	conn, err := dialSOCKSConnect(proxyAddr, echoAddr, 15*time.Second)
-	if err != nil {
-		t.Fatalf("SOCKS CONNECT over obfuscated QUIC: %v", err)
-	}
-	defer conn.Close()
-	writeDone := make(chan error, 1)
-	go func() {
-		if _, writeErr := conn.Write(payload); writeErr != nil {
-			writeDone <- writeErr
-			return
-		}
-		if half, ok := conn.(interface{ CloseWrite() error }); ok {
-			writeDone <- half.CloseWrite()
-		} else {
-			writeDone <- nil
-		}
-	}()
-	if err := conn.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	got, err := io.ReadAll(conn)
-	if err != nil {
-		t.Fatalf("reading obfuscated-QUIC echo: %v (received %d of %d)", err, len(got), len(payload))
-	}
-	if err := <-writeDone; err != nil {
-		t.Fatalf("obfuscated-QUIC write/half-close: %v", err)
-	}
-	if !bytes.Equal(got, payload) {
-		t.Fatalf("obfuscated-QUIC echo mismatch: got %d bytes, want %d", len(got), len(payload))
-	}
-	var accepted, payloadBytes uint64
-	for _, usage := range relay.TransportUsage() {
-		if usage.Mode == TransportQUIC {
-			accepted = usage.Accepted
-			payloadBytes = usage.PayloadTxBytes
-		}
-	}
-	if accepted != 1 || payloadBytes < uint64(len(payload)) {
-		t.Fatalf("obfuscated QUIC telemetry accepted=%d payload_tx=%d, want one accepted session carrying at least %d payload bytes", accepted, payloadBytes, len(payload))
+	for _, profile := range []struct {
+		name     string
+		profile  string
+		password string
+	}{
+		{"legacy lc AEAD", QUICPacketObfuscationSalamander, "integration-test-quic-envelope-secret"},
+		{"upstream native Salamander format with short PSK", QUICPacketObfuscationNativeSalamander, "k3y!"},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			obfuscated := TransportConfig{
+				Mode: TransportQUIC, QUICPacketObfuscation: profile.profile,
+				QUICPacketPassword: profile.password,
+			}
+			proxyAddr, relay := startTransportIntegration(t, TransportQUIC, FingerprintGo, obfuscated)
+			conn, err := dialSOCKSConnect(proxyAddr, echoAddr, 15*time.Second)
+			if err != nil {
+				t.Fatalf("SOCKS CONNECT over obfuscated QUIC: %v", err)
+			}
+			defer conn.Close()
+			writeDone := make(chan error, 1)
+			go func() {
+				if _, writeErr := conn.Write(payload); writeErr != nil {
+					writeDone <- writeErr
+					return
+				}
+				if half, ok := conn.(interface{ CloseWrite() error }); ok {
+					writeDone <- half.CloseWrite()
+				} else {
+					writeDone <- nil
+				}
+			}()
+			if err := conn.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(conn)
+			if err != nil {
+				t.Fatalf("reading obfuscated-QUIC echo: %v (received %d of %d)", err, len(got), len(payload))
+			}
+			if err := <-writeDone; err != nil {
+				t.Fatalf("obfuscated-QUIC write/half-close: %v", err)
+			}
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("obfuscated-QUIC echo mismatch: got %d bytes, want %d", len(got), len(payload))
+			}
+			var accepted, payloadBytes uint64
+			for _, usage := range relay.TransportUsage() {
+				if usage.Mode == TransportQUIC {
+					accepted = usage.Accepted
+					payloadBytes = usage.PayloadTxBytes
+				}
+			}
+			if accepted != 1 || payloadBytes < uint64(len(payload)) {
+				t.Fatalf("obfuscated QUIC telemetry accepted=%d payload_tx=%d, want one accepted session carrying at least %d payload bytes", accepted, payloadBytes, len(payload))
+			}
+		})
 	}
 }

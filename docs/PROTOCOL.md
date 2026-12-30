@@ -334,7 +334,7 @@ Upgrade/ALPN 必须与当前模式一致，成功后才回 200 或 101 并进入
 [TRANSPORTS.md](TRANSPORTS.md)。
 
 `v2.13.0` 在 `quic` 模式下可选一层默认关闭的 lc 自有 UDP 包信封；它不是
-新的 LC 套件，也不改变 TLS/QUIC 的握手或流内记录。启用 `salamander` 时，
+新的 LC 套件，也不改变 TLS/QUIC 的握手或流内记录。启用 legacy `salamander` 时，
 BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外层数据报为
 `nonce(12) || ChaCha20Poly1305_ciphertext_and_tag`，内含
 `padding_len(1) || QUIC_datagram || random_padding(0..3)`；开销 29..32 字节，
@@ -343,6 +343,15 @@ BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外�
 内层认证仍是安全边界。默认 `none` 保持普通 QUIC 线上格式。详见
 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
 
+`v2.29.0` 增加可选的 `salamander-native` 档，只复现上游 Salamander 的
+UDP 外层掩码：`salt(8) || (QUIC_datagram XOR cyclic(BLAKE2b-256(PSK || salt)))`。
+盐每次发送随机生成，固定外开销 8 字节，无填充、标签或独立认证；只有超过 8
+字节的外层数据报才会解掩码，错误 PSK 或损坏字节由 QUIC TLS 拒绝。包层本身
+不改变 LC-1 握手、记录、身份或调度。
+它与 legacy 档都要求 `quic` 模式及两端匹配配置，默认仍为 `none`。同格式不等
+于 Hysteria2 节点兼容，后者还需要本项目未实现或未声称的原生协议。来源、密钥
+范围与测试边界见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
+
 ## 7. 实现状态
 
 本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE、第 6 节
@@ -350,8 +359,9 @@ BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外�
 六种客户端 TLS 指纹；记录层随机额外填充与空闲 cover 对五种载体都生效。
 QUIC 只使用 Go TLS 指纹。默认 SOCKS5 UDP 关联仍封装在 LC 可靠记录内；
 `v2.25.0` 增加两端同时显式开启的实验性 RFC 9221 原生 QUIC DATAGRAM 关联，
-不改变 TCP、LC-1 记录或默认路径；可选 lc 包信封只包裹外层数据报，不是原生
-Salamander。未实现
+不改变 TCP、LC-1 记录或默认路径；可选 QUIC 包信封只包裹外层数据报。
+`v2.29.0` 在其中增加与上游 Salamander 数据报同格式的盐值 XOR 档，但未把它
+扩展成完整 Hysteria2 节点兼容。未实现
 多路径调度、0-RTT、自有拥塞控制实验、REALITY 式借用
 站点、恒定速率流量、自适应整形或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
 原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构

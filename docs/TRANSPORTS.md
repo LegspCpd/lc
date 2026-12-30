@@ -18,7 +18,7 @@
 | `grpc` | HTTP/2 `POST`，`application/grpc`，每个消息前有 gRPC 风格 5 字节头 | `Bearer LC1 …` | 只接受 HTTP/2 与 gRPC 内容类型的路径 |
 | `ws` | TLS 1.3（ALPN `http/1.1`）→ HTTP Upgrade → RFC 6455 二进制帧 | `Bearer LC1 …` | 只允许 H1 Upgrade 的 WebSocket 路径 |
 | `httpupgrade` | TLS 1.3（ALPN `http/1.1`）→ HTTP `Upgrade: httpupgrade` → 原始字节流 | `Bearer LC1 …` | 支持自定义 Upgrade 的 H1 路径，帧开销比 WebSocket 少 |
-| `quic` | UDP 上的 QUIC v1，TLS 1.3 + ALPN `lc-quic-v1`，一条双向流；可叠加默认关闭的实验性 lc 包信封，及两端显式开启的实验性 RFC 9221 UDP 关联 | 无 HTTP 头或外层票据；LC-1 内层签名认证 | 能直通 UDP 的网络；不是 HTTP/3，也不能穿过仅 TCP 的反向代理 |
+| `quic` | UDP 上的 QUIC v1，TLS 1.3 + ALPN `lc-quic-v1`，一条双向流；可叠加默认关闭的实验性外层包混淆（lc legacy AEAD 或原生 Salamander 格式），及两端显式开启的实验性 RFC 9221 UDP 关联 | 无 HTTP 头或外层票据；LC-1 内层签名认证 | 能直通 UDP 的网络；不是 HTTP/3，也不能穿过仅 TCP 的反向代理 |
 
 要点：
 
@@ -183,18 +183,22 @@ bundle 携带该布尔值。它只覆盖 lc 内置 SOCKS5 UDP 中继，不表示
 #### 实验性可选的 QUIC 包信封（`v2.13.0`）
 
 默认关闭；省略两个字段或 `lc_quic_packet_obfuscation: "none"` 时，线上仍是普通
-QUIC 数据报。`lc_quic_packet_obfuscation: "salamander"` 开启 lc 自有的 UDP
-包层伪装，`lc_quic_packet_password` 是首尾去空白后 16–128 个 UTF-8 字节的共享
-密钥。名称只是形态上的类比，**并不运行 Hysteria/sing-box 的 Salamander，也不
-与其线兼容**。密码、方向与处理细节如下：
+QUIC 数据报。`lc_quic_packet_password` 是首尾去空白后的 UTF-8 共享秘密。
+`v2.13.0` 的 `"salamander"` 档是 **lc 自有的 legacy AEAD 包信封**，名称只是
+历史命名；`v2.29.0` 另增 `"salamander-native"` 档，采用上游 Salamander 的
+盐值 XOR 数据报格式。两档都只包裹 `quic` 模式的 UDP 外层，不把 LC-1 变成
+Hysteria2：没有其客户端/服务端协议、认证流程、ALPN 或拥塞控制。以下分别列出
+两档契约，默认档及 legacy 档的既有行为保持不变。
 
-- **密钥与 AEAD。** 两端用 `BLAKE2b-256("lc experimental quic packet salamander v1\x00" || password)` 派生 256 位密钥，采用 IETF ChaCha20-Poly1305；不是 XChaCha。每个数据报从系统 CSPRNG 取独立 96 位随机 nonce，密钥是静态预共享秘密。密码不是客户端身份，不是前向保密协商，也不替代 TLS 1.3 证书校验或 LC-1 的 Ed25519 认证；持有包密钥只可生成/解开伪装层，不能因此通过 QUIC 或 LC-1。
+**legacy `salamander`：lc 自有 AEAD 档。**
+
+- **密钥与 AEAD。** 两端用 `BLAKE2b-256("lc experimental quic packet salamander v1\x00" || password)` 派生 256 位密钥，采用 IETF ChaCha20-Poly1305；不是 XChaCha。每个数据报从系统 CSPRNG 取独立 96 位随机 nonce，密钥是静态预共享秘密。密码须为 16–128 个 UTF-8 字节。它不是客户端身份，不是前向保密协商，也不替代 TLS 1.3 证书校验或 LC-1 的 Ed25519 认证；持有包密钥只可生成/解开伪装层，不能因此通过 QUIC 或 LC-1。
 - **线上布局。** 加密并认证 quic-go 交给 UDP 套接字的**整份 QUIC 报文**。线上为 `nonce(12) || ciphertext || tag(16)`；解密所得明文为 `padding_len(1) || quic_payload || random_padding(padding_len)`，`padding_len` 为 0..3 的均匀随机值，填充来自同一 CSPRNG。总开销 29..32 字节，密文长度隐藏内层 QUIC 包号、首字节等可识别格式，但长度变化很小。CSPRNG 失败时加密报错，不降级为明文；长度不足、认证标签错误、长度字段越界、旧密钥或明文探测均在 wrapper 内消费并丢弃，不交给 quic-go。包信封本身没有单独的防重放窗口；QUIC 与 LC-1 的原有重放防护保持不变，不能把此功能宣传成抗主动探测或抗流量分类保证。
-- **MTU 预算。** 包装后的 `net.PacketConn` 只暴露普通读写接口，quic-go 不把它当作可启用 DF/ECN/GSO 的 `*net.UDPConn`，路径 MTU 探测不会启动，内层数据报保持 1200 字节初始尺寸。最坏 1200+32=1232 字节 UDP 负载加 IPv6 的 48 字节头仍为 1280，适配 IPv6 最小 MTU，也小于 IPv4 常见以太网 MTU。代价是没有 PMTUD、ECN、GSO、批量收发等套接字优化；这不宣称吞吐提升。更大的记录层随机填充仍由内层整形控制，不要与外层 0..3 字节混淆。
-- **热切换与持久化。** 新配置先校验并构造新密钥材料，再原子替换中继监听器（客户端在新配置启动时创建自己的包装器）的当前包层密钥；每个数据报只在一把已加载的密钥下处理。包信封从关到开、从开到关或换密钥时，中继主动关闭已登记的旧 QUIC 会话，旧密钥数据报被丢弃；需要重新下载 bundle 并用新配置重启客户端。重复应用同一密钥（例如只改内层整形）不会因包层而断线；内层整形仍按既有语义仅作用于新会话。仅修改已经是 TCP 模式的路径、指纹或整形不会更换 QUIC 包密钥；选择非 QUIC 模式会关闭包信封并清空密码。`lc_quic_packet_password` 随 `panel.json`、受保护的 `GET /api/overview`、同步的 `server.json` 和客户端 bundle 下发，不是只在浏览器本地保存的字段；管理员应像保护节点其他密钥一样保护面板会话、配置备份与 bundle。
-- **校验。** 非空/非 `none` 的未知信封、非 `quic` 模式携带任一信封字段、`none` 带密码、短于 16 或超过 128 字节的密码均被服务端/客户端归一化拒绝。面板先按 UTF-8 字节数校验，随后仍由服务端校验。关闭时把选择改回 `none` 并应用，或选择其它载体并应用，即可回到普通线上格式。
+- **MTU 预算。** 包装后的 `net.PacketConn` 只暴露普通读写接口，quic-go 不把它当作可启用 DF/ECN/GSO 的 `*net.UDPConn`，路径 MTU 探测不会启动，内层数据报保持 1200 字节初始尺寸。legacy 最坏 1200+32=1232 字节 UDP 负载加 IPv6 的 48 字节头仍为 1280，适配 IPv6 最小 MTU，也小于 IPv4 常见以太网 MTU。代价是没有 PMTUD、ECN、GSO、批量收发等套接字优化；这不宣称吞吐提升。更大的记录层随机填充仍由内层整形控制，不要与外层 0..3 字节混淆。
+- **热切换与持久化。** 以下规则适用于两档。新配置先校验并构造新密钥材料，再原子替换中继监听器（客户端在新配置启动时创建自己的包装器）的当前包层配置；每个数据报只在一份已加载的配置下处理。包信封从关到开、从开到关、更换 PSK，或 legacy 与 native 之间切换时，中继主动关闭已登记的旧 QUIC 会话，旧密钥数据报不能继续会话（legacy 在包层丢弃，native 由 QUIC 认证拒绝）；需要重新下载 bundle 并用新配置重启客户端。重复应用同一有效配置（例如只改内层整形）不会因包层而断线；内层整形仍按既有语义仅作用于新会话。仅修改已经是 TCP 模式的路径、指纹或整形不会更换 QUIC 包密钥；选择非 QUIC 模式会关闭包信封并清空密码。`lc_quic_packet_password` 随 `panel.json`、受保护的 `GET /api/overview`、同步的 `server.json` 和客户端 bundle 下发，不是只在浏览器本地保存的字段；管理员应像保护节点其他密钥一样保护面板会话、配置备份与 bundle。
+- **校验。** 非空/非 `none` 的未知信封、非 `quic` 模式携带任一信封字段、`none` 带密码均被服务端/客户端归一化拒绝。legacy 密码短于 16 或超过 128 字节被拒绝；面板先按 UTF-8 字节数校验，随后仍由服务端校验。关闭时把选择改回 `none` 并应用，或选择其它载体并应用，即可回到普通线上格式。
 
-示例仅展示两端共同的外层字段；生产密钥应使用密码管理器生成，不要复用示例：
+legacy 示例仅展示两端共同的外层字段；生产密钥应使用密码管理器生成，不要复用示例：
 
 ```json
 "transport": {
@@ -203,6 +207,12 @@ QUIC 数据报。`lc_quic_packet_obfuscation: "salamander"` 开启 lc 自有的 
   "lc_quic_packet_password": "replace-with-a-random-shared-secret"
 }
 ```
+
+**原生 `salamander-native`：上游同格式盐值 XOR 档（`v2.29.0`）。**
+
+- **来源与线上布局。** 对照的上游是 [apernet/hysteria 的 `extras/obfs/salamander.go`](https://github.com/apernet/hysteria/blob/8dcf134363dfbb333ad7c312a745d463aa8f5218/extras/obfs/salamander.go)（核对的 master 提交 `8dcf134363dfbb333ad7c312a745d463aa8f5218`，2026-12-29）。对 quic-go 给出的每个非空 QUIC 数据报 `P`，lc 从系统 CSPRNG `crypto/rand` 读取 8 字节盐 `S`；计算 `K = BLAKE2b-256(PSK || S)`（256 位摘要），线上为 `S(8) || masked`，其中 `masked[i] = P[i] XOR K[i mod 32]`。固定开销恰为 8 字节；最多承载 `65507-8=65499` 字节的 QUIC 报文，更长或空负载在发送时返回错误。上游源码在该提交使用 `math/rand` 生成盐，lc 使用系统 CSPRNG；这不改变线上字节布局，也不是对上游随机数质量的评价。
+- **没有认证或填充。** 该构造比 lc legacy AEAD 档更弱且是有意为之：没有标签、随机填充、独立防重放窗口或对盐的认证。接收时仅检查长度大于 8，随后总是用解出的字节交给 quic-go；错误 PSK、损坏密文或旧密钥不会被这一层判为非法，而会由 QUIC 的 TLS 认证/完整性保护拒绝。盐就写在线上，知道 PSK 的任何人都可生成或解开该层；它不增加身份、前向保密或抗主动探测保证，也不能用来替代 TLS 1.3 或 LC-1。不要把“原生同格式”理解为完整 Hysteria2 的 UDP 加速、拥塞调优或抗分类实证。
+- **校验、兼容与测试范围。** PSK 首尾去空白后是 4–1024 个 UTF-8 字节；4 字节下限与上游一致，1024 字节上限是 lc 的配置约束，不是上游线格式限制。该档与原 `salamander`、`none` 互不改写；旧版本和旧配置默认行为不变。实现有固定盐/PSK/负载的独立金标准向量、长度上限、随机源失败不降级、错误密钥/损坏数据仍传给 QUIC 的语义测试、legacy/native 热切换，以及真实 QUIC/TLS/LC-1 回环集成测试。它们证明所选包格式、状态与失败边界；没有执行 Hysteria2 上游二进制或独立原生对端的端到端互通实验，故只声明数据报构造同格式，不声明可直接接入 Hysteria2 服务。
 
 ## 2. TLS 指纹档
 
@@ -260,8 +270,12 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
 1. 选择 `HTTPS · H2`、`gRPC · H2`、`WSS · WS`、`HTTP Upgrade` 或
    `QUIC · UDP`，选 TLS 档与入口路径；QUIC 只允许 `golang` 档。点“应用传输设置”。
    QUIC 模式下还会出现“QUIC 包信封 · 实验性”控件：默认 `None`，可改选
-   `Salamander 风格 AEAD` 并输入 16–128 字节共享密钥。短密码由浏览器先拦截；
-   应用后输入框仍为密码类型，刷新页面可确认选择与密钥均已持久化。
+   `Salamander 风格 AEAD`（lc legacy，16–128 字节密码）或
+   `Salamander native (salt XOR)`（上游同格式，4–1024 字节 PSK）。短于下限
+   或超过上限的凭据由浏览器先按 UTF-8 字节数拦截，服务端仍独立校验；应用后
+   输入框仍为密码类型，刷新页面可确认档位与密钥均已持久化。切换档位或更换
+   密钥沿用上面的断旧会话规则；原生档不是额外身份认证，也不是完整 Hysteria2
+   节点互操作。
    同一字段集还提供默认未勾选的“SOCKS5 UDP 使用原生 QUIC 数据报 · 实验性”
    复选框。勾选并应用后，`lc_quic_datagrams: true` 随面板、同步的中继配置与
    bundle 下发；选择非 QUIC 模式会清除此项。它不需要包信封或密码，也不会
@@ -303,9 +317,10 @@ TLS 指纹由客户端实际发送，服务端不能强制客户端使用某个 
 
 填充与 cover 在记录层生效，因此对五种载体都可用；两条设置独立，可只开一种或都关。
 切换后现有会话保留旧设置直到关闭，新会话使用新设置，客户端需重新下载 bundle
-并重启。它们不改变外层 ALPN、HTTP 形态、证书或 uTLS 指纹，也不替代 REALITY、
-原生 Salamander 等协议级设计。`v2.13.0` 另有默认关闭的 lc 自有 QUIC 包信封，
-见上节；它是外层的独立可选层，不是记录层整形的替代，也不是原生 Salamander。
+并重启。它们不改变外层 ALPN、HTTP 形态、证书或 uTLS 指纹，也不替代 REALITY
+等协议级设计。`v2.13.0` 另有默认关闭的 lc 自有 QUIC AEAD 包信封；`v2.29.0`
+在同一外层选择中增加上游 Salamander 同格式的盐值 XOR 档，见上节。两者都是
+外层的独立可选包混淆，不是记录层整形的替代；后者也不构成完整 Hysteria2 协议。
 
 ### 3.1 当前 `main`：浏览器启发式档与兼容
 
@@ -336,10 +351,12 @@ CPU/带宽/尾延迟，具体耗损取决于应用记录大小和静默间隔，
   `v2.4.0` 的随机记录加长和静默期 CHAFF 只是可选粗粒度掩护，不改变握手时序，
   也不把活跃流量伪装成浏览器。`https` 和 `grpc` 都要求 h2；`ws` 的 H1 ALPN 与桌面浏览器
   常见同时提供 h2/h1 的行为也有差异。uTLS 预设版本会随浏览器演化过时。
-- **没有移植的原生协议。** 本项目没有 VLESS/VMess/Trojan/Shadowsocks、REALITY
-  的临时认证/目标借用、Hysteria 的原生协议与 UDP/QUIC 调优、原生 Salamander
-  线兼容，也没有多级混淆或 CDN 自动部署；LC 的 QUIC 载体、额外填充、CHAFF
-  与可选 lc 自有包信封不是 Hysteria2 或 Salamander 的移植或等价替代。不能假装这些节点的原生客户端可以
+- **没有移植整套原生协议。** 本项目没有 VLESS/VMess/Trojan/Shadowsocks、REALITY
+  的临时认证/目标借用、Hysteria2 的原生协议与 UDP/QUIC 调优，也没有多级混淆
+  或 CDN 自动部署。`v2.29.0` 的原生档只在可选 QUIC 外层复现上游 Salamander
+  的盐值 XOR 数据报构造，便于研究这一包格式；它不提供 Hysteria2 的 ALPN、
+  认证、会话或调度，且未做上游对端的端到端互通验证。LC 的 QUIC 载体、额外
+  填充、CHAFF 与 legacy AEAD 包信封并非 Hysteria2 的移植或等价替代。不能假装这些节点的原生客户端可以
   直连。QUIC 默认只提供通用 Go 库的可靠流语义；显式 opt-in 的原生数据报只让
   本条 SOCKS5 UDP 关联不做重传，TCP 仍会重传，它也不是 Hysteria 式 UDP 调优。
   参考项目仅

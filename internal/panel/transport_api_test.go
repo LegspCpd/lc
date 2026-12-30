@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/LegspCpd/lc/internal/lc"
@@ -101,6 +102,10 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander", "lc_quic_packet_password": "too-short"}},
 		{"transport": map[string]any{"mode": "grpc", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander", "lc_quic_packet_password": "seventeen-bytes!!"}},
 		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "none", "lc_quic_packet_password": "seventeen-bytes!!"}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander-native", "lc_quic_packet_password": "k3y"}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander-native"}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander-native", "lc_quic_packet_password": strings.Repeat("z", lc.MaxQUICNativeSalamanderPSKBytes+1)}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "golang", "lc_quic_packet_obfuscation": "salamander-native", "lc_quic_packet_password": "abcd"}},
 	} {
 		if status, _, _ = api.request(http.MethodPut, "/api/transport", invalid); status != http.StatusBadRequest {
 			t.Fatalf("invalid selection status = %d", status)
@@ -179,5 +184,55 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	status, _, body = again.request(http.MethodGet, "/api/overview", nil)
 	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != quicSelection {
 		t.Fatalf("QUIC transport not persisted: %d %s", status, body)
+	}
+
+	nativeSelection := quicSelection
+	nativeSelection.Path = "/v2/native-quic-session"
+	nativeSelection.QUICPacketObfuscation = lc.QUICPacketObfuscationNativeSalamander
+	nativeSelection.QUICPacketPassword = "k3y!" // Four UTF-8 bytes; legacy AEAD minimum does not apply.
+	status, _, body = again.request(http.MethodPut, "/api/transport", map[string]any{"transport": nativeSelection})
+	if status != http.StatusOK {
+		t.Fatalf("select native Salamander: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != nativeSelection {
+		t.Fatalf("native Salamander update = %+v, want %+v", got.Transport, nativeSelection)
+	}
+	status, _, bundle = again.request(http.MethodGet, "/api/clients/"+created.Client.ID+"/bundle", nil)
+	if status != http.StatusOK {
+		t.Fatalf("native Salamander bundle: %d", status)
+	}
+	zr, err = zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundledNative := false
+	for _, f := range zr.File {
+		if f.Name != "client.json" {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		var decoded lc.ClientConfig
+		decodeErr := json.NewDecoder(rc).Decode(&decoded)
+		_ = rc.Close()
+		if decodeErr != nil {
+			t.Fatalf("decode bundled native Salamander client.json: %v", decodeErr)
+		}
+		bundledNative = decoded.Transport == nativeSelection && decoded.ServerURL == "https://relay.example.test"+nativeSelection.Path
+	}
+	if !bundledNative {
+		t.Fatal("native Salamander profile and short PSK were not exported unchanged in client bundle")
+	}
+	afterNative := newTestAPI(t, dir)
+	if status, _, body = afterNative.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after native Salamander restart: %d %s", status, body)
+	}
+	status, _, body = afterNative.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != nativeSelection {
+		t.Fatalf("native Salamander transport not persisted: %d %s", status, body)
 	}
 }
