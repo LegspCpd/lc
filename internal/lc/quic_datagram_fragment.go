@@ -10,13 +10,15 @@ import (
 // datagrams. It is not a Gecko wire implementation. Each fragment is still an
 // independent RFC 9221 datagram; loss of any one discards the whole message.
 const (
-	nativeDatagramFragmentMagic      = uint32(0x4c433146) // "LC1F"
-	nativeDatagramFragmentHeaderSize = 16                 // magic + message id + index + count
-	MinQUICDatagramFragmentSize      = 128
-	MaxQUICDatagramFragmentSize      = 1200
-	nativeDatagramFragmentLifetime   = 5 * time.Second
-	nativeDatagramFragmentMaxPending = 32
-	nativeDatagramFragmentMaxCount   = (maxFramePayload + nativeDatagramHeaderSize + (MinQUICDatagramFragmentSize - nativeDatagramFragmentHeaderSize) - 1) / (MinQUICDatagramFragmentSize - nativeDatagramFragmentHeaderSize)
+	nativeDatagramFragmentMagic       = uint32(0x4c433146) // "LC1F"
+	nativeDatagramFragmentHeaderSize  = 16                 // magic + message id + index + count
+	MinQUICDatagramFragmentSize       = 128
+	MaxQUICDatagramFragmentSize       = 1200
+	MaxQUICDatagramFragmentRedundancy = 2 // extra copies per fragment; three sends total
+	nativeDatagramFragmentLifetime    = 5 * time.Second
+	nativeDatagramFragmentMaxPending  = 32
+	nativeDatagramFragmentCompleted   = 256
+	nativeDatagramFragmentMaxCount    = (maxFramePayload + nativeDatagramHeaderSize + (MinQUICDatagramFragmentSize - nativeDatagramFragmentHeaderSize) - 1) / (MinQUICDatagramFragmentSize - nativeDatagramFragmentHeaderSize)
 )
 
 var errInvalidNativeDatagramFragment = errors.New("lc: invalid native QUIC datagram fragment")
@@ -64,11 +66,15 @@ type pendingNativeDatagram struct {
 // not shared across sessions or goroutines. Memory and lifetime are bounded,
 // and incomplete or malformed messages are simply discarded.
 type nativeDatagramReassembler struct {
-	pending map[uint64]*pendingNativeDatagram
+	pending   map[uint64]*pendingNativeDatagram
+	completed map[uint64]time.Time
 }
 
 func newNativeDatagramReassembler() *nativeDatagramReassembler {
-	return &nativeDatagramReassembler{pending: make(map[uint64]*pendingNativeDatagram)}
+	return &nativeDatagramReassembler{
+		pending:   make(map[uint64]*pendingNativeDatagram),
+		completed: make(map[uint64]time.Time),
+	}
 }
 
 func (r *nativeDatagramReassembler) add(raw []byte, now time.Time) []byte {
@@ -80,11 +86,19 @@ func (r *nativeDatagramReassembler) add(raw []byte, now time.Time) []byte {
 			delete(r.pending, id)
 		}
 	}
+	for id, completedAt := range r.completed {
+		if now.Sub(completedAt) > nativeDatagramFragmentLifetime {
+			delete(r.completed, id)
+		}
+	}
 	messageID := binary.BigEndian.Uint64(raw[4:12])
 	index := int(binary.BigEndian.Uint16(raw[12:14]))
 	count := int(binary.BigEndian.Uint16(raw[14:16]))
 	payload := raw[nativeDatagramFragmentHeaderSize:]
 	if messageID == 0 || count < 2 || count > nativeDatagramFragmentMaxCount || index >= count || len(payload) > MaxQUICDatagramFragmentSize-nativeDatagramFragmentHeaderSize {
+		return nil
+	}
+	if _, done := r.completed[messageID]; done {
 		return nil
 	}
 	entry := r.pending[messageID]
@@ -128,5 +142,21 @@ func (r *nativeDatagramReassembler) add(raw []byte, now time.Time) []byte {
 		message = append(message, part...)
 	}
 	delete(r.pending, messageID)
+	// QUIC itself does not retransmit application datagrams, but optional LC1F
+	// redundancy can deliver the same message more than once when copies are
+	// reordered. Suppress completed ids for the same bounded lifetime as partial
+	// entries. This is a recent-duplicate window, not an exactly-once contract.
+	r.completed[messageID] = now
+	if len(r.completed) > nativeDatagramFragmentCompleted {
+		var oldestID uint64
+		var oldest time.Time
+		first := true
+		for id, completedAt := range r.completed {
+			if first || completedAt.Before(oldest) {
+				oldestID, oldest, first = id, completedAt, false
+			}
+		}
+		delete(r.completed, oldestID)
+	}
 	return message
 }

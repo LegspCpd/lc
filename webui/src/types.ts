@@ -23,6 +23,7 @@ export interface TransportConfig {
   lc_quic_packet_password?: string;
   lc_quic_datagrams?: boolean;
   lc_quic_datagram_fragment_size?: number;
+  lc_quic_datagram_fragment_redundancy?: number;
 }
 
 export interface TransportUsage {

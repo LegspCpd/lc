@@ -411,6 +411,7 @@ func (c *Client) dialSession(ctx context.Context) (*Session, error) {
 		// LC-1 server handshake. Attach its RFC 9221 queue only to this conn.
 		conn.native = carrier
 		conn.nativeFragmentSize = c.transportCfg.QUICDatagramFragmentSize
+		conn.nativeFragmentRedundancy = c.transportCfg.QUICDatagramFragmentRedundancy
 	}
 	sess := newSession(conn, true, sessionHooks{})
 	sess.start()

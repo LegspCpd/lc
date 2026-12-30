@@ -75,6 +75,9 @@ type Conn struct {
 	// nativeFragmentSize is an opt-in maximum LC1F wire size; zero preserves
 	// unfragmented LC1D datagrams.
 	nativeFragmentSize int
+	// nativeFragmentRedundancy is the number of extra LC1F copies per fragment.
+	// It is read-only after construction and only applies when fragmenting.
+	nativeFragmentRedundancy int
 	// fragmentSeq assigns distinct message ids within this authenticated conn.
 	fragmentSeq atomic.Uint64
 	// clientID is set by the server after the inner handshake proves the

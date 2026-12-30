@@ -55,6 +55,12 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 	if len(payload) > maxFramePayload {
 		return false, errors.New("lc: native datagram payload is too large")
 	}
+	if c.nativeFragmentRedundancy < 0 || c.nativeFragmentRedundancy > MaxQUICDatagramFragmentRedundancy {
+		return false, errors.New("lc: native datagram fragment redundancy is out of range")
+	}
+	if c.nativeFragmentRedundancy > 0 && c.nativeFragmentSize == 0 {
+		return false, errors.New("lc: native datagram fragment redundancy requires fragmentation")
+	}
 	raw := encodeNativeDatagram(id, payload)
 	if c.nativeFragmentSize > 0 && len(raw) > c.nativeFragmentSize {
 		fragments, err := fragmentNativeDatagram(raw, c.nativeFragmentSize, c.fragmentSeq.Add(1))
@@ -62,14 +68,20 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 			return false, err
 		}
 		for _, fragment := range fragments {
-			if err := c.native.SendDatagram(fragment); err != nil {
-				var tooLarge *quic.DatagramTooLargeError
-				if errors.As(err, &tooLarge) {
-					// Some fragments may already be queued. The peer cannot
-					// complete the message and will expire its partial entry.
-					return false, nil
+			// Copies are adjacent so each duplicate is suppressed by the
+			// receiver's pending entry. The completed-id window also covers
+			// reordering across the message boundary. Redundancy is fixed
+			// per fragment, not a retransmission after detecting loss.
+			for copy := 0; copy <= c.nativeFragmentRedundancy; copy++ {
+				if err := c.native.SendDatagram(fragment); err != nil {
+					var tooLarge *quic.DatagramTooLargeError
+					if errors.As(err, &tooLarge) {
+						// Some copies may already be queued. The peer cannot
+						// complete the message and will expire its partial entry.
+						return false, nil
+					}
+					return false, err
 				}
-				return false, err
 			}
 		}
 		return true, nil

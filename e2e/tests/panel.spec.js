@@ -460,15 +460,31 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   // saving a valid one must not silently drop it on the next apply/reload.
   const nativeDatagrams = persistedNative.locator("input.quic-datagram-toggle");
   const fragmentSize = persistedNative.locator("input.quic-datagram-fragment");
+  const redundancy = persistedNative.locator("select.quic-datagram-redundancy");
   await expect(nativeDatagrams).not.toBeChecked();
   await expect(fragmentSize).toBeDisabled();
   await expect(fragmentSize).toHaveValue("0");
+  await expect(redundancy).toBeDisabled();
+  await expect(redundancy).toHaveValue("0");
   await nativeDatagrams.check();
   await expect(fragmentSize).toBeEnabled();
+  await expect(redundancy).toBeDisabled();
   await fragmentSize.fill("64");
+  await expect(redundancy).toBeEnabled();
+  await redundancy.selectOption("1");
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("alert")).toContainText("0 (off) or 128–1200 bytes");
   await fragmentSize.fill("512");
+  await expect(redundancy).toHaveValue("1");
+  // Turning fragmentation off clears extra copies in the draft; selecting a
+  // valid size again must not silently restore the previous redundancy.
+  await fragmentSize.fill("0");
+  await expect(redundancy).toBeDisabled();
+  await expect(redundancy).toHaveValue("0");
+  await fragmentSize.fill("512");
+  await expect(redundancy).toBeEnabled();
+  await expect(redundancy).toHaveValue("0");
+  await redundancy.selectOption("2");
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("status")).toContainText("Enabling, disabling or changing the QUIC packet envelope closes old QUIC sessions");
   await expect(persistedNative.getByRole("alert")).toHaveCount(0);
@@ -476,6 +492,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   const persistedFragments = page.locator("form.transport-form");
   await expect(persistedFragments.locator("input.quic-datagram-toggle")).toBeChecked();
   await expect(persistedFragments.locator("input.quic-datagram-fragment")).toHaveValue("512");
+  await expect(persistedFragments.locator("select.quic-datagram-redundancy")).toHaveValue("2");
+  await expect(persistedFragments.locator("select.quic-datagram-redundancy")).toBeEnabled();
   await expect(persistedFragments.locator(".transport-dirty")).toHaveCount(0);
   // Return to gRPC for the measured installed-client echo below. Selecting a
   // non-QUIC carrier clears the packet envelope and secret in the draft.

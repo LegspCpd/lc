@@ -51,7 +51,8 @@ function draftFromTransport(transport: TransportConfig): TransportConfig {
     lc_quic_packet_obfuscation: transport.lc_quic_packet_obfuscation ?? "none",
     lc_quic_packet_password: transport.lc_quic_packet_password ?? "",
     lc_quic_datagrams: transport.lc_quic_datagrams ?? false,
-    lc_quic_datagram_fragment_size: transport.lc_quic_datagram_fragment_size ?? 0
+    lc_quic_datagram_fragment_size: transport.lc_quic_datagram_fragment_size ?? 0,
+    lc_quic_datagram_fragment_redundancy: transport.lc_quic_datagram_fragment_redundancy ?? 0
   };
 }
 
@@ -65,14 +66,15 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
     setDraft(draftFromTransport(transport));
   }, [transport.mode, transport.path, transport.fingerprint, transport.padding_blocks, transport.idle_cover_ms,
     transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password, transport.lc_quic_datagrams,
-    transport.lc_quic_datagram_fragment_size]);
+    transport.lc_quic_datagram_fragment_size, transport.lc_quic_datagram_fragment_redundancy]);
 
   const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint
     || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0)
     || draft.lc_quic_packet_obfuscation !== (transport.lc_quic_packet_obfuscation ?? "none")
     || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "")
     || (draft.lc_quic_datagrams ?? false) !== (transport.lc_quic_datagrams ?? false)
-    || (draft.lc_quic_datagram_fragment_size ?? 0) !== (transport.lc_quic_datagram_fragment_size ?? 0);
+    || (draft.lc_quic_datagram_fragment_size ?? 0) !== (transport.lc_quic_datagram_fragment_size ?? 0)
+    || (draft.lc_quic_datagram_fragment_redundancy ?? 0) !== (transport.lc_quic_datagram_fragment_redundancy ?? 0);
 
   function edit(patch: Partial<TransportConfig>) {
     setDraft(current => ({ ...current, ...patch }));
@@ -119,6 +121,12 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
       setError(t("quicFragmentInvalid"));
       return;
     }
+    const redundancy = draft.lc_quic_datagram_fragment_redundancy ?? 0;
+    if (!Number.isInteger(redundancy) || redundancy < 0 || redundancy > 2 || (fragmentSize === 0 && redundancy !== 0)) {
+      setNotice("");
+      setError(t("quicRedundancyInvalid"));
+      return;
+    }
     const nativeDatagrams = draft.mode === "quic" && (draft.lc_quic_datagrams ?? false);
     setBusy(true);
     setNotice("");
@@ -133,7 +141,8 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         lc_quic_packet_obfuscation: envelope,
         lc_quic_packet_password: packetPassword,
         lc_quic_datagrams: nativeDatagrams,
-        lc_quic_datagram_fragment_size: nativeDatagrams ? fragmentSize : 0
+        lc_quic_datagram_fragment_size: nativeDatagrams ? fragmentSize : 0,
+        lc_quic_datagram_fragment_redundancy: nativeDatagrams ? redundancy : 0
       });
       setDraft(draftFromTransport(next.transport));
       onUpdated(next);
@@ -172,7 +181,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   className={draft.mode === mode.id ? "transport-mode active" : "transport-mode"}
                   onClick={() => edit(mode.id === "quic"
                     ? { mode: mode.id, fingerprint: "golang" }
-                    : { mode: mode.id, lc_quic_packet_obfuscation: "none", lc_quic_packet_password: "", lc_quic_datagrams: false, lc_quic_datagram_fragment_size: 0 })}
+                    : { mode: mode.id, lc_quic_packet_obfuscation: "none", lc_quic_packet_password: "", lc_quic_datagrams: false, lc_quic_datagram_fragment_size: 0, lc_quic_datagram_fragment_redundancy: 0 })}
                   disabled={busy}
                 >
                   <span className="transport-mode-top"><code>{mode.label}</code><span className="transport-radio" /></span>
@@ -254,7 +263,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   className="quic-datagram-toggle"
                   type="checkbox"
                   checked={draft.lc_quic_datagrams ?? false}
-                  onChange={event => edit({ lc_quic_datagrams: event.target.checked, ...(event.target.checked ? {} : { lc_quic_datagram_fragment_size: 0 }) })}
+                  onChange={event => edit({ lc_quic_datagrams: event.target.checked, ...(event.target.checked ? {} : { lc_quic_datagram_fragment_size: 0, lc_quic_datagram_fragment_redundancy: 0 }) })}
                   disabled={busy}
                 />
                 <span>{t("quicNativeDatagrams")}</span>
@@ -270,10 +279,27 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   max={1200}
                   step={1}
                   value={draft.lc_quic_datagram_fragment_size ?? 0}
-                  onChange={event => edit({ lc_quic_datagram_fragment_size: Number(event.target.value) })}
+                  onChange={event => {
+                    const nextSize = Number(event.target.value);
+                    edit({ lc_quic_datagram_fragment_size: nextSize, ...(nextSize === 0 ? { lc_quic_datagram_fragment_redundancy: 0 } : {}) });
+                  }}
                   disabled={busy || !(draft.lc_quic_datagrams ?? false)}
                 />
                 <small>{t("quicDatagramFragmentHint")}</small>
+              </label>
+              <label className="transport-control native-datagram-fragment">
+                <span className="field-label">{t("quicDatagramRedundancy")}</span>
+                <select
+                  className="text-input transport-select quic-datagram-redundancy"
+                  value={draft.lc_quic_datagram_fragment_redundancy ?? 0}
+                  onChange={event => edit({ lc_quic_datagram_fragment_redundancy: Number(event.target.value) })}
+                  disabled={busy || !(draft.lc_quic_datagrams ?? false) || (draft.lc_quic_datagram_fragment_size ?? 0) === 0}
+                >
+                  <option value={0}>{t("quicRedundancyOne")}</option>
+                  <option value={1}>{t("quicRedundancyTwo")}</option>
+                  <option value={2}>{t("quicRedundancyThree")}</option>
+                </select>
+                <small>{t("quicRedundancyHint")}</small>
               </label>
             </fieldset>
           )}

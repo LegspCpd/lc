@@ -1,6 +1,16 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-最新实验增量是 `v2.34.0`：外发生命周期 Webhook 在目标、签名密钥或启用状态
+最新实验增量是 `v2.35.0`：为原生 QUIC 数据报的 `LC1F` 应用层分片增加默认
+关闭的发送冗余，`lc_quic_datagram_fragment_redundancy` 在启用原生数据报与
+合法分片阈值时可为每片额外发一或两份相邻副本；未分片消息仍一份，默认零
+保持旧行为。接收端以五秒、至多 256 个消息号的近期完成窗口忽略乱序副本，
+避免完成后再次交付或留下残余未完成项；过期或淘汰后并非永久去重，不保证
+恰好一次。副本增加记录流量和拥塞负担，没有确认、重传、FEC、自适应或
+真实网络性能保证，也不改变线格式或成为 Gecko 互操作。详见
+[PROTOCOL.md](PROTOCOL.md#71-原生-quic-数据报的应用层分片v2300实验性) 与
+[TRANSPORTS.md](TRANSPORTS.md#实验性原生-quic-数据报分片v2300)。
+
+此前实验增量是 `v2.34.0`：外发生命周期 Webhook 在目标、签名密钥或启用状态
 改变时取消旧代在途请求与退避重试；旧代排队项也一并取消，尚未结束的旧任务各计
 一次 `dropped`。配置提交后才返回的旧调用结果不写入 `delivered`、`failed` 或
 `last_error`，已在线性化边界前完成的结果不撤回。新增 Go `TryEmit` 区分禁用、
@@ -87,7 +97,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 外发 Webhook 可选请求签名 | 实验性（`v2.31.0`） | 在默认关闭的生命周期通知上另设默认关闭的 HMAC-SHA256 签名；32–256 字节只写密钥随 `panel.json` 持久化，`X-LC-Timestamp` 与 `v1=` 摘要覆盖原始 JSON 请求体及时间戳；重试同体，密钥轮换/清除会丢弃尚未开始的旧任务，在飞请求可自然完成。不提供自动防重放、密钥发现/托管、独立加密、送达确认或事务一致性；详见 [DASHBOARD.md](DASHBOARD.md#生命周期-webhookv280v2310-可选-hmac-sha256-签名)。 |
 | lc 自有 QUIC 包信封（legacy AEAD） | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选历史名 `salamander` 的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，16–128 字节预共享密码随受保护配置与 bundle 下发。这个保留档不是原生 Salamander 或 Hysteria 互操作，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | 原生 Salamander 同格式包层 | 实验性可选（`v2.29.0`） | 仅 `quic` 模式的外层数据报；`salamander-native` 使用随机 8 字节盐 + `BLAKE2b-256(PSK \|\| salt)` 循环 XOR 掩码，4–1024 字节 PSK，开销固定 8 字节，无标签/填充/独立认证。数据报构造对照 apernet/hysteria 上游源码并用独立金标准向量核验；未做原生对端端到端互通。不是完整 Hysteria2 协议、独立安全层或抗分类实证；详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
-| 原生 QUIC 数据报应用层分片 | 实验性可选（`v2.30.0`） | `lc_quic_datagram_fragment_size: 0` 默认关闭；两端启用 `lc_quic_datagrams` 后可设 `128..1200`，将大 `LC1D` 拆成 16 字节头的不可靠 `LC1F` 分片，并在原生通道上按会话有界乱序重组。无重传/确认、非拥塞算法、非 Gecko 线兼容；仅 lc 内置 SOCKS5 UDP 原生路径，客户端与服务端均需更新并配置，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性原生-quic-数据报分片v2300)。 |
+| 原生 QUIC 数据报应用层分片 | 实验性可选（`v2.30.0`；`v2.35.0` 可选发送冗余） | `lc_quic_datagram_fragment_size: 0` 默认关闭；两端启用 `lc_quic_datagrams` 后可设 `128..1200`，将大 `LC1D` 拆成 16 字节头的不可靠 `LC1F` 分片，并在原生通道上按会话有界乱序重组。`v2.35.0` 可另设 `lc_quic_datagram_fragment_redundancy: 0..2` 控制每片额外副本，接收端以五秒/256 个消息号完成窗口抑制乱序重复，非永久恰好一次。无重传/确认、非拥塞算法、非 Gecko 线兼容；仅 lc 内置 SOCKS5 UDP 原生路径，客户端与服务端均需更新并配置，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性原生-quic-数据报分片v2300)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
 | LC-REALITY 证书借用、透明回落、spiderX | 未实现 | 当前是普通真实证书 TLS + 可选 cover upstream；不能把名称或本增量当作 REALITY 已交付。 |
@@ -125,7 +135,8 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
    兼容档直到完成。
 2. **优先级 2**：`v2.25.0` 增加默认关闭、仅供内置 lc SOCKS5 UDP 使用的 RFC 9221
   原生 QUIC 数据报关联；`v2.30.0` 在此路径上增加可选的 `LC1F` 分片/重组，
-  仍是无确认/重传的不可靠试验；`v2.29.0` 在可选的 QUIC 包信封内增加上游 Salamander
+  `v2.35.0` 增加默认关闭的逐片冗余副本与近期重复抑制，仍是无确认/重传的
+  不可靠试验且不保证性能；`v2.29.0` 在可选的 QUIC 包信封内增加上游 Salamander
   同格式的盐值 XOR 掩码，已有独立向量和环回测试，但尚未运行原生对端的端到端
   互通实验。`v2.13.0` 的 legacy `salamander` 仍是 lc 自有 AEAD，不能把两档
   混称。完整 Hysteria2 协议互操作、LC-UDP 套接字套件、Brutal 带宽/丢包补偿、
