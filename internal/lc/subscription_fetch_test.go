@@ -3,9 +3,15 @@ package lc
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
 	"log"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,13 +116,17 @@ func TestFetchSubscriptionHTTPSAndImport(t *testing.T) {
 			if cfg.Listen != "127.0.0.1:7090" || len(cfg.Nodes) != 2 {
 				t.Fatalf("unexpected imported fleet: %+v", cfg)
 			}
+			loaded, err := LoadFleetConfig(filepath.Join(dest, "fleet.json"))
+			if err != nil {
+				t.Fatalf("LoadFleetConfig after fetch: %v", err)
+			}
 			for i, wantName := range []string{"first", "second"} {
-				info, err := os.Stat(cfg.Nodes[i].ConfigFile)
+				info, err := os.Stat(loaded.Nodes[i].ConfigFile)
 				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
 					t.Fatalf("imported config %d is not a private regular file: info=%v err=%v", i, info, err)
 				}
-				if cfg.Nodes[i].Name != wantName {
-					t.Fatalf("imported node %d name = %q, want %q", i, cfg.Nodes[i].Name, wantName)
+				if loaded.Nodes[i].Name != wantName {
+					t.Fatalf("imported node %d name = %q, want %q", i, loaded.Nodes[i].Name, wantName)
 				}
 			}
 		})
@@ -208,15 +218,40 @@ func TestFetchSubscriptionRequiresTrustedTLS(t *testing.T) {
 			t.Fatalf("%s error leaked the URL query: %v", tc.name, err)
 		}
 	}
-	_, unrelatedCA := subscriptionFetchServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "wrong server", http.StatusServiceUnavailable)
-	}))
+	unrelatedCA := subscriptionFetchUnrelatedCA(t)
 	if data, err := FetchSubscription(context.Background(), secretURL, unrelatedCA, "", 5*time.Second); err == nil || len(data) != 0 {
 		t.Fatalf("a different server's certificate was accepted: bytes=%d err=%v", len(data), err)
 	}
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("untrusted HTTPS requests reached the handler %d times", got)
 	}
+}
+
+func subscriptionFetchUnrelatedCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "unrelated subscription fetch test CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	path := filepath.Join(t.TempDir(), "unrelated-ca.pem")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestFetchSubscriptionRejectsResponseBoundaries(t *testing.T) {
