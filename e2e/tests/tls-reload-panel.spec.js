@@ -133,6 +133,25 @@ function mtlsHealth(port, client, timeout = 3000) {
     });
     socket.on("data", chunk => {
       received = (received + chunk.toString("utf8")).slice(0, 16_384);
+      // Resolve on complete response headers instead of waiting for a FIN.
+      // The dashboard may keep the HTTP/1.1 connection alive even after a
+      // health response; the handshake and status are the evidence needed.
+      const headerEnd = received.indexOf("\r\n\r\n");
+      if (headerEnd === -1) return;
+      const statusLine = /^HTTP\/1\.1 (\d{3})\b/.exec(received);
+      if (!statusLine) {
+        finish(new Error(`unexpected dashboard response: ${JSON.stringify(received.slice(0, 120))}`));
+        socket.destroy();
+        return;
+      }
+      if (Number(statusLine[1]) !== 200) {
+        finish(new Error(`dashboard returned HTTP ${statusLine[1]}`));
+        socket.destroy();
+        return;
+      }
+      const serial = socket.dashboardSerial;
+      socket.end();
+      finish(null, { serial, response: received });
     });
     socket.on("error", error => finish(error));
     socket.on("end", () => {
