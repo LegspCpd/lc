@@ -133,6 +133,16 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.15.0` 的实验增量**是独立多节点入口 `lc fleet` 的可选冷却恢复探测
+（`recovery_probe_seconds`，省略或 `0` 为关闭，正整数 `1..3600`）。开启后，
+只在入口实际运行时、按设定间隔主动重试已到冷却截止时间的启用节点；成功
+清除冷却与最近错误，失败重新开始完整冷却，累计失败计数保留。它复用原 LC
+会话获取，不探测外部网站、DNS 或延迟，不迁移已建立连接，也没有新增面板
+页面、CLI 状态接口或热迁移。旧 `fleet.json` 无须改动；旧版二进制不认识
+新字段会严格拒绝，因此新版配置应交给新版 `lc`。语义与生命周期见
+[docs/FLEET.md](docs/FLEET.md)，验证范围见
+[v2.15.0 发布说明](docs/RELEASE_v2.15.0.md)。
+
 **`v2.14.0` 的实验增量**是每个客户端的可选**有效载荷聚合限速**
 （`traffic_rate_bytes_per_sec`，`0` 或省略为不限）。它只整形 `lcd` 面板
 管理的已准入 LC-1 会话实际转发的 SOCKS 应用有效载荷，同一身份的上下行、
@@ -173,7 +183,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.14.0 发布说明](docs/RELEASE_v2.14.0.md)。
+> 与限制见 [v2.15.0 发布说明](docs/RELEASE_v2.15.0.md)。
 
 ## 自动更新（v2.7.0）
 
