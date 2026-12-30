@@ -224,6 +224,9 @@ func TestAuditHistoryBoundedMonotonicAndDurable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Bootstrap normally initializes the file before any API request. This
+	// low-level fixture starts from that persisted format version directly.
+	store.state.Version = stateVersion
 	for i := 0; i < maxAuditEvents+7; i++ {
 		at := time.Date(2026, 12, 30, 10, 0, i, 0, time.FixedZone("test", 8*3600))
 		saved, err := store.appendAudit(AuditEvent{Timestamp: at, Actor: "operator", Role: operatorRoleAdmin, Action: "test", Method: http.MethodPost, Path: "/api/test", Status: http.StatusOK})
@@ -277,6 +280,7 @@ func TestAuditAppendFailureRestoresRingAndSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.state.Version = stateVersion
 	first, err := store.appendAudit(AuditEvent{Actor: "root", Role: operatorRoleAdmin, Action: "first", Method: http.MethodPost, Path: "/api/first", Status: http.StatusOK})
 	if err != nil {
 		t.Fatal(err)
