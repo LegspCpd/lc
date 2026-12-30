@@ -110,9 +110,9 @@ func testMixedPCAP(t *testing.T) ([]byte, TrafficReport) {
 	tcpLarger := testEthernetFrame(0x0800, testIPv4Packet(6, source4, destination4, 0x4000, testTCPSegment(40000, 443, 20, bytes.Repeat([]byte{'b'}, 300))))
 	tcpOutOfOrder := testEthernetFrame(0x0800, testIPv4Packet(6, source4, destination4, 0x4000, testTCPSegment(40000, 443, 20, bytes.Repeat([]byte{'c'}, 50))))
 	var source6, destination6 [16]byte
-	source6[0], source6[1], source6[2], destination6[0], destination6[1], destination6[2] = 0x20, 0x01, 0x0d, 0x20, 0x01, 0x0d
+	source6[0], source6[1], source6[2], source6[3] = 0x20, 0x01, 0x0d, 0xb8
+	destination6[0], destination6[1], destination6[2], destination6[3] = 0x20, 0x01, 0x0d, 0xb8
 	source6[15], destination6[15] = 1, 2
-	source6[3], source6[4], destination6[3], destination6[4] = 0x0b, 0xd8, 0x0b, 0xd8
 	extension := []byte{17, 0, 0, 0, 0, 0, 0, 0}
 	udp6Payload := append(extension, testUDPSegment(53000, 53, bytes.Repeat([]byte{'d'}, 20))...)
 	udp6 := testEthernetFrame(0x86dd, testIPv6Packet(60, source6, destination6, udp6Payload))
@@ -229,7 +229,8 @@ func TestAnalyzePCAPBigEndianNanosecondAndLinkTypes(t *testing.T) {
 	binary.BigEndian.PutUint16(sll6[0:2], 0x86dd)
 	copy(sll6[20:], ipv6)
 	null4 := make([]byte, 4+len(ipv4))
-	binary.LittleEndian.PutUint32(null4[0:4], 2)
+	// DLT_NULL stores the address family in the capturing host's byte order.
+	binary.BigEndian.PutUint32(null4[0:4], 2)
 	copy(null4[4:], ipv4)
 	loop6 := make([]byte, 4+len(ipv6))
 	binary.BigEndian.PutUint32(loop6[0:4], 28)
