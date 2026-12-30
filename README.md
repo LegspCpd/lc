@@ -134,6 +134,17 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.22.0` 的实验增量**是在 `v2.17.0` 的 lc 私有订阅包上增加显式一次性
+HTTPS 拉取：`lc subscription fetch -url HTTPS_URL -dir NEW_DIR [-listen ...]
+[-ca FILE] [-bearer-file FILE] [-timeout 30s]`。响应先在内存中限长、校验为
+完整包，再交给原导入器原子写入全新目录；输出不打印包内容。可选用一个私有
+CA 替代系统根，并从文件读取固定 Bearer；不跟随重定向、不读取代理环境、
+不支持压缩响应，也没有自动刷新、版本协商、证书固定/CRL/OCSP、令牌生命周期
+或对已导入目录的更新。`-url` 和命令行进程信息仍可能暴露秘密；它只是手工
+拉取 lc 自己的私钥包，不是通用第三方订阅或匿名传输。边界与实测见
+[docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md#一次性-https-拉取v2220) 和
+[v2.22.0 发布说明](docs/RELEASE_v2.22.0.md)。
+
 **`v2.21.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的**显式证书/
 客户端 CA 轮询热重载**：`-panel-tls-reload-seconds` /
 `LC_PANEL_TLS_RELOAD_SECONDS` 为 `1..86400` 时，`lcd` 按该秒数间隔重新读取
