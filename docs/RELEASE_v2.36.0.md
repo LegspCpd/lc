@@ -63,7 +63,14 @@ Actions 执行。新增 Go 覆盖归一化范围与依赖、`LC1P` 边界与尾�
 载体清除草稿、恢复合法阈值不暗中恢复，以及重新启用后保存与切回 gRPC
 的既有路径。
 
-候选结果待本次提交的 GitHub Actions 完成后回填。
+实现提交 `ca82460c10f95518d697d731a29f32b9706f7482`（`ca82460`）的候选
+结果如下，均为 GitHub Actions API 的实际终态：
+
+| 候选流水线 | 实际结果 |
+| --- | --- |
+| [main Test 52837369392](https://github.com/LegspCpd/lc/actions/runs/52837369392) | 成功，3/3，`2026-12-30T20:52:03Z` 更新。Dashboard typecheck/Vite 作业 `20:50:27Z–20:50:42Z`；Linux 单测与环回步骤 `20:51:24Z–20:51:38Z`；race 步骤 `20:50:59Z–20:51:41Z`。 |
+| [main Build 52837369456](https://github.com/LegspCpd/lc/actions/runs/52837369456) | 成功，18/18，`20:51:33Z` 更新。 |
+| [非标签 Acceptance 52837570322](https://github.com/LegspCpd/lc/actions/runs/52837570322) | 成功；暂存核对 `20:51:42Z–20:52:46Z`；默认安装真实 Chromium `20:52:49Z–20:54:26Z`；rootless 用户安装真实 Chromium `20:52:48Z–20:54:03Z`。三个发布/公开下载作业按非标签预期跳过，整段 `20:54:27Z` 更新。 |
 
 ## 正式标签与公开产物核验
 
