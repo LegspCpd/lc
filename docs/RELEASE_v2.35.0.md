@@ -88,3 +88,33 @@
 | [main Test 52828183939](https://github.com/LegspCpd/lc/actions/runs/52828183939) | 成功，3/3，`2026-12-30T19:57:27Z` 更新。Dashboard typecheck/Vite `19:55:35Z–19:55:50Z`；Linux 单测与环回 `19:55:56Z–19:56:45Z`；race/格式化/shell/浏览器语法 `19:55:57Z–19:57:27Z`。 |
 | [main Build 52828183988](https://github.com/LegspCpd/lc/actions/runs/52828183988) | 成功，18/18，`19:56:52Z` 更新。 |
 | [非标签 Acceptance 52828422374](https://github.com/LegspCpd/lc/actions/runs/52828422374) | 成功；暂存核对 `19:57:12Z–19:58:06Z`；默认安装真实 Chromium `19:58:08Z–19:59:59Z`；rootless 用户安装真实 Chromium `19:58:08Z–19:59:41Z`。三个发布/公开下载作业按非标签预期跳过，整段 `20:00:00Z` 更新。 |
+
+## 正式标签与公开产物核验
+
+发布说明提交 `9c255f2afe9ac298cd4d11ba9d463b5562940eb6`
+（`9c255f2`）已推送至公开 `main`，并在该提交上创建注释标签 `v2.35.0`。
+`git ls-remote` 核对远端标签对象为
+`95e7341e93994e0541428aa7740d4581e56abd56`，解引用为上述提交。
+以下均为该标签触发的 GitHub Actions 与公开 Release API 实际终态。
+
+| 正式流水线 | 实际结果 |
+| --- | --- |
+| [Test 52829457061](https://github.com/LegspCpd/lc/actions/runs/52829457061) | 成功，3/3。Dashboard typecheck/Vite `2026-12-30T20:03:15Z–20:03:25Z`；Linux amd64 单测与环回 `20:03:49Z–20:04:25Z`；race、格式化、shell 与浏览器测试语法 `20:03:36Z–20:04:46Z`。 |
+| [Build 52829455168](https://github.com/LegspCpd/lc/actions/runs/52829455168) | 成功，18/18。 |
+| [Acceptance and Release 52829652587](https://github.com/LegspCpd/lc/actions/runs/52829652587) | 成功，6/6。暂存核对 `20:04:43Z–20:05:31Z`；默认安装真实 Chromium `20:05:33Z–20:07:02Z`；rootless 用户安装真实 Chromium `20:05:33Z–20:07:22Z`；发布标签资产 `20:07:29Z–20:08:00Z`；从公开 Release 下载 Linux 包并冒烟默认安装 `20:08:02Z–20:08:24Z`、rootless 安装 `20:08:02Z–20:08:11Z`。 |
+
+公开 [lc v2.35.0](https://github.com/LegspCpd/lc/releases/tag/v2.35.0)
+Release ID `504458940`，API 显示非草稿、非预发布，发布时间
+`2026-12-30T20:07:58Z`。全部 36 项资产均为 `uploaded`，合计
+266,670,779 字节：17 个平台归档、17 个同名独立 `.sha256` 文件、
+`SHA256SUMS` 与 `install.sh`。在仓库外独立目录下载全部公开资产后实算：
+
+- GitHub API 提供的 36 项资产大小、状态和内置 SHA-256 摘要逐项一致；
+- 17/17 归档与各自独立 `.sha256` 文件的文件名、摘要一致；
+- `SHA256SUMS` 的 17/17 条目与归档实算摘要一致；
+- `install.sh` 实算 SHA-256 为
+  `55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`。
+
+上述证据证明托管构建、安装后浏览器验收、标签发布与公开下载内容一致；
+不代表每种架构或移动设备均做了真机运行，也不构成公网丢包、抗探测、
+匿名性或性能保证。
