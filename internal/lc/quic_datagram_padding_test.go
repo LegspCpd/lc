@@ -92,7 +92,7 @@ func TestNativeDatagramPaddingEnvelope(t *testing.T) {
 	}
 
 	tooShort := append([]byte(nil), valid[:MinQUICDatagramPaddingSize-1]...)
-	tooLong := append(append([]byte(nil), valid...), 0)
+	tooLong := append(append([]byte(nil), valid...), make([]byte, MaxQUICDatagramFragmentSize+1-len(valid))...)
 	badMagic := append([]byte(nil), valid...)
 	badMagic[0] ^= 1
 	zeroLength := append([]byte(nil), valid...)
@@ -139,10 +139,10 @@ func TestNativeDatagramPaddingFixesWireLength(t *testing.T) {
 	payload[len(payload)-1] = 0
 	fake := &recordingNativeDatagrams{}
 	c := &Conn{native: fake, nativeFragmentSize: target, nativeDatagramPadding: true, nativeFragmentRedundancy: 1}
-	if sent, err := c.writeNativeDatagram(0x42, payload); err != nil || !sent {
+	if sent, err := c.writeNativeDatagram(0x43, payload); err != nil || !sent {
 		t.Fatalf("padded fragmented send: sent=%v err=%v", sent, err)
 	}
-	original := encodeNativeDatagram(0x42, payload)
+	original := encodeNativeDatagram(0x43, payload)
 	expected, err := fragmentNativeDatagram(original, innerLimit, 1)
 	if err != nil || len(expected) < 2 {
 		t.Fatalf("fragment setup: count=%d err=%v", len(expected), err)
@@ -174,7 +174,7 @@ func TestNativeDatagramPaddingFixesWireLength(t *testing.T) {
 		t.Fatal("padded LC1F copies did not reassemble the original LC1D")
 	}
 	id, gotPayload, err := decodeNativeDatagram(completed)
-	if err != nil || id != 0x42 || !bytes.Equal(gotPayload, payload) {
+	if err != nil || id != 0x43 || !bytes.Equal(gotPayload, payload) {
 		t.Fatalf("decoded reassembled payload id=%#x len=%d err=%v", id, len(gotPayload), err)
 	}
 }
