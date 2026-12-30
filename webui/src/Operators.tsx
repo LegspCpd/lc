@@ -128,7 +128,6 @@ export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Prop
             <tbody>
               {operators.map(op => {
                 const self = sameName(op.name, principalName);
-                const rowBusy = busyId === op.id;
                 return (
                   <tr key={op.id} data-operator={op.name} className={op.enabled ? "" : "row-paused"}>
                     <td data-label={t("operatorsColIdentity")}>
