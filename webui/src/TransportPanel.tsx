@@ -187,7 +187,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         <span className="soft-badge">{t("transportLive", { mode: MODE_LABELS[transport.mode] })}</span>
       </div>
       <div className="transport-grid">
-        <form className="transport-form" onSubmit={event => void apply(event)}>
+        <form className="transport-form" noValidate onSubmit={event => void apply(event)}>
           <fieldset className="transport-fieldset">
             <legend className="field-label">{t("transportMode")}</legend>
             <div className="transport-modes" role="radiogroup" aria-label={t("transportMode")}>
