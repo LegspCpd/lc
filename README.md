@@ -145,6 +145,17 @@ CA 替代系统根，并从文件读取固定 Bearer；不跟随重定向、不�
 [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md#一次性-https-拉取v2220) 和
 [v2.22.0 发布说明](docs/RELEASE_v2.22.0.md)。
 
+**`v2.23.0` 的实验增量**是 `lc client` 与 `lc fleet` 的可选本地 SOCKS5
+用户名/密码认证（RFC 1929）：两份配置可分别设置 `lc_socks_username` 和
+`lc_socks_password`，两者必须同时非空且各不超过 255 个 UTF-8 字节。省略时
+仍是默认无认证的 CONNECT/UDP ASSOCIATE；配置后本地握手必须先通过认证，
+`fleet` 在轮转/探测节点前只认证一次，子配置中的该凭据对被 fleet 管理的入口
+无效。它不改 LC-1 线协议、服务器身份或外网 TLS；RFC 1929 在本地 SOCKS TCP
+上明文传送口令，UDP 数据报不逐包认证，不是本机多用户隔离或加密访问网关。
+仍须使用回环监听或受保护的本机通道，细节与部署示例见
+[本地 SOCKS5 认证](docs/LOCAL_SOCKS5_AUTH.md)。此前版本的实现与验证说明保留
+在各自的发布文档中。
+
 **`v2.21.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的**显式证书/
 客户端 CA 轮询热重载**：`-panel-tls-reload-seconds` /
 `LC_PANEL_TLS_RELOAD_SECONDS` 为 `1..86400` 时，`lcd` 按该秒数间隔重新读取
@@ -752,9 +763,12 @@ lc client -config ./imported/client.json
 fleet，见 [离线订阅包](docs/SUBSCRIPTIONS.md)；它不提供在线拉取或第三方订阅
 兼容性，`base64` 也只是编码而非加密。
 
-客户端 SOCKS5 默认监听 `127.0.0.1:1080`，支持无认证的 CONNECT 与 UDP ASSOCIATE。
-它没有用户名密码认证；**不要**把监听地址设为公网接口。UDP 可由支持 SOCKS5 UDP
-的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析时使用 `--socks5-hostname`。
+客户端 SOCKS5 默认监听 `127.0.0.1:1080`，默认仍支持无认证的 CONNECT 与 UDP
+ASSOCIATE；显式配置本地凭据后则先进行 RFC 1929 用户名/密码认证。它没有为
+本地监听自动配置防火墙；**不要**把无认证监听设为公网接口。UDP 可由支持 SOCKS5
+UDP 的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析时使用
+`--socks5-hostname`。认证的配置、客户端支持与安全边界见
+[docs/LOCAL_SOCKS5_AUTH.md](docs/LOCAL_SOCKS5_AUTH.md)。
 
 ## 配置
 
@@ -779,6 +793,7 @@ fleet，见 [离线订阅包](docs/SUBSCRIPTIONS.md)；它不提供在线拉取�
 | --- | --- |
 | `listen` | 本地 SOCKS5 监听地址，模板默认 `127.0.0.1:1080` |
 | `lc_name` | 可选节点显示名；导入时可覆盖，不参与认证 |
+| `lc_socks_username` / `lc_socks_password` | 可选本地 SOCKS5 凭据，省略保持无认证；必须成对、非空且各不超过 255 个 UTF-8 字节 |
 | `server_url` | 完整外网 URL，模板为 `https://<host>/lc/v1/stream` |
 | `server_name` | TLS 校验与证书 SNI 使用的服务器名 |
 | `server_public_key` | base64 Ed25519 公钥，固定服务器内层身份 |

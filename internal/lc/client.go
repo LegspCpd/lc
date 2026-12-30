@@ -28,6 +28,7 @@ type Client struct {
 	tlsConfig      *tls.Config
 	serverPub      ed25519.PublicKey
 	clientPriv     ed25519.PrivateKey
+	socksAuth      *socks5Auth
 	transport      *http.Transport
 	http2Transport *http2.Transport
 	mu             sync.Mutex
@@ -44,6 +45,14 @@ type Client struct {
 // NewClient validates cfg, loads identity material, and configures the
 // selected outer carrier. No network I/O occurs until the first proxy use.
 func NewClient(cfg ClientConfig) (*Client, error) {
+	socksAuth, err := newSOCKS5Auth(cfg.SocksUsername, cfg.SocksPassword)
+	if err != nil {
+		return nil, err
+	}
+	// Keep only the validated private copy on the client, not another
+	// password-bearing configuration value.
+	cfg.SocksUsername = ""
+	cfg.SocksPassword = ""
 	u, err := url.Parse(cfg.ServerURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, errors.New("lc: server_url must be an absolute https URL")
@@ -100,6 +109,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		tlsConfig:    tlsCfg,
 		serverPub:    serverPub,
 		clientPriv:   clientPriv,
+		socksAuth:    socksAuth,
 		dialSlot:     make(chan struct{}, 1),
 		lifeCtx:      lifeCtx,
 		cancelLife:   cancelLife,

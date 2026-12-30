@@ -19,6 +19,12 @@ import (
 // startIntegration starts a real TLS 1.3 + HTTP/2 relay with an ephemeral test
 // certificate, a generated LC-1 client identity, and a local SOCKS5 listener.
 func startIntegration(t *testing.T) string {
+	return startIntegrationWithAuth(t, "", "")
+}
+
+// startIntegrationWithAuth is startIntegration with optional local SOCKS5
+// credentials. They authenticate only the local listener, not the LC-1 relay.
+func startIntegrationWithAuth(t *testing.T, socksUsername, socksPassword string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if _, err := InitState(dir, "example.com", "", "127.0.0.1:0", "127.0.0.1:0"); err != nil {
@@ -44,6 +50,8 @@ func startIntegration(t *testing.T) string {
 	cc.ServerURL = ts.URL + StreamPath
 	cc.ServerName = "example.com"
 	cc.CAFile = filepath.Join(dir, "test-ca.pem")
+	cc.SocksUsername = socksUsername
+	cc.SocksPassword = socksPassword
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
 	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
 		t.Fatalf("write test CA: %v", err)

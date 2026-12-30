@@ -25,6 +25,8 @@ const (
 // LoadFleetConfig. A child client's own listen address is not used.
 type FleetConfig struct {
 	Listen               string            `json:"listen"`
+	SocksUsername        string            `json:"lc_socks_username,omitempty"`
+	SocksPassword        string            `json:"lc_socks_password,omitempty"`
 	Strategy             string            `json:"strategy,omitempty"`
 	CooldownSeconds      int               `json:"cooldown_seconds,omitempty"`
 	RecoveryProbeSeconds int               `json:"recovery_probe_seconds,omitempty"`
@@ -51,10 +53,11 @@ type FleetNodeStatus struct {
 }
 
 type fleetBackend struct {
-	name   string
-	probe  func() error
-	handle func(context.Context, net.Conn)
-	close  func() error
+	name                string
+	probe               func() error
+	handle              func(context.Context, net.Conn)
+	handleAuthenticated func(context.Context, net.Conn)
+	close               func() error
 }
 
 type fleetNode struct {
@@ -80,6 +83,7 @@ type Fleet struct {
 	recoveryEvery time.Duration
 	now           func() time.Time
 	closedCh      chan struct{}
+	socksAuth     *socks5Auth
 
 	mu     sync.Mutex
 	closed bool
@@ -107,6 +111,9 @@ func LoadFleetConfig(path string) (FleetConfig, error) {
 func normalizeFleetConfig(cfg FleetConfig) (FleetConfig, error) {
 	if strings.TrimSpace(cfg.Listen) == "" {
 		return cfg, errors.New("lc fleet: listen is required")
+	}
+	if _, err := newSOCKS5Auth(cfg.SocksUsername, cfg.SocksPassword); err != nil {
+		return cfg, fmt.Errorf("lc fleet: %w", err)
 	}
 	if cfg.Strategy == "" {
 		cfg.Strategy = fleetStrategyPriority
@@ -157,6 +164,16 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The fleet's local SOCKS5 endpoint is shared by every child. Its own
+	// credential pair, when configured, therefore applies once at that
+	// endpoint before selection. Child credentials are ignored, just like
+	// their listen addresses. Keep only the private immutable auth copy.
+	socksAuth, err := newSOCKS5Auth(normalized.SocksUsername, normalized.SocksPassword)
+	if err != nil {
+		return nil, fmt.Errorf("lc fleet: %w", err)
+	}
+	normalized.SocksUsername = ""
+	normalized.SocksPassword = ""
 	clients := make([]*Client, len(normalized.Nodes))
 	backends := make([]fleetBackend, len(normalized.Nodes))
 	closeClients := func() {
@@ -176,6 +193,8 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 			closeClients()
 			return nil, fmt.Errorf("lc fleet: load node %q: %w", node.Name, err)
 		}
+		childCfg.SocksUsername = ""
+		childCfg.SocksPassword = ""
 		client, err := NewClient(childCfg)
 		if err != nil {
 			closeClients()
@@ -189,8 +208,9 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 				_, err := c.acquire()
 				return err
 			},
-			handle: c.handleSOCKS5,
-			close:  c.Close,
+			handle:              c.handleSOCKS5,
+			handleAuthenticated: c.handleSOCKS5Request,
+			close:               c.Close,
 		}
 	}
 	fleet, err := newFleetWithBackends(normalized, backends)
@@ -198,12 +218,16 @@ func NewFleet(cfg FleetConfig) (*Fleet, error) {
 		closeClients()
 		return nil, err
 	}
+	fleet.socksAuth = socksAuth
 	return fleet, nil
 }
 
 // newFleetWithBackends is the dependency-injected core used by tests.
 // Disabled entries may have only a name; enabled entries need probe and handle.
 func newFleetWithBackends(cfg FleetConfig, backends []fleetBackend) (*Fleet, error) {
+	if cfg.SocksUsername != "" || cfg.SocksPassword != "" {
+		return nil, errors.New("lc fleet: injected backends do not support local SOCKS5 credentials")
+	}
 	normalized, err := normalizeFleetConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -276,9 +300,29 @@ func (f *Fleet) Serve(ctx context.Context, ln net.Listener) error {
 
 func (f *Fleet) handle(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	if f.socksAuth != nil {
+		// Authenticate at the shared entry before round-robin advancement or
+		// any child session acquisition. A rejected client cannot make an
+		// enabled relay perform an unauthenticated probe on its behalf.
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		if !negotiateSOCKS5(conn, f.socksAuth) {
+			return
+		}
+	}
 	backend, ok := f.selectBackend()
 	if !ok {
 		writeSOCKSFailure(conn, 0x01)
+		return
+	}
+	if f.socksAuth != nil {
+		if backend.handleAuthenticated == nil {
+			writeSOCKSFailure(conn, 0x01)
+			return
+		}
+		// The shared greeting is complete; allow the selected child to read
+		// its already-authenticated request and clear the handshake deadline.
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		backend.handleAuthenticated(ctx, conn)
 		return
 	}
 	// The selected client owns the SOCKS5 exchange and stream lifetime. Fleet

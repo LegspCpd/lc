@@ -105,28 +105,16 @@ func readSOCKS5Target(r io.Reader, atyp byte) (string, error) {
 func (c *Client) handleSOCKS5(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
-	var greeting [2]byte
-	if _, err := io.ReadFull(conn, greeting[:]); err != nil || greeting[0] != socksVersion {
+	if !negotiateSOCKS5(conn, c.socksAuth) {
 		return
 	}
-	methods := make([]byte, int(greeting[1]))
-	if _, err := io.ReadFull(conn, methods); err != nil {
-		return
-	}
-	noAuth := false
-	for _, m := range methods {
-		if m == 0 {
-			noAuth = true
-			break
-		}
-	}
-	if !noAuth {
-		_, _ = conn.Write([]byte{socksVersion, 0xff})
-		return
-	}
-	if _, err := conn.Write([]byte{socksVersion, 0}); err != nil {
-		return
-	}
+	c.handleSOCKS5Request(ctx, conn)
+}
+
+// handleSOCKS5Request reads and serves a request after the optional local
+// greeting succeeded. Fleet authenticates once at its shared listener and uses
+// this method only after selecting the child that will own the stream.
+func (c *Client) handleSOCKS5Request(ctx context.Context, conn net.Conn) {
 	var request [4]byte
 	if _, err := io.ReadFull(conn, request[:]); err != nil {
 		return

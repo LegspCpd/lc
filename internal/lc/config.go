@@ -39,6 +39,8 @@ type ServerConfig struct {
 type ClientConfig struct {
 	Listen               string          `json:"listen"`
 	Name                 string          `json:"lc_name,omitempty"`
+	SocksUsername        string          `json:"lc_socks_username,omitempty"`
+	SocksPassword        string          `json:"lc_socks_password,omitempty"`
 	ServerURL            string          `json:"server_url"`
 	ServerName           string          `json:"server_name"`
 	ServerPublicKey      string          `json:"server_public_key"`

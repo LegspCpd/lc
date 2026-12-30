@@ -36,6 +36,8 @@ lc import-link -link 'lc://…新加坡…' -dir ./fleet/singapore -name "新加
 ```json
 {
   "listen": "127.0.0.1:2080",
+  "lc_socks_username": "local-user",
+  "lc_socks_password": "replace-with-a-local-password",
   "strategy": "priority",
   "cooldown_seconds": 30,
   "recovery_probe_seconds": 10,
@@ -51,12 +53,25 @@ lc import-link -link 'lc://…新加坡…' -dir ./fleet/singapore -name "新加
 
 ```sh
 lc fleet -config ./fleet.json
-curl --socks5-hostname 127.0.0.1:2080 https://example.com/
+# 上面的示例 JSON 启用了本地认证；无认证配置则不需要 -U/-p。
+curl -U local-user:replace-with-a-local-password --socks5-hostname 127.0.0.1:2080 https://example.com/
 ```
 
 `listen` 是唯一生效的本地监听地址，各子配置自己的 `listen` 被忽略。它支持原先
-客户端的无认证 CONNECT 和 UDP ASSOCIATE；没有用户名密码认证，也不应暴露到
-公网接口。`fleet.json` 不含私钥，但子配置、密钥和可选 CA 仍按密码同等保护。
+客户端的 CONNECT 和 UDP ASSOCIATE。`v2.23.0` 起可在 `fleet.json` 顶层显式设置
+`lc_socks_username` 与 `lc_socks_password`，两者必须同时非空且各不超过
+255 个 UTF-8 字节；省略保持无认证，只填一项或超出上限会使配置加载失败。
+启用后整个共享入口先完成一次 RFC 1929 认证，再进入轮转/节点探测与会话获取；
+未通过或只说无认证的本地连接不会取得会话或推进轮转。各子 `client.json` 的
+`lc_socks_username`/`lc_socks_password` 对 fleet 入口无效，既不叠加第二道认证，
+也不会为某个节点单独开启认证。这是 `v2.23.0` 新增的严格配置字段，旧版进程
+会拒绝带这些字段的新配置。
+
+本地口令只在受保护的 SOCKS5 TCP 握手中以明文传输，UDP 数据报本身不带认证；
+它不等于 LC-1 中继身份、外层加密或完整本机访问隔离，不应把监听暴露到公网。
+`fleet.json` 不含私钥，但口令、子配置、密钥和可选 CA 仍按密码同等保护。认证
+失败不会进入节点选择；认证成功后仍受本文其余冷却、会话和应用生命周期边界
+约束。详细协议范围与限制见 [LOCAL_SOCKS5_AUTH.md](LOCAL_SOCKS5_AUTH.md)。
 
 ## 选择与恢复语义
 
