@@ -100,4 +100,20 @@ viewer 的只读提示、导航和控件隐藏；同源 `fetch` 验证只读允�
 上述 main 运行是打标前的预发布验证，不代替正式标签流水线。正式标签发布、
 公开归档与两档从公开资产下载安装的最终结果在完成后记录于下节。
 
-<!-- RELEASE_TAG_EVIDENCE -->
+正式标签 `v2.24.0`（提交 `f961f7c96eeaa3a27882ba070a179beffae55cca`）已通过托管流水线：
+
+| 正式标签运行 | 实际结果 |
+| --- | --- |
+| [Test 52720724855](https://github.com/LegspCpd/lc/actions/runs/52720724855) | 成功，3/3。 |
+| [Build 52720724936](https://github.com/LegspCpd/lc/actions/runs/52720724936) | 成功，18/18。 |
+| [Acceptance and Release 52721127169](https://github.com/LegspCpd/lc/actions/runs/52721127169) | 成功，6/6：托管测试与暂存、默认安装真实 Chromium 验收、rootless 用户安装真实 Chromium 验收、发布带标签资产、从已发布 Linux 归档下载并冒烟验证默认安装、从已发布 Linux 归档下载并冒烟验证 rootless 安装。默认档浏览器 `4 passed (38.3s)`，rootless 档 `4 passed (33.3s)`。 |
+
+公开的 [lc v2.24.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.24.0) 于
+`2026-12-30T09:30:15Z` 发布，非草稿、非预发布。发布 API 返回 36 个资产
+（263,882,500 字节）：Linux/Android 多架构归档及其 `.sha256`、安装脚本
+`install.sh` 与汇总 `SHA256SUMS`。标签流水线实际从公开 Release 下载
+`lc-linux-amd64.tar.gz`，校验 `OK`；默认档验证固定版本二进制、首次安装、
+systemd 启动、仅环回认证边界、健康检查与幂等安装，rootless 档验证无 sudo
+下载、校验、用户级启动、配置档/版本健康、认证边界与卸载清理。两档公开
+安装冒烟均成功结束。这是仓库自身的托管安装与浏览器验收证据，不是独立
+第三方安全审计。
