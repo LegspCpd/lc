@@ -173,14 +173,27 @@ func TestProbeHandshakeAcrossCarriers(t *testing.T) {
 			if reused {
 				t.Fatal("probe installed its temporary session as the shared proxy session")
 			}
-			var accepted uint64
-			for _, usage := range relay.TransportUsage() {
-				if usage.Mode == tc.mode {
-					accepted = usage.Accepted
+			// The client completes the mutually authenticated handshake, then
+			// closes its temporary session. Admission is accounted by the
+			// server's independent session goroutine, which can observe the
+			// finished handshake just after ProbeHandshake has already returned.
+			// Wait briefly for that cumulative admission record rather than
+			// turning scheduler timing into a flaky carrier-specific failure.
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				var accepted uint64
+				for _, usage := range relay.TransportUsage() {
+					if usage.Mode == tc.mode {
+						accepted = usage.Accepted
+					}
 				}
-			}
-			if accepted == 0 {
-				t.Fatalf("relay did not admit the authenticated %s probe session", tc.mode)
+				if accepted > 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("relay did not admit the authenticated %s probe session", tc.mode)
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
 		})
 	}

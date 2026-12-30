@@ -43,7 +43,7 @@ func TestProbeReportsHaveStableShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantHuman := "node \"alpha\" transport=quic ok latency_ms=12\n" +
-		"node \"beta\" transport=grpc failed error=timeout\n"
+		"node \"beta\" transport=grpc failed error=\"timeout\"\n"
 	if human.String() != wantHuman {
 		t.Fatalf("human report = %q, want %q", human.String(), wantHuman)
 	}
