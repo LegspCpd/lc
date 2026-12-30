@@ -133,6 +133,16 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.18.0` 的实验增量**是面向 fleet 节点的主动存活探测
+`lc probe -config fleet.json [-node NAME] [-timeout 5s] [-json]`。它按顺序
+对启用的节点发起真实 LC-1 会话，并在服务器完成认证准入后，通过新的加密
+16 字节 nonce `PING` / `PONG` 控制帧确认双向存活，报告向上取整的握手总耗时
+或失败原因。它不打开 SOCKS 目标流，不测网站、DNS、带宽或纯网络 RTT，也不
+改变运行中 fleet 的连接、冷却或路由；探针要求同样支持新增控制帧的新中继，
+旧中继会拒绝新帧。帧格式、兼容边界、退出码与 JSON 报告见
+[docs/PROBE.md](docs/PROBE.md)，正式发布证据见
+[v2.18.0 发布说明](docs/RELEASE_v2.18.0.md)。
+
 **`v2.17.0` 的实验增量**是仅面向 lc 的**离线多节点订阅包**：
 `lc subscription export -config fleet.json -out NEW_FILE [-format base64|plain]`
 从 fleet 的启用节点生成完整 `lc://` 链接列表，`lc subscription import -file
@@ -204,7 +214,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.16.0 发布说明](docs/RELEASE_v2.16.0.md)。
+> 与限制见 [v2.18.0 发布说明](docs/RELEASE_v2.18.0.md)。
 
 ## 自动更新（v2.7.0）
 
