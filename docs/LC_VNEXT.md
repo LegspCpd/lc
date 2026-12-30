@@ -107,6 +107,15 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 
 ## 4. 实际验收记录（按时间倒序）
 
+- `v2.19.1` 是取消错误分类的维护补丁。归档证据提交 `87b47ba` 的 `main`
+  流水线在既有探针测试中发现 `ws-utls` 过期 socket 返回普通 timeout 而非
+  context 截止错误；`9b7675a` 的窄化归一与三个确定性单测经
+  [Test 52675807405](https://github.com/LegspCpd/lc/actions/runs/52675807405)
+  3/3、[Build 52675807353](https://github.com/LegspCpd/lc/actions/runs/52675807353)
+  18/18 和 [Acceptance 52675971543](https://github.com/LegspCpd/lc/actions/runs/52675971543)
+  的两档真实 Chromium、产物核验均通过。没有改线协议或放宽断言，仍为实验性
+  回环/托管验证；原因、测试、正式标签与公开产物见
+  [v2.19.1 发布说明](RELEASE_v2.19.1.md)。
 - `v2.19.0` 的可选 HTTPS 管理入口功能提交为
   `ec5e11f1737081d8f6e9cca375c7514481e331ee`，经
   [Test 52671203731](https://github.com/LegspCpd/lc/actions/runs/52671203731)

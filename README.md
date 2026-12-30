@@ -142,6 +142,12 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 也不会自动修改防火墙。配置、启动失败条件与验证边界见
 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
 
+**`v2.19.1` 的维护补丁**修正握手 socket 期限先于 Go context 定时器回调触发的
+窄竞态：调用方自己的截止已经到达时，底层 `net.Error.Timeout()` 现在统一返回
+`context.DeadlineExceeded`，仍保留客户端关闭和更早的独立网络超时。它不改变
+线协议、HTTPS 配置或探针语义，只让取消错误可稳定分类；原因、回归测试与验证
+范围见 [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)。
+
 **`v2.18.0` 的实验增量**是面向 fleet 节点的主动存活探测
 `lc probe -config fleet.json [-node NAME] [-timeout 5s] [-json]`。它按顺序
 对启用的节点发起真实 LC-1 会话，并在服务器完成认证准入后，通过新的加密
@@ -223,7 +229,8 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)。
+> 与限制见 [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)；可选 HTTPS 面板的
+> 首次详细验收见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)。
 
 ## 自动更新（v2.7.0）
 
