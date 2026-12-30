@@ -38,7 +38,7 @@ func TestTrafficHistogramQuantizationAndDistance(t *testing.T) {
 	}
 
 	var disjoint trafficHistogram
-	disjoint.add(4096)
+	disjoint.add(100)
 	separate := compareTrafficHistograms(&baseline, &disjoint)
 	if separate.TotalVariation == nil || *separate.TotalVariation != 1 {
 		t.Fatalf("disjoint distance = %+v, want one", separate)
