@@ -22,8 +22,13 @@ func TestNativeQUICDatagramFrameRoundTrip(t *testing.T) {
 	// The decoder returns a view, not a fresh copy: the demultiplexer hands
 	// it to deliverDatagram, which copies before making it visible to a relay.
 	raw[len(raw)-1] ^= 0xff
-	if !bytes.Equal(want, gotPayload[:len(gotPayload)-1]) {
-		t.Fatal("decoded prefix changed unexpectedly")
+	mutated := append([]byte(nil), want...)
+	mutated[len(mutated)-1] ^= 0xff
+	if len(gotPayload) != len(want) || !bytes.Equal(gotPayload, mutated) {
+		t.Fatal("decoded payload should view the mutated carrier frame")
+	}
+	if !bytes.Equal(want, []byte("unreliable application payload")) {
+		t.Fatal("mutating the decoded view changed the source payload")
 	}
 	badMagic := encodeNativeDatagram(id, want)
 	badMagic[3]++
