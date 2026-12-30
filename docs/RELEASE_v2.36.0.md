@@ -74,5 +74,21 @@ Actions 执行。新增 Go 覆盖归一化范围与依赖、`LC1P` 边界与尾�
 
 ## 正式标签与公开产物核验
 
-正式标签流水线、Release ID、发布时间、全部资产摘要及公开下载复算结果
-待发布后回填。
+annotated 标签 `v2.36.0` 指向说明提交
+`a554aff5c73a6e1305e181e832875928715b23f5`（`a554aff`，其父提交为
+实现提交 `ca82460`）。正式流水线与
+[公开 Release](https://github.com/LegspCpd/lc/releases/tag/v2.36.0)
+的实际结果如下，时间均为 UTC：
+
+| 正式流水线/产物 | 实际结果 |
+| --- | --- |
+| [标签 Test 52839287252](https://github.com/LegspCpd/lc/actions/runs/52839287252) | 成功，3/3，`2026-12-30T21:04:13Z` 更新。Dashboard `21:02:29Z–21:02:40Z`；Linux 单测 `21:03:01Z–21:03:38Z`；race 作业 `21:02:48Z–21:04:13Z`。 |
+| [标签 Build 52839286910](https://github.com/LegspCpd/lc/actions/runs/52839286910) | 成功，18/18，`2026-12-30T21:03:37Z` 更新。 |
+| [正式 Acceptance 52839493886](https://github.com/LegspCpd/lc/actions/runs/52839493886) | 成功，6/6，`21:08:12Z` 更新。暂存核对 `21:03:47Z–21:04:58Z`；rootless 安装真实 Chromium `21:05:00Z–21:07:04Z`；默认安装真实 Chromium `21:05:02Z–21:06:24Z`；发布 `21:07:10Z–21:07:45Z`；公开 Linux 默认安装冒烟 `21:07:47Z–21:08:12Z`；公开 Linux rootless 安装冒烟 `21:07:47Z–21:07:58Z`。 |
+| [Release v2.36.0](https://github.com/LegspCpd/lc/releases/tag/v2.36.0) | 已公开发布（非草稿、非预发布），`publishedAt=2026-12-30T21:07:43Z`。共 36 项资产：`install.sh`、17 份平台包、17 份对应 `.sha256`、`SHA256SUMS`。 |
+
+在独立临时目录经公开 GitHub 下载 URL 逐项重新下载全部 36 项资产，合计
+`266856149` 字节：每项实际大小和 SHA-256 均与 Release API 清单一致
+（36/36，0 不符）；`sha256sum -c SHA256SUMS` 的 17 份平台包全部通过，
+逐包核对 17 份旁置 `.sha256` 也全部一致。公开安装作业另外实际下载并
+安装了发布产物；这些结果不等于公网匿名性、性能或抗丢包保证。
