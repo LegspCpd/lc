@@ -33,6 +33,12 @@ type Client struct {
 	mu             sync.Mutex
 	sess           *Session
 	closed         bool
+	// dialSlot serializes session establishment without holding mu across
+	// network I/O. Waiters can therefore cancel, and Close can interrupt an
+	// in-flight handshake via lifeCtx.
+	dialSlot   chan struct{}
+	lifeCtx    context.Context
+	cancelLife context.CancelFunc
 }
 
 // NewClient validates cfg, loads identity material, and configures the
@@ -86,6 +92,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		}
 		tlsCfg.RootCAs = pool
 	}
+	lifeCtx, cancelLife := context.WithCancel(context.Background())
 	c := &Client{
 		cfg:          cfg,
 		transportCfg: tc,
@@ -93,7 +100,11 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		tlsConfig:    tlsCfg,
 		serverPub:    serverPub,
 		clientPriv:   clientPriv,
+		dialSlot:     make(chan struct{}, 1),
+		lifeCtx:      lifeCtx,
+		cancelLife:   cancelLife,
 	}
+	c.dialSlot <- struct{}{}
 	if tc.Mode == TransportHTTPS || tc.Mode == TransportGRPC {
 		if tc.Fingerprint == FingerprintGo {
 			c.transport = &http.Transport{
@@ -288,7 +299,51 @@ func (c *Client) openH2Stream(ticket string) (io.ReadWriteCloser, error) {
 	return raw, nil
 }
 
-func (c *Client) dialSession() (*Session, error) {
+// closeOnContextDone closes closer if ctx ends before stop is called. If stop
+// returns false, the callback has completed (or won), so the resource may
+// already be closed. This closes the race between a successful handshake and
+// a concurrent cancellation.
+func closeOnContextDone(ctx context.Context, closer io.Closer) (stop func() bool) {
+	done := make(chan struct{})
+	stopFn := context.AfterFunc(ctx, func() {
+		_ = closer.Close()
+		close(done)
+	})
+	return func() bool {
+		if stopFn() {
+			return true
+		}
+		<-done
+		return false
+	}
+}
+
+func (c *Client) dialContextError(ctx context.Context, err error) error {
+	if c.lifeCtx.Err() != nil {
+		return net.ErrClosed
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+func (c *Client) dialSession(ctx context.Context) (*Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.lifeCtx.Err() != nil {
+		return nil, net.ErrClosed
+	}
+	// Derive an attempt context so either a caller deadline/cancel or Close can
+	// interrupt the dial, without tying a completed long-lived session to that
+	// attempt deadline.
+	dialCtx, cancel := context.WithCancel(ctx)
+	stopLife := context.AfterFunc(c.lifeCtx, cancel)
+	defer func() {
+		stopLife()
+		cancel()
+	}()
 	ticket, err := makeTicket(c.clientPriv, c.cfg.ClientID, c.cfg.ServerName, time.Now())
 	if err != nil {
 		return nil, err
@@ -298,24 +353,37 @@ func (c *Client) dialSession() (*Session, error) {
 	case TransportHTTPS, TransportGRPC:
 		raw, err = c.openH2Stream(ticket)
 	case TransportWS, TransportHTTPUpgrade:
-		raw, err = c.dialUpgrade(ticket)
+		raw, err = c.dialUpgrade(dialCtx, ticket)
 	case TransportQUIC:
-		raw, err = c.openQUIC(ticket)
+		raw, err = c.openQUIC(dialCtx, ticket)
 	default:
 		err = errors.New("lc: unsupported transport mode")
 	}
 	if err != nil {
-		return nil, err
+		return nil, c.dialContextError(dialCtx, err)
 	}
+	// The HTTP/2 request context must outlive this dial, so cancellation is
+	// applied by closing the carrier rather than by binding the request to the
+	// attempt context. The same watcher covers the inner handshake on every
+	// carrier, including raw reads that have no native context parameter.
+	stopWatcher := closeOnContextDone(dialCtx, raw)
 	conn, err := clientHandshake(raw, ClientHandshakeConfig{
 		ServerName:    c.cfg.ServerName,
 		ServerPublic:  c.serverPub,
 		ClientPrivate: c.clientPriv,
 		Shaping:       c.transportCfg,
 	})
+	if !stopWatcher() {
+		_ = raw.Close()
+		return nil, c.dialContextError(dialCtx, context.Canceled)
+	}
 	if err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, c.dialContextError(dialCtx, err)
+	}
+	if c.lifeCtx.Err() != nil {
+		_ = raw.Close()
+		return nil, net.ErrClosed
 	}
 	sess := newSession(conn, true, sessionHooks{})
 	sess.start()
@@ -323,9 +391,63 @@ func (c *Client) dialSession() (*Session, error) {
 }
 
 func (c *Client) acquire() (*Session, error) {
+	return c.acquireContext(context.Background())
+}
+
+func (c *Client) currentSession() (*Session, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
+		return nil, false
+	}
+	if c.sess != nil {
+		select {
+		case <-c.sess.Closed():
+			c.sess = nil
+		default:
+			return c.sess, true
+		}
+	}
+	return nil, false
+}
+
+// acquireContext returns the shared session, creating it if necessary. A
+// caller waiting for another dial or for the LC handshake can cancel with ctx.
+func (c *Client) acquireContext(ctx context.Context) (*Session, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sess, ok := c.currentSession(); ok {
+		return sess, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.lifeCtx.Done():
+		return nil, net.ErrClosed
+	case <-c.dialSlot:
+	}
+	defer func() { c.dialSlot <- struct{}{} }()
+	if sess, ok := c.currentSession(); ok {
+		return sess, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.lifeCtx.Err() != nil {
+		return nil, net.ErrClosed
+	}
+	sess, err := c.dialSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		_ = sess.Close()
 		return nil, net.ErrClosed
 	}
 	if c.sess != nil {
@@ -333,14 +455,14 @@ func (c *Client) acquire() (*Session, error) {
 		case <-c.sess.Closed():
 			c.sess = nil
 		default:
-			return c.sess, nil
+			existing := c.sess
+			c.mu.Unlock()
+			_ = sess.Close()
+			return existing, nil
 		}
 	}
-	sess, err := c.dialSession()
-	if err != nil {
-		return nil, err
-	}
 	c.sess = sess
+	c.mu.Unlock()
 	return sess, nil
 }
 
@@ -356,6 +478,7 @@ func (c *Client) Close() error {
 	sess := c.sess
 	c.sess = nil
 	c.mu.Unlock()
+	c.cancelLife()
 	if sess != nil {
 		_ = sess.Close()
 	}

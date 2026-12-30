@@ -1,0 +1,283 @@
+package lc
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	quic "github.com/quic-go/quic-go"
+)
+
+type probeOutcome struct {
+	elapsed time.Duration
+	err     error
+}
+
+func trustProbeServer(t *testing.T, cc ClientConfig, ts *httptest.Server) {
+	t.Helper()
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
+		t.Fatalf("trust probe server: %v", err)
+	}
+}
+
+func startSilentH2Probe(t *testing.T, mode, fingerprint string) (*Client, <-chan struct{}) {
+	t.Helper()
+	cc, _ := startFleetChildConfig(t)
+	started := make(chan struct{})
+	var once sync.Once
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(started) })
+		// Send response headers, then deliberately never send an LC-1 server
+		// hello or any response DATA. The client's inner read must be cancelable.
+		if mode == TransportGRPC {
+			w.Header().Set("Content-Type", "application/grpc")
+		}
+		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	trustProbeServer(t, cc, ts)
+	cc.ServerURL = ts.URL + StreamPath
+	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint}
+	client, err := NewClient(cc)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client, started
+}
+
+func startSilentUpgradeProbe(t *testing.T, mode, fingerprint string) (*Client, <-chan struct{}) {
+	t.Helper()
+	cc, _ := startFleetChildConfig(t)
+	started := make(chan struct{})
+	var once sync.Once
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(started) })
+		// The real TLS handshake and Upgrade request arrive, but the server
+		// withholds the HTTP 101 response and the LC-1 hello.
+		<-r.Context().Done()
+	}))
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	trustProbeServer(t, cc, ts)
+	cc.ServerURL = ts.URL + StreamPath
+	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint}
+	client, err := NewClient(cc)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client, started
+}
+
+func startSilentQUICProbe(t *testing.T, fingerprint string) (*Client, <-chan struct{}) {
+	t.Helper()
+	cc, _ := startFleetChildConfig(t)
+	started := make(chan struct{})
+	var once sync.Once
+	certSource := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(certSource.Close)
+	serverTLS := certSource.TLS.Clone()
+	serverTLS.MinVersion = tls.VersionTLS13
+	serverTLS.NextProtos = []string{QUICALPN}
+	listener, err := quic.ListenAddr("127.0.0.1:0", serverTLS, nil)
+	if err != nil {
+		t.Fatalf("listen silent QUIC: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, acceptErr := listener.Accept(ctx)
+			if acceptErr != nil {
+				return
+			}
+			go func(conn *quic.Conn) {
+				stream, streamErr := conn.AcceptStream(ctx)
+				if streamErr != nil {
+					_ = conn.CloseWithError(quicNoError, "probe test cleanup")
+					return
+				}
+				// QUIC/TLS and the LC stream are established; withhold the
+				// inner LC-1 hello and drain whatever the client sends.
+				once.Do(func() { close(started) })
+				_, _ = io.Copy(io.Discard, stream)
+				_ = conn.CloseWithError(quicNoError, "probe test finished")
+			}(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = listener.Close()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	})
+	trustProbeServer(t, cc, certSource)
+	addr := listener.Addr().(*net.UDPAddr)
+	cc.ServerURL = "https://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(addr.Port)) + StreamPath
+	cc.Transport = TransportConfig{Mode: TransportQUIC, Path: StreamPath, Fingerprint: fingerprint}
+	client, err := NewClient(cc)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client, started
+}
+
+func TestProbeHandshakeAcrossCarriers(t *testing.T) {
+	cases := []struct {
+		mode        string
+		fingerprint string
+	}{
+		{TransportHTTPS, FingerprintGo},
+		{TransportGRPC, FingerprintChrome},
+		{TransportWS, FingerprintFirefox},
+		{TransportHTTPUpgrade, FingerprintGo},
+		{TransportQUIC, FingerprintGo},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode+"/"+tc.fingerprint, func(t *testing.T) {
+			_, relay, client := startTransportIntegrationWithClient(t, tc.mode, tc.fingerprint)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			elapsed, err := client.ProbeHandshake(ctx)
+			if err != nil {
+				t.Fatalf("ProbeHandshake: %v", err)
+			}
+			if elapsed <= 0 || elapsed > 10*time.Second {
+				t.Fatalf("probe duration = %s", elapsed)
+			}
+			client.mu.Lock()
+			reused := client.sess != nil
+			client.mu.Unlock()
+			if reused {
+				t.Fatal("probe installed its temporary session as the shared proxy session")
+			}
+			var accepted uint64
+			for _, usage := range relay.TransportUsage() {
+				if usage.Mode == tc.mode {
+					accepted = usage.Accepted
+				}
+			}
+			if accepted == 0 {
+				t.Fatalf("relay did not admit the authenticated %s probe session", tc.mode)
+			}
+		})
+	}
+}
+
+func TestProbeHandshakeCancellationAcrossCarriers(t *testing.T) {
+	cases := []struct {
+		name        string
+		mode        string
+		fingerprint string
+	}{
+		{"https", TransportHTTPS, FingerprintGo},
+		{"grpc-utls", TransportGRPC, FingerprintChrome},
+		{"ws-utls", TransportWS, FingerprintChrome},
+		{"httpupgrade", TransportHTTPUpgrade, FingerprintGo},
+		{"quic", TransportQUIC, FingerprintGo},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var client *Client
+			var started <-chan struct{}
+			switch tc.mode {
+			case TransportHTTPS, TransportGRPC:
+				client, started = startSilentH2Probe(t, tc.mode, tc.fingerprint)
+			case TransportWS, TransportHTTPUpgrade:
+				client, started = startSilentUpgradeProbe(t, tc.mode, tc.fingerprint)
+			default:
+				client, started = startSilentQUICProbe(t, tc.fingerprint)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			result := make(chan probeOutcome, 1)
+			go func() {
+				elapsed, err := client.ProbeHandshake(ctx)
+				result <- probeOutcome{elapsed: elapsed, err: err}
+			}()
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("probe never reached the silent carrier handshake")
+			}
+			select {
+			case got := <-result:
+				if !errors.Is(got.err, context.DeadlineExceeded) {
+					t.Fatalf("probe error = %v, want context.DeadlineExceeded", got.err)
+				}
+				if got.elapsed <= 0 || got.elapsed > 3*time.Second {
+					t.Fatalf("canceled probe returned after %s", got.elapsed)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("canceled probe remained blocked")
+			}
+		})
+	}
+}
+
+func TestProbeWaiterCancelsAndCloseInterruptsDial(t *testing.T) {
+	client, started := startSilentH2Probe(t, TransportHTTPS, FingerprintGo)
+	first := make(chan probeOutcome, 1)
+	go func() {
+		elapsed, err := client.ProbeHandshake(context.Background())
+		first <- probeOutcome{elapsed: elapsed, err: err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first probe never reached the silent relay")
+	}
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancelWait()
+	waitStart := time.Now()
+	_, err := client.ProbeHandshake(waitCtx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued probe error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(waitStart); elapsed > 2*time.Second {
+		t.Fatalf("queued probe cancellation took %s", elapsed)
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- client.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked on the in-flight handshake")
+	}
+	select {
+	case got := <-first:
+		if !errors.Is(got.err, net.ErrClosed) {
+			t.Fatalf("in-flight probe error after Close = %v, want net.ErrClosed", got.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not interrupt the in-flight probe")
+	}
+	if _, err := client.ProbeHandshake(context.Background()); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("probe after Close error = %v, want net.ErrClosed", err)
+	}
+}

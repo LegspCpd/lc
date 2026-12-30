@@ -256,20 +256,29 @@ func (w *wsConn) Close() error {
 
 // dialUpgrade performs the HTTP/1.1 Upgrade handshake over a raw TLS 1.3
 // connection. It is used only for ws and httpupgrade, never for h2 modes.
-func (c *Client) dialUpgrade(ticket string) (io.ReadWriteCloser, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func (c *Client) dialUpgrade(parent context.Context, ticket string) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	raw, err := c.dialRawTLS(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// The TLS dialer honors context only until the handshake completes. Keep
+	// cancellation effective while writing the Upgrade request and waiting for
+	// its response, then detach the watcher before returning a live session.
+	stopWatcher := closeOnContextDone(ctx, raw)
 	ok := false
 	defer func() {
 		if !ok {
+			stopWatcher()
 			_ = raw.Close()
 		}
 	}()
-	_ = raw.SetDeadline(time.Now().Add(15 * time.Second))
+	deadline := time.Now().Add(15 * time.Second)
+	if contextDeadline, hasDeadline := ctx.Deadline(); hasDeadline && contextDeadline.Before(deadline) {
+		deadline = contextDeadline
+	}
+	_ = raw.SetDeadline(deadline)
 	mode := c.transportCfg.Mode
 	key := ""
 	var b64 [16]byte
@@ -316,6 +325,9 @@ func (c *Client) dialUpgrade(ticket string) (io.ReadWriteCloser, error) {
 	if mode == TransportWS && resp.Header.Get("Sec-WebSocket-Accept") != wsAcceptKey(key) {
 		_ = resp.Body.Close()
 		return nil, errors.New("lc: invalid Sec-WebSocket-Accept")
+	}
+	if !stopWatcher() {
+		return nil, ctx.Err()
 	}
 	_ = raw.SetDeadline(time.Time{})
 	buffered := &bufferedUpgradeConn{raw: raw, br: br}

@@ -310,7 +310,7 @@ func (q *QUICServer) serveConn(conn *quic.Conn) {
 // openQUIC creates one authenticated transport connection at the UDP endpoint
 // derived from the configured https URL. The URL's path and ticket are not
 // sent on the QUIC carrier; they remain part of the compatible bundle format.
-func (c *Client) openQUIC(_ string) (io.ReadWriteCloser, error) {
+func (c *Client) openQUIC(parent context.Context, _ string) (io.ReadWriteCloser, error) {
 	tlsCfg, err := quicClientTLSConfig(c.tlsConfig)
 	if err != nil {
 		return nil, err
@@ -337,7 +337,7 @@ func (c *Client) openQUIC(_ string) (io.ReadWriteCloser, error) {
 		_ = transport.Close()
 		_ = packetConn.Close()
 	}
-	dialCtx, cancel := context.WithTimeout(context.Background(), quicHandshakeTimeout)
+	dialCtx, cancel := context.WithTimeout(parent, quicHandshakeTimeout)
 	conn, err := transport.Dial(dialCtx, addr, tlsCfg, clientQUICConfig())
 	cancel()
 	if err != nil {
@@ -350,7 +350,7 @@ func (c *Client) openQUIC(_ string) (io.ReadWriteCloser, error) {
 		cleanup()
 		return nil, errors.New("lc: QUIC did not negotiate a fresh TLS 1.3 session with the lc ALPN")
 	}
-	streamCtx, cancelStream := context.WithTimeout(context.Background(), quicOpenStreamWait)
+	streamCtx, cancelStream := context.WithTimeout(parent, quicOpenStreamWait)
 	stream, err := conn.OpenStreamSync(streamCtx)
 	cancelStream()
 	if err != nil {

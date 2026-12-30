@@ -49,6 +49,8 @@ func main() {
 		err = runClient(os.Args[2:])
 	case "fleet":
 		err = runFleet(os.Args[2:])
+	case "probe":
+		err = runProbe(os.Args[2:])
 	case "link":
 		err = runLink(os.Args[2:])
 	case "traffic-report":
@@ -82,6 +84,8 @@ Usage:
   lc server  -config server.json
   lc client  -config client.json
   lc fleet   -config fleet.json                     (experimental local failover)
+  lc probe   -config fleet.json [-node NAME] [-timeout 5s] [-json]
+                                                    (fresh relay handshakes; no payload)
   lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
   lc subscription export -config fleet.json -out FILE [-format base64|plain]
   lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]
@@ -94,6 +98,11 @@ The client exposes SOCKS5 with no authentication on the configured loopback
 address. Keep that listener private. Configuration files are strict JSON.
 The experimental fleet command selects independent client configs for each
 new SOCKS5 connection; it does not migrate established connections.
+probe attempts one fresh, authenticated LC-1 handshake per selected enabled
+fleet node and closes it immediately. Its latency covers only relay control-
+plane setup. It sends no SOCKS request or payload and does not measure a
+website, DNS, throughput, packet loss, or censorship resistance. Timeouts are
+100ms..30s per node; enabled nodes are attempted sequentially.
 traffic-report reads a classic pcap file offline and prints TCP/UDP packet
 length and timing distributions. It never transmits captured data and does
 not establish that traffic is indistinguishable from another application.
