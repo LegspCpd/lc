@@ -353,6 +353,6 @@ func runFleet(args []string) error {
 			enabled++
 		}
 	}
-	log.Printf("experimental fleet listening on %s with %d enabled nodes (strategy=%s, cooldown=%ds)", cfg.Listen, enabled, cfg.Strategy, cfg.CooldownSeconds)
+	log.Printf("experimental fleet listening on %s with %d enabled nodes (strategy=%s, cooldown=%ds, recovery_probe=%ds; 0=off)", cfg.Listen, enabled, cfg.Strategy, cfg.CooldownSeconds, cfg.RecoveryProbeSeconds)
 	return proxy.ListenAndServe(ctx, cfg.Listen)
 }

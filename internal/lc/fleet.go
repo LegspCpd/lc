@@ -24,10 +24,11 @@ const (
 // clients. ConfigFile entries are resolved relative to the fleet file by
 // LoadFleetConfig. A child client's own listen address is not used.
 type FleetConfig struct {
-	Listen          string            `json:"listen"`
-	Strategy        string            `json:"strategy,omitempty"`
-	CooldownSeconds int               `json:"cooldown_seconds,omitempty"`
-	Nodes           []FleetNodeConfig `json:"nodes"`
+	Listen               string            `json:"listen"`
+	Strategy             string            `json:"strategy,omitempty"`
+	CooldownSeconds      int               `json:"cooldown_seconds,omitempty"`
+	RecoveryProbeSeconds int               `json:"recovery_probe_seconds,omitempty"`
+	Nodes                []FleetNodeConfig `json:"nodes"`
 }
 
 // FleetNodeConfig names one child client configuration.
@@ -73,10 +74,12 @@ type fleetNode struct {
 // TCP connection (or UDP association's control connection) is assigned once;
 // established proxy connections are never migrated to another node.
 type Fleet struct {
-	cfg      FleetConfig
-	nodes    []*fleetNode
-	cooldown time.Duration
-	now      func() time.Time
+	cfg           FleetConfig
+	nodes         []*fleetNode
+	cooldown      time.Duration
+	recoveryEvery time.Duration
+	now           func() time.Time
+	closedCh      chan struct{}
 
 	mu     sync.Mutex
 	closed bool
@@ -116,6 +119,9 @@ func normalizeFleetConfig(cfg FleetConfig) (FleetConfig, error) {
 	}
 	if cfg.CooldownSeconds < 1 || cfg.CooldownSeconds > 3600 {
 		return cfg, errors.New("lc fleet: cooldown_seconds must be between 1 and 3600")
+	}
+	if cfg.RecoveryProbeSeconds < 0 || cfg.RecoveryProbeSeconds > 3600 {
+		return cfg, errors.New("lc fleet: recovery_probe_seconds must be 0 (disabled) or between 1 and 3600")
 	}
 	if len(cfg.Nodes) == 0 || len(cfg.Nodes) > maxFleetNodes {
 		return cfg, fmt.Errorf("lc fleet: nodes must contain between 1 and %d entries", maxFleetNodes)
@@ -217,10 +223,12 @@ func newFleetWithBackends(cfg FleetConfig, backends []fleetBackend) (*Fleet, err
 		nodes[i] = &fleetNode{backend: backend, disabled: spec.Disabled}
 	}
 	return &Fleet{
-		cfg:      normalized,
-		nodes:    nodes,
-		cooldown: time.Duration(normalized.CooldownSeconds) * time.Second,
-		now:      time.Now,
+		cfg:           normalized,
+		nodes:         nodes,
+		cooldown:      time.Duration(normalized.CooldownSeconds) * time.Second,
+		recoveryEvery: time.Duration(normalized.RecoveryProbeSeconds) * time.Second,
+		now:           time.Now,
+		closedCh:      make(chan struct{}),
 	}, nil
 }
 
@@ -239,6 +247,11 @@ func (f *Fleet) ListenAndServe(ctx context.Context, addr string) error {
 func (f *Fleet) Serve(ctx context.Context, ln net.Listener) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	if f.recoveryEvery > 0 {
+		go f.serveRecovery(serveCtx)
 	}
 	stopped := make(chan struct{})
 	go func() {
@@ -291,7 +304,7 @@ func (f *Fleet) selectBackend() (fleetBackend, bool) {
 	f.mu.Unlock()
 	for offset := 0; offset < len(nodes); offset++ {
 		node := nodes[(start+offset)%len(nodes)]
-		if !f.tryProbe(node) {
+		if !f.tryProbe(node, false) {
 			continue
 		}
 		return node.backend, true
@@ -299,14 +312,19 @@ func (f *Fleet) selectBackend() (fleetBackend, bool) {
 	return fleetBackend{}, false
 }
 
-func (f *Fleet) tryProbe(node *fleetNode) bool {
+// tryProbe serializes acquisition attempts for one node. recoveryOnly limits
+// the attempt to a node that is still marked cooling; the caller's due choice
+// is rechecked under probeMu so a concurrent selection or recovery cannot
+// cause a duplicate probe after the node has already recovered.
+func (f *Fleet) tryProbe(node *fleetNode, recoveryOnly bool) bool {
 	if node.disabled || node.backend.probe == nil {
 		return false
 	}
 	node.probeMu.Lock()
 	defer node.probeMu.Unlock()
 	node.mu.Lock()
-	if f.now().Before(node.coolUntil) {
+	cooling := !node.coolUntil.IsZero()
+	if (cooling && f.now().Before(node.coolUntil)) || (recoveryOnly && !cooling) {
 		node.mu.Unlock()
 		return false
 	}
@@ -326,9 +344,52 @@ func (f *Fleet) tryProbe(node *fleetNode) bool {
 	return true
 }
 
+// serveRecovery runs only while Serve is active and the opt-in interval is
+// positive. Ticks are opportunities to inspect cooling nodes, not a promise
+// that every tick performs a probe.
+func (f *Fleet) serveRecovery(ctx context.Context) {
+	ticker := time.NewTicker(f.recoveryEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-f.closedCh:
+			return
+		case <-ticker.C:
+			f.probeDueRecoveries()
+		}
+	}
+}
+
+// probeDueRecoveries actively retries only enabled nodes that are cooling.
+// Healthy nodes are never touched, disabled nodes never load or run anything,
+// and a failed retry starts another cooldown instead of probing on every tick.
+func (f *Fleet) probeDueRecoveries() {
+	f.mu.Lock()
+	closed := f.closed
+	nodes := f.nodes
+	f.mu.Unlock()
+	if closed {
+		return
+	}
+	for _, node := range nodes {
+		if node.disabled || node.backend.probe == nil {
+			continue
+		}
+		node.mu.Lock()
+		cooling := !node.coolUntil.IsZero()
+		node.mu.Unlock()
+		if !cooling {
+			continue
+		}
+		_ = f.tryProbe(node, true)
+	}
+}
+
 // Status returns one entry per configured node in file order. Failures counts
-// failed session acquisitions since process start; successful probes do not
-// erase that diagnostic counter.
+// failed session acquisitions, including opt-in recovery probes, since process
+// start; successful probes do not erase that diagnostic counter.
 func (f *Fleet) Status() []FleetNodeStatus {
 	now := f.now()
 	out := make([]FleetNodeStatus, len(f.nodes))
@@ -357,6 +418,7 @@ func (f *Fleet) Close() error {
 		return nil
 	}
 	f.closed = true
+	close(f.closedCh)
 	nodes := f.nodes
 	f.mu.Unlock()
 	var errs []error

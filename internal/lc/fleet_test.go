@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -81,8 +82,8 @@ func TestLoadFleetConfigResolvesPathsAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFleetConfig: %v", err)
 	}
-	if cfg.Strategy != fleetStrategyPriority || cfg.CooldownSeconds != defaultFleetCooldown {
-		t.Fatalf("defaults = strategy %q, cooldown %d", cfg.Strategy, cfg.CooldownSeconds)
+	if cfg.Strategy != fleetStrategyPriority || cfg.CooldownSeconds != defaultFleetCooldown || cfg.RecoveryProbeSeconds != 0 {
+		t.Fatalf("defaults = strategy %q, cooldown %d, recovery probe %d", cfg.Strategy, cfg.CooldownSeconds, cfg.RecoveryProbeSeconds)
 	}
 	want := filepath.Join(dir, "nodes", "tokyo.json")
 	if cfg.Nodes[0].ConfigFile != want {
@@ -115,6 +116,10 @@ func TestNormalizeFleetConfigRejectsInvalidLayouts(t *testing.T) {
 			Nodes: []FleetNodeConfig{fleetNodeConfig("a")}},
 		"excessive cooldown": {Listen: "127.0.0.1:0", CooldownSeconds: 3601,
 			Nodes: []FleetNodeConfig{fleetNodeConfig("a")}},
+		"negative recovery probe": {Listen: "127.0.0.1:0", RecoveryProbeSeconds: -1,
+			Nodes: []FleetNodeConfig{fleetNodeConfig("a")}},
+		"excessive recovery probe": {Listen: "127.0.0.1:0", RecoveryProbeSeconds: 3601,
+			Nodes: []FleetNodeConfig{fleetNodeConfig("a")}},
 		"too many":     {Listen: "127.0.0.1:0", Nodes: tooMany},
 		"no nodes":     {Listen: "127.0.0.1:0"},
 		"empty name":   {Listen: "127.0.0.1:0", Nodes: []FleetNodeConfig{fleetNodeConfig("")}},
@@ -133,8 +138,16 @@ func TestNormalizeFleetConfigRejectsInvalidLayouts(t *testing.T) {
 	}
 	ok := fleetTestConfig("", fleetNodeConfig("a"), FleetNodeConfig{Name: "b", ConfigFile: "b.json", Disabled: true})
 	got, err := normalizeFleetConfig(ok)
-	if err != nil || got.Strategy != fleetStrategyPriority || got.CooldownSeconds != defaultFleetCooldown {
+	if err != nil || got.Strategy != fleetStrategyPriority || got.CooldownSeconds != defaultFleetCooldown || got.RecoveryProbeSeconds != 0 {
 		t.Fatalf("normalize valid = %+v, %v", got, err)
+	}
+	for _, seconds := range []int{1, 3600} {
+		optIn := ok
+		optIn.RecoveryProbeSeconds = seconds
+		got, err := normalizeFleetConfig(optIn)
+		if err != nil || got.RecoveryProbeSeconds != seconds {
+			t.Fatalf("normalize recovery probe %d = %+v, %v", seconds, got, err)
+		}
 	}
 }
 
@@ -262,6 +275,204 @@ func TestFleetAllCoolingFailsWithoutProbeFlood(t *testing.T) {
 	}
 	if status := fleet.Status(); !status[0].Cooling || !status[1].Cooling {
 		t.Fatalf("statuses = %+v", status)
+	}
+}
+
+func TestFleetRecoveryProbeRestoresOnlyCoolingNode(t *testing.T) {
+	primary := &fleetTestBackend{name: "primary", fail: true}
+	disabled := &fleetTestBackend{name: "off"}
+	backup := &fleetTestBackend{name: "backup"}
+	healthyIdle := &fleetTestBackend{name: "idle"}
+	cfg := fleetTestConfig(fleetStrategyPriority,
+		fleetNodeConfig("primary"), fleetNodeConfig("off"), fleetNodeConfig("backup"), fleetNodeConfig("idle"))
+	cfg.RecoveryProbeSeconds = 5
+	cfg.Nodes[1].Disabled = true
+	fleet, err := newFleetWithBackends(cfg, fleetBackends([]*fleetTestBackend{primary, disabled, backup, healthyIdle}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fleet.recoveryEvery != 5*time.Second {
+		t.Fatalf("recovery interval = %v, want 5s", fleet.recoveryEvery)
+	}
+	clock := time.Unix(4000, 0)
+	fleet.now = func() time.Time { return clock }
+	selected, ok := fleet.selectBackend()
+	if !ok || selected.name != "backup" {
+		t.Fatalf("initial selection = %q, %v; want backup", selected.name, ok)
+	}
+	if primary.probeCalls != 1 || backup.probeCalls != 1 || disabled.probeCalls != 0 || healthyIdle.probeCalls != 0 {
+		t.Fatalf("initial probes = primary:%d backup:%d off:%d idle:%d", primary.probeCalls, backup.probeCalls, disabled.probeCalls, healthyIdle.probeCalls)
+	}
+	status := fleet.Status()
+	if !status[0].Cooling || status[0].Failures != 1 || !status[0].CooldownUntil.Equal(clock.Add(30*time.Second)) {
+		t.Fatalf("initial primary status = %+v", status[0])
+	}
+
+	clock = clock.Add(29 * time.Second)
+	fleet.probeDueRecoveries()
+	if primary.probeCalls != 1 {
+		t.Fatalf("primary probed before cooldown expiry: calls=%d", primary.probeCalls)
+	}
+
+	clock = clock.Add(time.Second)
+	primary.fail = false
+	fleet.probeDueRecoveries()
+	if primary.probeCalls != 2 || backup.probeCalls != 1 || disabled.probeCalls != 0 || healthyIdle.probeCalls != 0 {
+		t.Fatalf("recovery probes = primary:%d backup:%d off:%d idle:%d", primary.probeCalls, backup.probeCalls, disabled.probeCalls, healthyIdle.probeCalls)
+	}
+	status = fleet.Status()
+	if status[0].Cooling || status[0].LastError != "" || status[0].Failures != 1 || !status[0].CooldownUntil.IsZero() {
+		t.Fatalf("recovered primary status = %+v", status[0])
+	}
+	if status[2].Cooling || status[2].Failures != 0 || !status[2].CooldownUntil.IsZero() {
+		t.Fatalf("healthy backup changed during background recovery = %+v", status[2])
+	}
+
+	fleet.probeDueRecoveries()
+	if primary.probeCalls != 2 {
+		t.Fatalf("healthy recovered node was actively probed again: calls=%d", primary.probeCalls)
+	}
+	selected, ok = fleet.selectBackend()
+	if !ok || selected.name != "primary" || primary.probeCalls != 3 || backup.probeCalls != 1 {
+		t.Fatalf("post-recovery selection = %q, %v; probes primary:%d backup:%d", selected.name, ok, primary.probeCalls, backup.probeCalls)
+	}
+}
+
+func TestFleetRecoveryProbeFailureRestartsCooldown(t *testing.T) {
+	primary := &fleetTestBackend{name: "primary", fail: true}
+	backup := &fleetTestBackend{name: "backup"}
+	cfg := fleetTestConfig(fleetStrategyPriority, fleetNodeConfig("primary"), fleetNodeConfig("backup"))
+	cfg.RecoveryProbeSeconds = 3
+	fleet, err := newFleetWithBackends(cfg, fleetBackends([]*fleetTestBackend{primary, backup}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Unix(5000, 0)
+	fleet.now = func() time.Time { return clock }
+	if selected, ok := fleet.selectBackend(); !ok || selected.name != "backup" {
+		t.Fatalf("initial selection = %q, %v; want backup", selected.name, ok)
+	}
+
+	clock = clock.Add(30 * time.Second)
+	fleet.probeDueRecoveries()
+	if primary.probeCalls != 2 || backup.probeCalls != 1 {
+		t.Fatalf("failed recovery probes = primary:%d backup:%d", primary.probeCalls, backup.probeCalls)
+	}
+	status := fleet.Status()[0]
+	if !status.Cooling || status.Failures != 2 || status.LastError == "" || !status.CooldownUntil.Equal(clock.Add(30*time.Second)) {
+		t.Fatalf("status after failed recovery = %+v", status)
+	}
+
+	clock = clock.Add(29 * time.Second)
+	fleet.probeDueRecoveries()
+	if primary.probeCalls != 2 {
+		t.Fatalf("failed recovery ignored new cooldown: calls=%d", primary.probeCalls)
+	}
+	if selected, ok := fleet.selectBackend(); !ok || selected.name != "backup" {
+		t.Fatalf("selection during renewed cooldown = %q, %v; want backup", selected.name, ok)
+	}
+	if primary.probeCalls != 2 || backup.probeCalls != 2 {
+		t.Fatalf("probes during renewed cooldown = primary:%d backup:%d", primary.probeCalls, backup.probeCalls)
+	}
+
+	clock = clock.Add(time.Second)
+	primary.fail = false
+	fleet.probeDueRecoveries()
+	status = fleet.Status()[0]
+	if primary.probeCalls != 3 || status.Cooling || status.LastError != "" || status.Failures != 2 || !status.CooldownUntil.IsZero() {
+		t.Fatalf("status after second cooldown = probes %d, %+v", primary.probeCalls, status)
+	}
+}
+
+func TestFleetRecoveryProbeSkipsNodeAlreadyRestoredBySelection(t *testing.T) {
+	primary := &fleetTestBackend{name: "primary", fail: true}
+	backup := &fleetTestBackend{name: "backup"}
+	cfg := fleetTestConfig(fleetStrategyPriority, fleetNodeConfig("primary"), fleetNodeConfig("backup"))
+	cfg.RecoveryProbeSeconds = 3
+	fleet, err := newFleetWithBackends(cfg, fleetBackends([]*fleetTestBackend{primary, backup}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Unix(6000, 0)
+	fleet.now = func() time.Time { return clock }
+	if selected, ok := fleet.selectBackend(); !ok || selected.name != "backup" {
+		t.Fatalf("initial selection = %q, %v; want backup", selected.name, ok)
+	}
+	clock = clock.Add(30 * time.Second)
+	primary.fail = false
+	if selected, ok := fleet.selectBackend(); !ok || selected.name != "primary" {
+		t.Fatalf("on-demand recovery selection = %q, %v; want primary", selected.name, ok)
+	}
+	fleet.probeDueRecoveries()
+	if primary.probeCalls != 2 || backup.probeCalls != 1 {
+		t.Fatalf("background duplicated on-demand recovery: primary:%d backup:%d", primary.probeCalls, backup.probeCalls)
+	}
+}
+
+func TestFleetServeActivelyRecoversCoolingNode(t *testing.T) {
+	var calls atomic.Int64
+	var fail atomic.Bool
+	fail.Store(true)
+	backend := fleetBackend{
+		name: "recoverable",
+		probe: func() error {
+			calls.Add(1)
+			if fail.Load() {
+				return errors.New("temporarily unavailable")
+			}
+			return nil
+		},
+		handle: func(context.Context, net.Conn) {},
+		close:  func() error { return nil },
+	}
+	cfg := fleetTestConfig(fleetStrategyPriority, fleetNodeConfig("recoverable"))
+	cfg.RecoveryProbeSeconds = 1
+	fleet, err := newFleetWithBackends(cfg, []fleetBackend{backend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fleet.cooldown = 10 * time.Millisecond
+	fleet.recoveryEvery = 5 * time.Millisecond
+	if selected, ok := fleet.selectBackend(); ok || selected.name != "" || calls.Load() != 1 {
+		t.Fatalf("initial all-cooling selection = %q, %v; calls=%d", selected.name, ok, calls.Load())
+	}
+	if status := fleet.Status(); !status[0].Cooling || status[0].Failures != 1 {
+		t.Fatalf("initial status = %+v", status)
+	}
+	fail.Store(false)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- fleet.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = fleet.Close()
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		status := fleet.Status()[0]
+		if !status.Cooling {
+			if status.Failures != 1 || status.LastError != "" || !status.CooldownUntil.IsZero() {
+				t.Fatalf("actively recovered status = %+v", status)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Serve did not actively recover the cooling node: status=%+v calls=%d", status, calls.Load())
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("active probe calls after recovery = %d, want initial failure + one success only", got)
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatalf("Fleet.Serve: %v", err)
 	}
 }
 

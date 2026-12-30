@@ -165,7 +165,8 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 [docs/LC_VNEXT.md](docs/LC_VNEXT.md)；未完成项不存在于本版本，不能由名称推断。
 实验性 `lc fleet -config fleet.json` 进一步提供单端口多节点入口：每个新 SOCKS5
 连接按 `priority` 或 `round-robin` 选节点，会话获取失败后冷却并尝试其余节点。
-只迁移后续新连接的选择，不迁移已有连接，不是订阅、测速或 TUN；配置和故障
+可选 `recovery_probe_seconds` 在冷却到期后后台重试仅限冷却中的启用节点，默认
+关闭；只恢复后续新连接的选择，不迁移已有连接，不是订阅、外部测速或 TUN；配置和故障
 边界见 [docs/FLEET.md](docs/FLEET.md)。
 
 > 当前为参考实现，尚未经过第三方安全审计；仓库只有隔离的记录层微基准，没有
