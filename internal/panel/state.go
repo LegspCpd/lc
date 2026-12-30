@@ -80,8 +80,9 @@ type ClientRecord struct {
 // URL is a credential-bearing value: it is persisted with the rest of the
 // control-plane secrets but is never returned unmasked by the API.
 type NotificationSettings struct {
-	Enabled bool   `json:"enabled"`
-	URL     string `json:"url,omitempty"`
+	Enabled       bool   `json:"enabled"`
+	URL           string `json:"url,omitempty"`
+	SigningSecret string `json:"signing_secret,omitempty"`
 }
 
 // OperatorRecord is an optional, named management account. The primary

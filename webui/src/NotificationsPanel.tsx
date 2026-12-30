@@ -8,7 +8,7 @@ import type {
 } from "./types";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
-type Busy = "" | "save" | "test" | "clear";
+type Busy = "" | "save" | "test" | "clear" | "clear-signing";
 
 interface NotificationsPanelProps {
   locale: Locale;
@@ -20,6 +20,7 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
   const [status, setStatus] = useState<NotificationStatus | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [url, setUrl] = useState("");
+  const [signingSecret, setSigningSecret] = useState("");
   const [busy, setBusy] = useState<Busy>("");
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
@@ -50,7 +51,8 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
   }, [load]);
 
   const typedURL = url.trim();
-  const dirty = status !== null && (enabled !== status.enabled || typedURL !== "");
+  const typedSigningSecret = signingSecret.trim();
+  const dirty = status !== null && (enabled !== status.enabled || typedURL !== "" || typedSigningSecret !== "");
 
   function clearMessages() {
     setNotice("");
@@ -59,6 +61,11 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
 
   function editURL(value: string) {
     setUrl(value);
+    clearMessages();
+  }
+
+  function editSigningSecret(value: string) {
+    setSigningSecret(value);
     clearMessages();
   }
 
@@ -91,12 +98,14 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
     }
     const patch: NotificationUpdate = { enabled };
     if (typedURL) patch.url = typedURL;
+    if (typedSigningSecret) patch.signing_secret = typedSigningSecret;
     setBusy("save");
     clearMessages();
     try {
       const next = await api.updateNotifications(patch);
       accept(next, t("notificationsSaved"));
       setUrl("");
+      setSigningSecret("");
     } catch (err) {
       report(err);
     } finally {
@@ -126,6 +135,22 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
       const next = await api.updateNotifications({ clear_url: true });
       accept(next, t("notificationsCleared"));
       setUrl("");
+      setSigningSecret("");
+    } catch (err) {
+      report(err);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function clearSigning() {
+    if (!status || busy) return;
+    setBusy("clear-signing");
+    clearMessages();
+    try {
+      const next = await api.updateNotifications({ clear_signing_secret: true });
+      accept(next, t("notificationsSigningRemoved"));
+      setSigningSecret("");
     } catch (err) {
       report(err);
     } finally {
@@ -190,6 +215,23 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
               />
               <small>{t("notificationsUrlHint")}</small>
             </label>
+            <label className="transport-control notifications-signing">
+              <span className="field-label">{t("notificationsSigning")}</span>
+              <input
+                className="text-input mono-value"
+                type="password"
+                aria-label={t("notificationsSigning")}
+                value={signingSecret}
+                onChange={event => editSigningSecret(event.target.value)}
+                placeholder={t(status.signature_configured ? "notificationsSigningPlaceholderConfigured" : "notificationsSigningPlaceholderNew")}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                maxLength={256}
+                disabled={busy !== ""}
+              />
+              <small>{t("notificationsSigningHint")}</small>
+            </label>
             <div className="transport-actions notifications-actions">
               <button type="submit" className="btn primary" disabled={busy !== "" || !dirty}>
                 {busy === "save" && <span className="spinner small dark" />}
@@ -209,6 +251,11 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
                   {t(busy === "clear" ? "notificationsClearing" : "notificationsClear")}
                 </button>
               )}
+              {status.signature_configured && (
+                <button type="button" className="btn ghost notify-remove" onClick={() => void clearSigning()} disabled={busy !== ""}>
+                  {t(busy === "clear-signing" ? "notificationsSigningRemoving" : "notificationsSigningRemove")}
+                </button>
+              )}
               {dirty && busy === "" && <span className="transport-dirty">{t("notificationsUnsaved")}</span>}
             </div>
             {notice && <div className="transport-notice notifications-notice" role="status"><IconCheck size={15} /><span>{notice}</span></div>}
@@ -218,6 +265,9 @@ export function NotificationsPanel({ locale, t, onUnauthorized }: NotificationsP
             <div className="field-label">{t("notificationsEndpoint")}</div>
             <div className={status.configured ? "notify-endpoint configured" : "notify-endpoint"}>
               {status.endpoint || t("notificationsNoEndpoint")}
+            </div>
+            <div className={status.signature_configured ? "notify-signature-state configured" : "notify-signature-state"}>
+              {t(status.signature_configured ? "notificationsSignatureOn" : "notificationsSignatureOff")}
             </div>
             <div className="notifications-stats">
               <div><span>{t("notificationsDelivered")}</span><strong>{formatNumber(status.delivered, locale)}</strong></div>

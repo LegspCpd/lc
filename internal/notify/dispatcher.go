@@ -6,7 +6,9 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -21,10 +23,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
 	maxEndpointLength = 2048
+	minSigningKeyLen  = 32
+	maxSigningKeyLen  = 256
 	queueCapacity     = 64
 	requestTimeout    = 5 * time.Second
 	maxResponseBytes  = 4 << 10
@@ -33,22 +39,26 @@ const (
 // Config is the durable administrator choice. URL may contain a webhook token,
 // so it is never returned by Status or written to logs.
 type Config struct {
-	Enabled bool
-	URL     string
+	Enabled       bool
+	URL           string
+	SigningSecret string
 }
 
 // Status is safe to expose through the authenticated dashboard API.
 type Status struct {
-	Enabled       bool       `json:"enabled"`
-	Configured    bool       `json:"configured"`
-	Endpoint      string     `json:"endpoint,omitempty"`
-	Queued        uint64     `json:"queued"`
-	Delivered     uint64     `json:"delivered"`
-	Failed        uint64     `json:"failed"`
-	Dropped       uint64     `json:"dropped"`
-	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
-	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
+	Enabled    bool `json:"enabled"`
+	Configured bool `json:"configured"`
+	// SignatureConfigured reports only whether a key is stored. The key is
+	// write-only, just like the destination URL, and is never returned here.
+	SignatureConfigured bool       `json:"signature_configured"`
+	Endpoint            string     `json:"endpoint,omitempty"`
+	Queued              uint64     `json:"queued"`
+	Delivered           uint64     `json:"delivered"`
+	Failed              uint64     `json:"failed"`
+	Dropped             uint64     `json:"dropped"`
+	LastAttemptAt       *time.Time `json:"last_attempt_at,omitempty"`
+	LastSuccessAt       *time.Time `json:"last_success_at,omitempty"`
+	LastError           string     `json:"last_error,omitempty"`
 }
 
 // Envelope is the complete webhook payload. Data contains only identifiers and
@@ -61,8 +71,9 @@ type Envelope struct {
 }
 
 type delivery struct {
-	endpoint string
-	event    Envelope
+	endpoint      string
+	signingSecret string
+	event         Envelope
 }
 
 // Dispatcher owns one bounded queue and one sequential delivery worker.
@@ -103,14 +114,15 @@ func newWithClient(client *http.Client, backoff []time.Duration) *Dispatcher {
 // Configure replaces the destination used for subsequently queued events.
 func (d *Dispatcher) Configure(cfg Config) {
 	d.mu.Lock()
-	destinationChanged := d.cfg.URL != cfg.URL
+	destinationChanged := d.cfg.URL != cfg.URL || d.cfg.SigningSecret != cfg.SigningSecret
 	d.cfg = cfg
 	d.status.Enabled = cfg.Enabled && cfg.URL != ""
 	d.status.Configured = cfg.URL != ""
+	d.status.SignatureConfigured = cfg.SigningSecret != ""
 	d.status.Endpoint = redactEndpoint(cfg.URL)
 	if destinationChanged {
-		// Counters stay process-lifetime totals, but an old destination's error
-		// must not be mistaken for a failure of the newly configured endpoint.
+		// Counters stay process-lifetime totals, but an old destination or
+		// signing key's error must not be attributed to the new configuration.
 		d.status.LastError = ""
 	}
 	d.mu.Unlock()
@@ -128,7 +140,8 @@ func (d *Dispatcher) Emit(eventType string, data map[string]string) bool {
 		copied[k] = v
 	}
 	job := delivery{
-		endpoint: cfg.URL,
+		endpoint:      cfg.URL,
+		signingSecret: cfg.SigningSecret,
 		event: Envelope{
 			ID: newEventID(), Type: eventType, CreatedAt: d.now().UTC(), Data: copied,
 		},
@@ -192,7 +205,7 @@ func (d *Dispatcher) run() {
 			return
 		case job := <-d.queue:
 			cfg := d.currentConfig()
-			if !cfg.Enabled || cfg.URL == "" || cfg.URL != job.endpoint {
+			if !cfg.Enabled || cfg.URL == "" || cfg.URL != job.endpoint || cfg.SigningSecret != job.signingSecret {
 				d.mu.Lock()
 				d.status.Dropped++
 				d.mu.Unlock()
@@ -219,7 +232,7 @@ func (d *Dispatcher) deliver(job delivery) {
 				return
 			}
 		}
-		retry, reason := d.post(job.endpoint, payload)
+		retry, reason := d.post(job.endpoint, job.signingSecret, payload)
 		if d.ctx.Err() != nil {
 			return
 		}
@@ -245,7 +258,7 @@ func (d *Dispatcher) deliver(job delivery) {
 
 // post performs exactly one bounded request. Reasons are deliberately coarse:
 // transport errors can otherwise include the token-bearing destination URL.
-func (d *Dispatcher) post(endpoint string, payload []byte) (bool, string) {
+func (d *Dispatcher) post(endpoint, signingSecret string, payload []byte) (bool, string) {
 	if parsed, err := url.Parse(endpoint); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return false, "notification destination is not HTTPS"
 	}
@@ -256,6 +269,13 @@ func (d *Dispatcher) post(endpoint string, payload []byte) (bool, string) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "lc-relay-webhook/1")
+	if signingSecret != "" {
+		// Bind the exact bytes sent and the attempt time under one versioned
+		// scheme. A retry keeps the envelope ID and body but gets fresh headers.
+		timestamp, signature := webhookSignature(signingSecret, payload, d.now().UTC())
+		req.Header.Set("X-LC-Timestamp", timestamp)
+		req.Header.Set("X-LC-Signature", signature)
+	}
 	resp, err := d.client.Do(req)
 	if err != nil {
 		if d.ctx.Err() != nil {
@@ -271,6 +291,37 @@ func (d *Dispatcher) post(endpoint string, payload []byte) (bool, string) {
 	retry := resp.StatusCode == http.StatusRequestTimeout ||
 		resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 	return retry, fmt.Sprintf("HTTP %d", resp.StatusCode)
+}
+
+// webhookSignature returns the decimal Unix timestamp and versioned
+// HMAC-SHA256 value for a webhook body. The signed bytes are the ASCII
+// timestamp, one literal dot, then the exact JSON payload bytes.
+func webhookSignature(secret string, payload []byte, at time.Time) (string, string) {
+	timestamp := strconv.FormatInt(at.Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(timestamp))
+	_, _ = mac.Write([]byte("."))
+	_, _ = mac.Write(payload)
+	return timestamp, "v1=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// ValidateSigningSecret returns the normalized write-only HMAC key. Trimming
+// matches the dashboard form; interior control characters and short keys are
+// rejected without echoing the submitted value.
+func ValidateSigningSecret(raw string) (string, error) {
+	normalized := strings.TrimSpace(raw)
+	if !utf8.ValidString(normalized) {
+		return "", errors.New("webhook signing secret must be valid UTF-8")
+	}
+	if len(normalized) < minSigningKeyLen || len(normalized) > maxSigningKeyLen {
+		return "", errors.New("webhook signing secret must be 32-256 bytes after trimming whitespace")
+	}
+	for _, r := range normalized {
+		if unicode.IsControl(r) {
+			return "", errors.New("webhook signing secret contains control characters")
+		}
+	}
+	return normalized, nil
 }
 
 func sleepContext(ctx context.Context, delay time.Duration) bool {

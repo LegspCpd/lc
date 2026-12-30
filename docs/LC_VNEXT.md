@@ -1,6 +1,11 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-最新实验增量是 `v2.30.0`：在默认关闭的原生 QUIC 数据报中增加同样默认关闭、
+最新实验增量是 `v2.31.0`：外发生命周期 Webhook 增加默认关闭、只写保存的
+可选 HMAC-SHA256 请求签名，每次投递尝试带 Unix 秒时间戳与 `v1=` 小写摘要，
+摘要覆盖时间戳 ASCII、一个句点及原始 JSON 请求体。不含自动重放保护、密钥
+发现、独立加密或零丢失保证；未配置密钥的线上请求和默认行为不变。
+
+此前实验增量 `v2.30.0`：在默认关闭的原生 QUIC 数据报中增加同样默认关闭、
 由 `lc_quic_datagram_fragment_size` 控制的应用层 `LC1F` 分片/有界重组，
 让较大的 SOCKS5 UDP 业务报文可经多个独立 RFC 9221 数据报发送。它仍是不可靠
 投递、无重传或拥塞算法，分片格式为 lc 自有，不是 Gecko 互操作、Brutal 或
@@ -57,6 +62,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 可选远程 HTTPS 管理面板 | 实验性基础入口（`v2.19.0`）；可选客户端 mTLS（`v2.20.0`） | `-panel-tls-listen` / `LC_PANEL_TLS_LISTEN` 默认关闭；显式设置后同进程新增 TLS 1.3 HTTPS listener，复用同一管理应用与 API。证书默认复用中继，亦可由 `LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY` 成对指定独立 PEM；TLS 响应 HSTS，HTTPS 会话 Cookie `Secure`。`v2.20.0` 可另设 `-panel-tls-client-ca` / `LC_PANEL_TLS_CLIENT_CA`，仅该 HTTPS listener 要求可信客户端证书；明文回环入口仍运行、LC-1 中继与客户端 bundle 不变。无自动签发/续期/轮换、CRL/OCSP、热重载、跳转、管理员身份映射/RBAC 或防火墙自动化；配置与边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。 |
 | 命名运维账户与面板 RBAC | 已实现（`v2.24.0`） | 内置主管理员保留，新增持久化命名 `admin`/`viewer`、独立 Argon2id 凭据与服务端会话角色绑定；viewer 只读且概览脱敏，账户变更撤销该账户全部会话。不是 OIDC/MFA、细粒度授权或 mTLS 身份映射，不改客户端或 LC-1 线协议；详见 [RBAC.md](RBAC.md)。 |
 | 面板管理操作审计 | 实验性（`v2.26.0`；`v2.27.0` 增加只读管理员视图） | 成功的客户端、传输、通知与命名账户操作以固定动作名持久化元数据，与业务分别原子保存；容量 256、序号单调、重载保留、无清空接口。仅管理员可读且 viewer 拒绝；不记请求体/秘密/登录，非不可变、事务或集中日志。审计写失败可返回 500 而业务已生效。`v2.27.0` 仅在仪表盘展示已有事件、累计/保留/容量，支持手动及可见时每 15 秒刷新，不新增后端范围或日志操作；详见 [DASHBOARD.md](DASHBOARD.md#管理操作审计v2260实验性) 与 [只读审计视图](DASHBOARD.md#只读审计视图v2270实验性)。 |
+| 外发 Webhook 可选请求签名 | 实验性（`v2.31.0`） | 在默认关闭的生命周期通知上另设默认关闭的 HMAC-SHA256 签名；32–256 字节只写密钥随 `panel.json` 持久化，`X-LC-Timestamp` 与 `v1=` 摘要覆盖原始 JSON 请求体及时间戳；重试同体，密钥轮换/清除会丢弃尚未开始的旧任务，在飞请求可自然完成。不提供自动防重放、密钥发现/托管、独立加密、送达确认或事务一致性；详见 [DASHBOARD.md](DASHBOARD.md#生命周期-webhookv280v2310-可选-hmac-sha256-签名)。 |
 | lc 自有 QUIC 包信封（legacy AEAD） | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选历史名 `salamander` 的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，16–128 字节预共享密码随受保护配置与 bundle 下发。这个保留档不是原生 Salamander 或 Hysteria 互操作，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | 原生 Salamander 同格式包层 | 实验性可选（`v2.29.0`） | 仅 `quic` 模式的外层数据报；`salamander-native` 使用随机 8 字节盐 + `BLAKE2b-256(PSK \|\| salt)` 循环 XOR 掩码，4–1024 字节 PSK，开销固定 8 字节，无标签/填充/独立认证。数据报构造对照 apernet/hysteria 上游源码并用独立金标准向量核验；未做原生对端端到端互通。不是完整 Hysteria2 协议、独立安全层或抗分类实证；详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | 原生 QUIC 数据报应用层分片 | 实验性可选（`v2.30.0`） | `lc_quic_datagram_fragment_size: 0` 默认关闭；两端启用 `lc_quic_datagrams` 后可设 `128..1200`，将大 `LC1D` 拆成 16 字节头的不可靠 `LC1F` 分片，并在原生通道上按会话有界乱序重组。无重传/确认、非拥塞算法、非 Gecko 线兼容；仅 lc 内置 SOCKS5 UDP 原生路径，客户端与服务端均需更新并配置，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性原生-quic-数据报分片v2300)。 |

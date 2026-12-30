@@ -134,6 +134,14 @@ func TestNotificationSettingsAPI(t *testing.T) {
 		{"url": "http://hooks.example.test/hook"},
 		{"url": "https://127.0.0.1/hook"},
 		{"url": "https://hooks.example.test/hook", "clear_url": true, "enabled": false},
+		{"signing_secret": "short-secret-never-echoed"},
+		{"signing_secret": strings.Repeat("x", 31)},
+		{"signing_secret": strings.Repeat("x", 257)},
+		{"signing_secret": strings.Repeat("x", 16) + "\n" + strings.Repeat("x", 16)},
+		{"signing_secret": strings.Repeat("s", 32), "clear_signing_secret": true},
+		{"clear_signing_secret": true, "enabled": false},
+		{"clear_url": true, "signing_secret": strings.Repeat("s", 32)},
+		{"clear_url": true, "clear_signing_secret": true},
 		{"enabled": true, "url": "https://hooks.example.test/hook", "unexpected": true},
 	} {
 		if status, _, _ = api.request(http.MethodPut, "/api/notifications", payload); status != http.StatusBadRequest {
@@ -167,12 +175,35 @@ func TestNotificationSettingsAPI(t *testing.T) {
 		t.Fatalf("persisted notifications = %+v", persisted)
 	}
 
+	const signingKey = "hmac-key-0123456789abcdef0123456789abcdef"
+	status, _, body = api.request(http.MethodPut, "/api/notifications", map[string]any{"signing_secret": " \t" + signingKey + "\r\n"})
+	if status != http.StatusOK {
+		t.Fatalf("configure signing key: %d %s", status, body)
+	}
+	if strings.Contains(string(body), signingKey) {
+		t.Fatalf("notification response leaked write-only signing secret: %s", body)
+	}
+	got = notificationStatus(t, body)
+	if !got.Enabled || !got.Configured || !got.SignatureConfigured {
+		t.Fatalf("signed webhook status = %+v", got)
+	}
+	if cfg, _ := rec.snapshot(); cfg.SigningSecret != signingKey {
+		t.Fatal("normalized signing secret did not reach dispatcher")
+	}
+	persisted = api.app.store.snapshot().Notifications
+	if !persisted.Enabled || persisted.URL != secretURL || persisted.SigningSecret != signingKey {
+		t.Fatal("signed webhook settings were not persisted with normalized key")
+	}
+
 	// The durable choice is loaded when a fresh app starts. This app uses the
 	// real dispatcher; no event is emitted merely by reading its status.
 	restarted := newTestAPI(t, dir)
 	live := restarted.app.notify.Status()
 	if !live.Enabled || !live.Configured || live.Endpoint != "https://hooks.example.test/…" || strings.Contains(live.Endpoint, "top-secret") {
 		t.Fatalf("restarted dispatcher status = %+v", live)
+	}
+	if !live.SignatureConfigured {
+		t.Fatal("restart lost the persisted signing-key choice")
 	}
 
 	status, _, body = api.request(http.MethodPost, "/api/notifications/test", nil)
@@ -201,6 +232,24 @@ func TestNotificationSettingsAPI(t *testing.T) {
 	status, _, body = api.request(http.MethodPut, "/api/notifications", map[string]any{"enabled": true})
 	if status != http.StatusOK || !notificationStatus(t, body).Enabled {
 		t.Fatalf("re-enable with stored URL: %d %s", status, body)
+	}
+	status, _, body = api.request(http.MethodPut, "/api/notifications", map[string]any{"clear_signing_secret": true})
+	if status != http.StatusOK {
+		t.Fatalf("clear signing key: %d %s", status, body)
+	}
+	got = notificationStatus(t, body)
+	if !got.Enabled || !got.Configured || got.SignatureConfigured {
+		t.Fatalf("clearing signature should retain destination and delivery: %+v", got)
+	}
+	if cfg, _ := rec.snapshot(); !cfg.Enabled || cfg.URL != secretURL || cfg.SigningSecret != "" {
+		t.Fatalf("cleared signing key left stale dispatcher state: %+v", cfg)
+	}
+	if persisted = api.app.store.snapshot().Notifications; persisted.SigningSecret != "" || persisted.URL != secretURL {
+		t.Fatalf("clearing signature altered unrelated settings or retained key: %+v", persisted)
+	}
+	status, _, body = api.request(http.MethodPut, "/api/notifications", map[string]any{"signing_secret": signingKey})
+	if status != http.StatusOK || !notificationStatus(t, body).SignatureConfigured {
+		t.Fatalf("restore signing key for clear_url check: %d %s", status, body)
 	}
 	rec.mu.Lock()
 	rec.full = true

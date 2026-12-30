@@ -103,6 +103,7 @@ export interface CreatedClient {
 export interface NotificationStatus {
   enabled: boolean;
   configured: boolean;
+  signature_configured: boolean;
   endpoint?: string;
   queued: number;
   delivered: number;
@@ -120,7 +121,9 @@ export interface NotificationsResponse {
 export interface NotificationUpdate {
   enabled?: boolean;
   url?: string;
+  signing_secret?: string;
   clear_url?: true;
+  clear_signing_secret?: true;
 }
 
 /** Server-side roles. The cookie is opaque; the server binds every session to its role. */

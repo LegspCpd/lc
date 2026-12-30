@@ -703,21 +703,44 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(notify.getByRole("button", { name: "Send test event", exact: true })).toBeEnabled();
   await expect(notify.getByRole("button", { name: "Remove URL", exact: true })).toBeVisible();
 
+  const notifySigning = notify.getByLabel("HMAC-SHA256 signing key", { exact: true });
+  const signingKey = "e2e-hmac-key-0123456789abcdef0123456789";
+  await expect(notifySigning).toHaveAttribute("type", "password");
+  await expect(notifySigning).toHaveValue("");
+  await expect(notifySigning).toHaveAttribute("placeholder", "Optional 32+ byte signing key");
+  await expect(notify.locator(".notify-signature-state")).toHaveText("Unsigned (default)");
+  await notifySigning.fill(signingKey);
+  await notifySave.click();
+  await expect(notify.getByRole("status")).toContainText("Notification settings saved.");
+  await expect(notifySigning).toHaveValue("");
+  await expect(notifySigning).toHaveAttribute("placeholder", "Signing key configured — leave blank to keep it");
+  await expect(notify.locator(".notify-signature-state")).toHaveText("HMAC-SHA256 signing configured");
+  await expect(notify.getByRole("button", { name: "Remove signing key", exact: true })).toBeVisible();
+  await expect(notify).not.toContainText(signingKey);
+
   await page.reload();
   const persistedNotify = page.locator("section.notifications-card");
   await expect(persistedNotify.getByRole("heading", { name: "Lifecycle webhooks" })).toBeVisible();
   await expect(persistedNotify.locator(".soft-badge")).toHaveText("DELIVERY ENABLED");
   await expect(persistedNotify.locator(".notify-endpoint")).toHaveText("https://hooks.example.test/…");
   await expect(persistedNotify.getByLabel("Webhook URL", { exact: true })).toHaveValue("");
+  await expect(persistedNotify.locator(".notify-signature-state")).toHaveText("HMAC-SHA256 signing configured");
+  await expect(persistedNotify.getByLabel("HMAC-SHA256 signing key", { exact: true })).toHaveAttribute("placeholder", "Signing key configured — leave blank to keep it");
   await expect(persistedNotify).not.toContainText(webhookToken);
+  await expect(persistedNotify).not.toContainText(signingKey);
   await persistedNotify.getByRole("switch", { name: "Enable webhook delivery" }).click();
   await expect(persistedNotify.getByRole("button", { name: "Send test event", exact: true })).toBeDisabled();
   await persistedNotify.getByRole("button", { name: "Save notification settings", exact: true }).click();
   await expect(persistedNotify.getByRole("status")).toContainText("Notification settings saved.");
   await expect(persistedNotify.locator(".soft-badge")).toHaveText("DELIVERY OFF");
   await expect(persistedNotify.locator(".notify-endpoint")).toHaveText("https://hooks.example.test/…");
+  await persistedNotify.getByRole("button", { name: "Remove signing key", exact: true }).click();
+  await expect(persistedNotify.getByRole("status")).toContainText("Signing key removed. Destination and delivery setting preserved.");
+  await expect(persistedNotify.locator(".notify-signature-state")).toHaveText("Unsigned (default)");
+  await expect(persistedNotify.getByRole("button", { name: "Remove signing key", exact: true })).toHaveCount(0);
+  await expect(persistedNotify.locator(".notify-endpoint")).toHaveText("https://hooks.example.test/…");
   await persistedNotify.getByRole("button", { name: "Remove URL", exact: true }).click();
-  await expect(persistedNotify.getByRole("status")).toContainText("Webhook destination removed and delivery disabled.");
+  await expect(persistedNotify.getByRole("status")).toContainText("Webhook destination and signing key removed; delivery disabled.");
   await expect(persistedNotify.getByText("No destination configured", { exact: true })).toBeVisible();
   await expect(persistedNotify.getByRole("button", { name: "Send test event", exact: true })).toBeDisabled();
 

@@ -53,7 +53,7 @@ func newApp(store *Store, relay *lc.Server, opts Options) *App {
 	}
 	a.traffic.setUsagePersister(a.store.syncTrafficUsage)
 	settings := store.snapshot().Notifications
-	a.notify.Configure(notify.Config{Enabled: settings.Enabled, URL: settings.URL})
+	a.notify.Configure(notify.Config{Enabled: settings.Enabled, URL: settings.URL, SigningSecret: settings.SigningSecret})
 	a.traffic.setAccessPolicy(a.store.clientAccessLimits)
 	a.mux = a.routes()
 	return a

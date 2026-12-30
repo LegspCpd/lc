@@ -475,7 +475,7 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 未产生未捕获浏览器错误或预期外 `5xx`。这些是仓库内自动化范围，不是独立
 渗透评估或所有浏览器/屏幕阅读器兼容性认证。
 
-## 生命周期 Webhook（v2.8.0）
+## 生命周期 Webhook（v2.8.0；v2.31.0 可选 HMAC-SHA256 签名）
 
 控制台可选择一个**默认关闭**的外发 HTTPS Webhook，用于把管理操作通知给外部
 自动化。它只出站，不开放新的入站监听，不是聊天机器人、远程命令通道、审计
@@ -493,22 +493,31 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 | `PUT /api/notifications` | 修改并持久化设置，成功后立即用于后续事件；返回同样的 `status` |
 | `POST /api/notifications/test` | 启用时排队一个 `notifications.test` 事件并返回 `202`；禁用返回 `409`，队列关闭或异常返回 `503` |
 
-`PUT` 请求只接受以下字段，未知字段、空对象以及 `clear_url` 与其他字段混用均为
+`PUT` 请求只接受以下字段，未知字段、空对象以及两个清除动作与其他字段混用均为
 `400`：
 
 ```json
 {"enabled": true, "url": "https://hooks.example.com/services/abc?token=write-only"}
 ```
 
+`v2.31.0` 另接受只写的 `signing_secret` 或单独的 `{"clear_signing_secret":true}`。
+签名默认关闭；旧配置和未提供新字段的请求继续投递未签名事件。
+
 - `url` 非空，首尾空白会被去掉，保存规范化字符串；它不能为空串。`enabled=true`
   时必须已有存储 URL（可同时提交新 URL，或后续只切换开关）。
 - `{"enabled": false}` 停用但保留 URL；`{"enabled": true}` 重新启用；只给
   `{"url": "https://…"}` 可替换尚未启用的 URL，也可替换已启用目标的地址。
-- `{"clear_url": true}` 删除 URL 并同时停用。没有其他“删除设置”入口。
+- `signing_secret` 去除首尾空白后必须是 32–256 字节的合法 UTF-8，且不含任何
+  Unicode 控制字符；不接受空串代替“不修改”。它与 `url`、`enabled` 可同时提交，
+  修改密钥或 URL 时省略该字段即保留现有密钥。
+- `{"clear_signing_secret": true}` 只移除签名密钥并保留 URL 与开关，随后事件
+  恢复未签名；不能与其他字段混用。`{"clear_url": true}` 同时移除 URL、签名
+  密钥并停用，也不能与其他字段混用。
 - 写入持久化失败返回 `500` 且旧内存设置不变；写入成功后才更新调度器。修改
-  目标 URL 会清除上一条目标的 `last_error`，但不会重置进程累计计数。
+  目标 URL 或签名密钥会清除上一条目标的 `last_error`，但不会重置进程累计计数。
 
 `status` 字段：`enabled`、`configured`、脱敏的 `endpoint`（未配置时省略）、
+`signature_configured`（只报告是否保存了签名密钥）、
 `queued`、`delivered`、`failed`、`dropped`、可选的 UTC `last_attempt_at`、
 `last_success_at` 和粗粒度的 `last_error`。`queued` 是进程启动以来成功入队的
 累计次数，不是当前队列长度；`failed` 是重试耗尽或永久错误后的投递失败数；
@@ -530,8 +539,22 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
   请求构造错误，不拼接可能含令牌的 URL。投递时还会再次要求目标为 HTTPS，
   以防持久状态被手工改成明文 URL。
 - 出站目标是 `application/json` 的 `POST`，固定
-  `User-Agent: lc-relay-webhook/1`，请求体是下面的 JSON 信封。没有 HMAC/签名
-  头、重放保护或接收端鉴权，除 URL 自身可能携带的令牌外不提供额外认证。
+  `User-Agent: lc-relay-webhook/1`，请求体是下面的 JSON 信封。未配置密钥时
+  不带签名头，保持与旧接收端的兼容；配置密钥后每次尝试（包括重试）都带：
+  - `X-LC-Timestamp`：签名时 UTC Unix 秒的十进制表示；
+  - `X-LC-Signature`：`v1=` 加十六进制小写编码的
+    `HMAC-SHA256(signing_secret, ASCII(timestamp) + "." + 原始请求体字节)`。
+  接收端须使用同一原始请求体与密钥重算摘要并常量时间比较，再按自己的策略
+  拒绝过旧时间戳；标头不参与摘要计算。同一事件的重试保留事件 ID 与请求体，
+  因此各次尝试的签名时间戳可以不同。密钥只在服务端用于计算，不写入请求
+  正文或签名头；签名不加密流量，也不替代 TLS、接收端鉴权或秘密管理。
+
+签名仍有明确的边界：没有自动重放缓存、时间窗策略、密钥轮换通知或接收端
+密钥发现，接收端不能仅凭 HMAC 确认事件唯一或未经延迟投递。未配置密钥仍
+没有发送方认证。`panel.json` 保存 URL 与签名密钥并以权限 `0600` 尽力保护，
+但没有独立加密；API、状态和审计不回传密钥。轮换密钥时，尚未开始的旧签名
+任务会按目标/密钥快照丢弃；正在发送的单个旧请求可能自然完成，新请求使用
+新密钥。清除密钥同样使排队中的旧签名任务丢弃，之后只发未签名请求。
 
 一个队列容量 64、单个后台工作者顺序投递；管理 API 不等待 DNS、TLS 或重试。
 `Emit` 在队列满时直接记 `dropped` 并返回非阻塞失败，随后事件仍按上述表成功
@@ -575,7 +598,8 @@ LC-1 公钥允许集合由面板持久化记录驱动。`server.json` 初始为�
 token、管理员凭据或 `stream_path`；传输事件故意不发送随机路径。也不发送代理
 目标、流量内容或管理员登录/登出事件。通知是尽力而为的元数据提醒，**不用于
 撤销授权或事务一致性**；远程投递结果不改变已成功的客户端/传输操作。Webhook
-接收端应自行验证来源网络、按 `id` 去重并限制入站权限。
+接收端应启用 TLS、验证可选签名与时间戳、按 `id` 去重并限制入站权限；不能把
+签名头当作授权撤销、事件必达或未经重放的证明。
 
 ## API 摘要
 
@@ -598,7 +622,7 @@ token、管理员凭据或 `stream_path`；传输事件故意不发送随机路�
 | `GET /api/clients/{id}/bundle` | 下载当前身份 zip |
 | `PUT /api/transport` | 原子校验并切换 `{"transport":{"mode":"…","path":"…","fingerprint":"…","padding_blocks":0,"idle_cover_ms":0}}`；保存到 `server.json` 并热应用到新会话，失败恢复原配置 |
 | `GET /api/notifications` | 只读的 Webhook 配置状态与累计投递计数；不返回完整 URL |
-| `PUT /api/notifications` | 持久化并热切换通知开关/目标，或 `{"clear_url":true}` 移除目标 |
+| `PUT /api/notifications` | 持久化并热切换通知开关/目标/可选的只写签名密钥；`{"clear_signing_secret":true}` 仅清除密钥，`{"clear_url":true}` 清除目标、密钥并停用 |
 | `POST /api/notifications/test` | 向当前启用的目标排队测试事件；`202` 仅代表入队 |
 | `GET /api/audit` | 管理员读取最近至多 256 条成功管理操作的元数据，最新在前；含 `capacity`、`total_recorded` |
 
@@ -668,7 +692,8 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
   突发、长期体积/方向/速率模式，也不保证抗流量分类。两端均需 `v2.4.0+` 才能
   使用 CHAFF。TLS 指纹只改变 ClientHello，不提供原生浏览器一致性保证。
 - 传输模式、路径或整形参数更改后需分发新 bundle；已有会话保留原设置直到关闭。
-- Webhook 没有全局速率限制、接收端回执/重放、每事件单独开关或持久化待发队列；
+- Webhook 可选 HMAC-SHA256 签名，但没有全局速率限制、自动重放保护、接收端回执、
+  每事件单独开关或持久化待发队列；
   `last_error` 和计数不能替代外部审计。出站到公网仍会泄露所选接收端、管理事件
   的时间与客户端显示名，敏感命名不应放入标签；接收端不可达时事件可能丢失。
 - gRPC 风格载体只有长度前缀分帧，不是完整 gRPC；WebSocket 只支持二进制帧；

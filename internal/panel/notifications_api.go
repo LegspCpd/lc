@@ -8,9 +8,11 @@ import (
 )
 
 type updateNotificationsRequest struct {
-	Enabled  *bool   `json:"enabled"`
-	URL      *string `json:"url"`
-	ClearURL bool    `json:"clear_url"`
+	Enabled            *bool   `json:"enabled"`
+	URL                *string `json:"url"`
+	SigningSecret      *string `json:"signing_secret"`
+	ClearURL           bool    `json:"clear_url"`
+	ClearSigningSecret bool    `json:"clear_signing_secret"`
 }
 
 type notificationsResponse struct {
@@ -34,12 +36,16 @@ func (a *App) handleUpdateNotifications(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Enabled == nil && req.URL == nil && !req.ClearURL {
+	if req.Enabled == nil && req.URL == nil && req.SigningSecret == nil && !req.ClearURL && !req.ClearSigningSecret {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
-	if req.ClearURL && (req.Enabled != nil || req.URL != nil) {
+	if req.ClearURL && (req.Enabled != nil || req.URL != nil || req.SigningSecret != nil || req.ClearSigningSecret) {
 		writeError(w, http.StatusBadRequest, "clear_url cannot be combined with other changes")
+		return
+	}
+	if req.ClearSigningSecret && (req.Enabled != nil || req.URL != nil || req.SigningSecret != nil) {
+		writeError(w, http.StatusBadRequest, "clear_signing_secret cannot be combined with other changes")
 		return
 	}
 
@@ -48,6 +54,8 @@ func (a *App) handleUpdateNotifications(w http.ResponseWriter, r *http.Request) 
 	next := a.store.snapshot().Notifications
 	if req.ClearURL {
 		next = NotificationSettings{}
+	} else if req.ClearSigningSecret {
+		next.SigningSecret = ""
 	} else {
 		if req.Enabled != nil {
 			next.Enabled = *req.Enabled
@@ -65,6 +73,14 @@ func (a *App) handleUpdateNotifications(w http.ResponseWriter, r *http.Request) 
 			}
 			next.URL = normalized
 		}
+		if req.SigningSecret != nil {
+			normalized, err := notify.ValidateSigningSecret(*req.SigningSecret)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			next.SigningSecret = normalized
+		}
 		if next.Enabled && next.URL == "" {
 			writeError(w, http.StatusBadRequest, "webhook URL is required before enabling notifications")
 			return
@@ -74,7 +90,7 @@ func (a *App) handleUpdateNotifications(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "could not save notification settings")
 		return
 	}
-	a.notify.Configure(notify.Config{Enabled: next.Enabled, URL: next.URL})
+	a.notify.Configure(notify.Config{Enabled: next.Enabled, URL: next.URL, SigningSecret: next.SigningSecret})
 	writeJSON(w, http.StatusOK, a.notificationsDTO())
 }
 

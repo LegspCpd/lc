@@ -2,13 +2,18 @@ package notify
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -57,6 +62,38 @@ func TestValidateEndpoint(t *testing.T) {
 	for _, input := range invalid {
 		if got, err := ValidateEndpoint(input); err == nil {
 			t.Errorf("ValidateEndpoint(%q) unexpectedly accepted as %q", input, got)
+		}
+	}
+}
+
+func TestValidateSigningSecret(t *testing.T) {
+	key := strings.Repeat("K", 32)
+	for input, want := range map[string]string{
+		key:                      key,
+		" \t" + key + "\r\n":     key,
+		strings.Repeat("键", 11):  strings.Repeat("键", 11),
+		strings.Repeat("x", 256): strings.Repeat("x", 256),
+	} {
+		got, err := ValidateSigningSecret(input)
+		if err != nil || got != want {
+			t.Errorf("ValidateSigningSecret(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	sentinel := "private-secret-echo"
+	invalid := []string{
+		"", "private-too-short", strings.Repeat("x", 31), strings.Repeat("x", 257),
+		key[:16] + "\n" + key[17:], key[:16] + "\t" + key[17:], key[:16] + "\x00" + key[17:],
+		strings.Repeat("\xff", 32),
+		sentinel,
+	}
+	for _, input := range invalid {
+		got, err := ValidateSigningSecret(input)
+		if err == nil {
+			t.Errorf("ValidateSigningSecret(%q) unexpectedly accepted as %q", input, got)
+			continue
+		}
+		if strings.Contains(err.Error(), sentinel) {
+			t.Errorf("validation error echoed private input: %v", err)
 		}
 	}
 }
@@ -169,6 +206,9 @@ func TestDispatcherPostsJSONAndRetriesTransientFailure(t *testing.T) {
 		if req.header.Get("Content-Type") != "application/json" || req.header.Get("User-Agent") != "lc-relay-webhook/1" {
 			t.Fatalf("attempt %d headers = %v", i+1, req.header)
 		}
+		if req.header.Get("X-LC-Timestamp") != "" || req.header.Get("X-LC-Signature") != "" {
+			t.Fatalf("unsigned webhook attempt %d unexpectedly carried signature headers: %v", i+1, req.header)
+		}
 		if strings.Contains(string(req.body), "top-secret") {
 			t.Fatal("webhook URL token leaked into request body")
 		}
@@ -190,6 +230,113 @@ func TestDispatcherPostsJSONAndRetriesTransientFailure(t *testing.T) {
 	}
 	if got := d.Status().Queued; got != 1 {
 		t.Fatalf("disabled emission changed queued count to %d", got)
+	}
+}
+
+func TestDispatcherSignsWebhookAttemptsWithIndependentHMAC(t *testing.T) {
+	var hits atomic.Int32
+	seen := make(chan seenRequest, 4)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen <- seenRequest{header: r.Header.Clone(), body: body}
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	secret := "K" + strings.Repeat("secret-material-", 3)
+	d := newWithClient(server.Client(), []time.Duration{time.Millisecond})
+	defer d.Close()
+	d.Configure(Config{Enabled: true, URL: server.URL + "/signed", SigningSecret: secret})
+	if !d.Status().SignatureConfigured {
+		t.Fatal("configured signing key was not reflected in status")
+	}
+	if !d.Emit("client.updated", map[string]string{"id": "client-1", "changed": "enabled"}) {
+		t.Fatal("signed event was not queued")
+	}
+	waitStatus(t, d, func(s Status) bool { return s.Delivered == 1 })
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("signed attempts = %d, want retry followed by success", got)
+	}
+	first, second := <-seen, <-seen
+	if !reflect.DeepEqual(first.body, second.body) {
+		t.Fatal("retry changed the signed JSON body")
+	}
+	var id string
+	for i, req := range []seenRequest{first, second} {
+		timestamp := req.header.Get("X-LC-Timestamp")
+		stamp, err := strconv.ParseInt(timestamp, 10, 64)
+		if err != nil || stamp <= 0 || strconv.FormatInt(stamp, 10) != timestamp {
+			t.Fatalf("attempt %d timestamp %q is not canonical Unix seconds: %v", i+1, timestamp, err)
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = fmt.Fprintf(mac, "%s.", timestamp)
+		_, _ = mac.Write(req.body)
+		wantSignature := "v1=" + hex.EncodeToString(mac.Sum(nil))
+		if got := req.header.Get("X-LC-Signature"); got != wantSignature {
+			t.Fatalf("attempt %d signature = %q, want HMAC-SHA256 %q", i+1, got, wantSignature)
+		}
+		var envelope Envelope
+		if err := json.Unmarshal(req.body, &envelope); err != nil {
+			t.Fatalf("attempt %d signed body is not JSON: %v", i+1, err)
+		}
+		if id == "" {
+			id = envelope.ID
+		} else if envelope.ID != id {
+			t.Fatalf("retry changed event ID from %q to %q", id, envelope.ID)
+		}
+		if strings.Contains(string(req.body), secret) || strings.Contains(strings.Join(req.header.Values("X-LC-Signature"), " "), secret) {
+			t.Fatal("signing secret leaked into request body or signature header")
+		}
+	}
+}
+
+func TestDispatcherRotationDropsQueuedEventsSignedWithOldKey(t *testing.T) {
+	var hits atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	released := false
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	d := newWithClient(server.Client(), []time.Duration{time.Millisecond})
+	defer d.Close()
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	keyA := strings.Repeat("A", 32)
+	keyB := strings.Repeat("B", 32)
+	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate", SigningSecret: keyA})
+	if !d.Emit("client.created", nil) {
+		t.Fatal("first signed event was not queued")
+	}
+	select {
+	case <-entered:
+	case <-time.After(4 * time.Second):
+		t.Fatal("first signed delivery did not reach receiver")
+	}
+	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate", SigningSecret: keyB})
+	if !d.Emit("client.deleted", nil) {
+		t.Fatal("post-rotation signed event was not queued")
+	}
+	close(release)
+	released = true
+	status := waitStatus(t, d, func(s Status) bool { return s.Delivered == 1 && s.Dropped == 1 })
+	if status.Queued != 2 || status.Failed != 0 || hits.Load() != 1 || !status.SignatureConfigured {
+		t.Fatalf("rotation did not drain only the in-flight event and drop the old queued one: hits=%d status=%+v", hits.Load(), status)
+	}
+	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate"})
+	if d.Status().SignatureConfigured {
+		t.Fatal("clearing signing key left signature status enabled")
 	}
 }
 
