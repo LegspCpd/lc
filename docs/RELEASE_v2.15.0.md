@@ -82,6 +82,22 @@
 两档真实 Chromium 验收（默认 22.7 秒，无 root 28.9 秒）均在 attempt 1 成功。
 正式发布以修复后并重新验证的标签为准。
 
+最终文档提交 `fc2dfd2c11b491177a53400258f521f83adb383d` 在 `main` 上由
+[Test 52648601990](https://github.com/LegspCpd/lc/actions/runs/52648601990)
+3/3、[Build 52648601920](https://github.com/LegspCpd/lc/actions/runs/52648601920)
+18/18 和 [Acceptance 52648793968](https://github.com/LegspCpd/lc/actions/runs/52648793968)
+attempt 1 两档真实 Chromium（默认 23.2 秒，无 root 24.7 秒）验证。重新创建的
+带说明标签对象 `d1d02baf4140444ab94705c696130007cde9ccf4` 指向该提交；其
+[Test 52649306276](https://github.com/LegspCpd/lc/actions/runs/52649306276)
+**3/3**、[Build 52649306271](https://github.com/LegspCpd/lc/actions/runs/52649306271)
+**18/18**、[Acceptance and Release 52649502732](https://github.com/LegspCpd/lc/actions/runs/52649502732)
+attempt 1 **6/6** 全绿，含两档实际 Chromium（默认 23.3 秒，无 root 26.8 秒）、
+36 个公开资产的发布以及从真实 Release 下载的两档安装/卸载冒烟。
+[v2.15.0](https://github.com/LegspCpd/lc/releases/tag/v2.15.0) 已于
+`2026-12-30T00:55:25Z` 公开，为 latest、非 draft、非 prerelease；实际下载哈希、
+归档内容与安装日志证据见
+[DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md#v2150)。
+
 新增 Go 测试覆盖配置默认值、显式正整数的归一化、负数与超上限拒绝；用可注入
 时钟验证冷却未到期不重试、到期成功恢复、只处理冷却节点、失败重新起完整
 冷却、按需选择抢先恢复时不重复后台探测，以及累计失败计数语义。另有通过

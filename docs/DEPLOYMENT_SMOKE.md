@@ -169,6 +169,66 @@ unit 日志和状态辅助诊断。
 
 ## 4. 已归档的公开运行
 
+### v2.15.0
+
+- `v2.15.0` 为独立 `lc fleet` 增加默认关闭的冷却到期恢复探测，产品实现提交为
+  `c4f1a163daf5af534889b2dcfd99e4528f68a2cc`。该提交与随后记录已验证行为的
+  文档提交 `74b79f1622c37e054bd649bfe28c398dbf7c8a78` 的 `main` 流水线均
+  成功；实现与验收范围见
+  [v2.15.0 发布说明](RELEASE_v2.15.0.md#验证范围)。
+- 首次给 `74b79f1` 建标签时，[标签 Test 52647212200](https://github.com/LegspCpd/lc/actions/runs/52647212200)
+  的竞态作业报告 `TestFleetServeActivelyRecoversCoolingNode` 失败，标签 Build
+  成功但验收发布条件未满足。诊断日志显示测试的 10 毫秒冷却在负载较高的
+  `-race` runner 上、轮询查看前已自然到期，原子调用计数仍为初始失败的 1；
+  用例把 `Cooling=false` 误当作主动恢复发生，未出现数据竞态报告。该次试验
+  标签已删除、没有创建 Release。测试修复提交
+  `7517f2ea5d0bfef58b9fcd2c36ad182f023eb0dd` 不修改产品代码，等待成功探测
+  计数达到 2 且错误/截止时间已清空后再断言。其
+  [Test 52647873407](https://github.com/LegspCpd/lc/actions/runs/52647873407)
+  3/3、[Build 52647873433](https://github.com/LegspCpd/lc/actions/runs/52647873433)
+  18/18、[Acceptance 52648061111](https://github.com/LegspCpd/lc/actions/runs/52648061111)
+  attempt 1 两档验收通过（默认 22.7 秒，rootless 28.9 秒）。
+- 最终文档提交 `fc2dfd2c11b491177a53400258f521f83adb383d` 先在 `main` 完整
+  验证：[Test 52648601990](https://github.com/LegspCpd/lc/actions/runs/52648601990)
+  3/3、[Build 52648601920](https://github.com/LegspCpd/lc/actions/runs/52648601920)
+  18/18、[Acceptance 52648793968](https://github.com/LegspCpd/lc/actions/runs/52648793968)
+  attempt 1 的暂存、默认与 rootless 实际 Chromium 均成功（分别 23.2、24.7 秒）；
+  `main` 的发布与公网安装作业按事件设计跳过。随后重新创建带说明标签：
+  对象 `d1d02baf4140444ab94705c696130007cde9ccf4`， peeled commit 为
+  `fc2dfd2…`；`git ls-remote` 核对远端 `refs/tags/v2.15.0` 及 peeled 引用一致。
+- 正式标签 [Test 52649306276](https://github.com/LegspCpd/lc/actions/runs/52649306276)
+  **3/3 成功**、[Build 52649306271](https://github.com/LegspCpd/lc/actions/runs/52649306271)
+  **18/18 成功**、[Acceptance and Release 52649502732](https://github.com/LegspCpd/lc/actions/runs/52649502732)
+  attempt 1 **6/6 成功**。暂存作业 `162931020767`；默认安装与 Chromium 作业
+  `162931422018` 记录 `1 passed (23.3s)`；rootless 作业 `162931422039`
+  记录 `1 passed (26.8s)`；发布作业 `162932035353` 校验全部 17 个归档后上传；
+  公开归档 rootless 冒烟 `162932772938` 与 rootful 冒烟 `162932772944`
+  均成功并完成卸载清理。这些耗时是浏览器功能场景用时，不是吞吐或精确速率。
+- [v2.15.0](https://github.com/LegspCpd/lc/releases/tag/v2.15.0) 于
+  `2026-12-30T00:55:25Z`（Asia/Shanghai 为 08:55:25）公开；GitHub API
+  `releases/latest` 返回该版本，`draft=false`、`prerelease=false`。Release id
+  `503245391`，36 个资产全部为 `uploaded` 且各自由 API 记录了 SHA-256：
+  13 个 Linux 归档、4 个 Android 归档、17 个独立摘要、`SHA256SUMS` 和
+  `install.sh`，合计 260302605 字节。匿名下载的 `SHA256SUMS` 为 1506 字节，
+  SHA-256 `f33e47c88fe0c15487596a08823b2b9757154c02e3856eaa63b2d1276e380f25`；
+  其 17 行逐项与 API 对应归档摘要一致。匿名下载的
+  `lc-linux-amd64.tar.gz` 为 15990649 字节，SHA-256
+  `11cfa677fd9f237e66c9d41cb3a20320463f124b6f3e285fa66ecb51ba2b8fe9`，
+  与清单、API 和实算一致，实际校验输出 `OK`。`install.sh` 为 7862 字节，
+  SHA-256 `55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+  与 API 一致；归档读取可见 21 个条目，含本次
+  `docs/RELEASE_v2.15.0.md` 与带 v2.15.0 增量的 README。主机只下载、哈希并
+  读取归档，没有执行归档中的程序。
+- 公开安装冒烟实际记录：rootful 作业从公开归档执行首次安装、systemd 启动、
+  回环鉴权边界、健康、幂等重部署，并以 v2.6.0 种子经公网自更新到 v2.15.0，
+  最终报告 `Verified published v2.15.0: pinned binaries, first install, systemd
+  startup, loopback auth boundary, health, idempotent redeploy and public-release
+  self-update.`；rootless 作业以普通 runner 从公开归档下载校验、systemd --user
+  启动、核对 profile/version 与鉴权边界后卸载，最终报告 `Verified published
+  v2.15.0 without root: public download, checksum, rootless startup, profile/version
+  health, auth boundary and cleanup.`。这证明归档安装、健康与自更新在本轮托管
+  环境通过，不将恢复探测或安装健康检查外推为公网节点可用性、性能或抗审查实测。
+
 ### v2.14.0
 
 - 代码提交 `0205ab635e6ba8dc74e5e48fa56e018fbfeae5cd` 在打标签前完成
