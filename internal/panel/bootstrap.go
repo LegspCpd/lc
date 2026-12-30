@@ -37,10 +37,14 @@ type Options struct {
 	PanelTLSListen   string
 	PanelTLSCertFile string
 	PanelTLSKeyFile  string
-	Version          string
-	Commit           string
-	BuildDate        string
-	Profile          string
+	// PanelTLSClientCAFile enables client-certificate authentication on the
+	// HTTPS dashboard only. The PEM bundle is the complete trust store; the
+	// plaintext loopback listener and relay are unaffected.
+	PanelTLSClientCAFile string
+	Version              string
+	Commit               string
+	BuildDate            string
+	Profile              string
 }
 
 func firstNonEmpty(values ...string) string {
@@ -294,13 +298,22 @@ func NewApp(opts Options) (*App, error) {
 		if loadErr != nil {
 			return nil, fmt.Errorf("panel: load dashboard TLS keypair: %w", loadErr)
 		}
-		app.panelTLSConfig = &tls.Config{
+		panelTLSConfig := &tls.Config{
 			MinVersion:   tls.VersionTLS13,
 			Certificates: []tls.Certificate{panelCert},
 			NextProtos:   []string{"h2", "http/1.1"},
 		}
-	} else if strings.TrimSpace(opts.PanelTLSCertFile) != "" || strings.TrimSpace(opts.PanelTLSKeyFile) != "" {
-		return nil, errors.New("panel: dashboard TLS certificate requires the dashboard TLS listener")
+		if strings.TrimSpace(opts.PanelTLSClientCAFile) != "" {
+			clientCAs, caErr := loadPanelClientCAPool(strings.TrimSpace(opts.PanelTLSClientCAFile))
+			if caErr != nil {
+				return nil, caErr
+			}
+			panelTLSConfig.ClientCAs = clientCAs
+			panelTLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
+		}
+		app.panelTLSConfig = panelTLSConfig
+	} else if strings.TrimSpace(opts.PanelTLSCertFile) != "" || strings.TrimSpace(opts.PanelTLSKeyFile) != "" || strings.TrimSpace(opts.PanelTLSClientCAFile) != "" {
+		return nil, errors.New("panel: dashboard TLS certificate or client CA requires the dashboard TLS listener")
 	}
 	relay.SetObserver(app.traffic)
 	if err = relay.ReloadClients(store.enabledKeys()); err != nil {

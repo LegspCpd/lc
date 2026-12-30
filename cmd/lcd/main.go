@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -67,6 +68,7 @@ func main() {
 	panelTLSListen := flag.String("panel-tls-listen", envOr("LC_PANEL_TLS_LISTEN", ""), "optional HTTPS dashboard listen address; empty disables the HTTPS listener")
 	panelTLSCertFile := flag.String("panel-tls-cert", envOr("LC_PANEL_TLS_CERT", ""), "optional PEM certificate for HTTPS dashboard; empty reuses -tls-cert")
 	panelTLSKeyFile := flag.String("panel-tls-key", envOr("LC_PANEL_TLS_KEY", ""), "optional PEM private key for HTTPS dashboard; empty reuses -tls-key")
+	panelTLSClientCAFile := flag.String("panel-tls-client-ca", envOr("LC_PANEL_TLS_CLIENT_CA", ""), "optional PEM CA bundle; require a trusted client certificate on the HTTPS dashboard")
 	profileFlag := flag.String("profile", profile, "deployment profile: root or rootless (never uses elevation)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -98,8 +100,9 @@ func main() {
 		DataDir: *dataDir, Host: *host, RelayListen: *relayListen,
 		CertFile: *certFile, KeyFile: *keyFile,
 		PanelTLSListen: *panelTLSListen, PanelTLSCertFile: *panelTLSCertFile, PanelTLSKeyFile: *panelTLSKeyFile,
-		Profile: profile,
-		Version: version, Commit: commit, BuildDate: buildDate,
+		PanelTLSClientCAFile: *panelTLSClientCAFile,
+		Profile:              profile,
+		Version:              version, Commit: commit, BuildDate: buildDate,
 	})
 	if err != nil {
 		log.Fatalf("lcd: startup failed: %v", err)
@@ -190,7 +193,11 @@ func main() {
 	}()
 	log.Printf("lc relay %s profile=%s listening on %s (TLS TCP and UDP/QUIC %s); dashboard http://%s", version, profile, app.RelayListen(), lc.QUICALPN, *panelListen)
 	if panelTLSServer != nil {
-		log.Printf("lc dashboard HTTPS listening on %s (TLS 1.3+)", panelTLSServer.Addr)
+		if tlsMode := app.PanelTLSConfig(); tlsMode != nil && tlsMode.ClientAuth == tls.RequireAndVerifyClientCert {
+			log.Printf("lc dashboard HTTPS listening on %s (TLS 1.3+, client certificate required; plaintext listener unchanged)", panelTLSServer.Addr)
+		} else {
+			log.Printf("lc dashboard HTTPS listening on %s (TLS 1.3+)", panelTLSServer.Addr)
+		}
 	}
 	var runErr error
 	select {
