@@ -113,4 +113,17 @@ SHA-256 并逐文件对照 API 的 `digest`、复核大小；再按下载的 `SH
 
 ## 最终文档提交的托管回归
 
-待最终文档提交推送后的 Test、Build、非标签 Acceptance 全绿后回填。
+最终文档提交 `a349dffd3f6b78e8eee25244c3a190ae71f02187`（`a349dff`）已推送
+并核验对应的托管结果：
+
+- [Test 52810358481](https://github.com/LegspCpd/lc/actions/runs/52810358481)：
+  3/3 成功，`18:14:32Z` 更新。
+- [Build 52810358505](https://github.com/LegspCpd/lc/actions/runs/52810358505)：
+  18/18 成功，`18:13:33Z` 更新。
+- [非标签 Acceptance 52810574894](https://github.com/LegspCpd/lc/actions/runs/52810574894)：
+  成功；暂存核对 `18:13:41Z–18:15:03Z`，默认安装真实 Chromium
+  `18:15:05Z–18:16:41Z`，rootless 用户安装真实 Chromium
+  `18:15:05Z–18:16:56Z`；三个发布/公开下载作业按预期跳过，整段
+  `18:16:56Z` 更新。发布资产未随文档回填重新生成。
+
+至此，本版实现、正式标签的公开交付与最终文档回归均已完成。
