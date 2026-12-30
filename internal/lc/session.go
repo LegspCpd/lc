@@ -56,6 +56,7 @@ type Session struct {
 	closed    bool
 	closeErr  error
 	closedCh  chan struct{}
+	pong      chan []byte // buffered liveness replies for the owning probe
 	closeOnce sync.Once
 	wg        sync.WaitGroup // record reader and server-side stream handlers
 }
@@ -68,6 +69,7 @@ func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {
 		streams:    make(map[uint64]*Stream),
 		nextID:     1,
 		closedCh:   make(chan struct{}),
+		pong:       make(chan []byte, 1),
 	}
 }
 
@@ -115,6 +117,26 @@ func (s *Session) handleFrame(f Frame) error {
 			return errors.New("lc: malformed CHAFF frame")
 		}
 		// Authenticated cover traffic has no effect on streams or flow credit.
+		return nil
+	case FramePing:
+		// Only the relay answers liveness challenges, and only after the
+		// session has completed its mutually authenticated handshake and any
+		// admission policy. This is deliberately session-level, not a carrier
+		// reachability shortcut.
+		if s.roleClient || f.Flags != 0 || f.StreamID != 0 || len(f.Payload) != probeNonceSize {
+			return errors.New("lc: malformed or unexpected PING frame")
+		}
+		return s.conn.WriteFrame(FramePong, 0, f.Payload)
+	case FramePong:
+		if !s.roleClient || f.Flags != 0 || f.StreamID != 0 || len(f.Payload) != probeNonceSize {
+			return errors.New("lc: malformed or unexpected PONG frame")
+		}
+		select {
+		case s.pong <- append([]byte(nil), f.Payload...):
+		default:
+			// Only the owning probe consumes replies. Never let an unsolicited
+			// frame grow memory or block the authenticated record reader.
+		}
 		return nil
 	case FrameOpen:
 		if s.roleClient || s.hooks.onOpen == nil {

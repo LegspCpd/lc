@@ -1,6 +1,7 @@
 package lc
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/pem"
@@ -292,5 +293,53 @@ func TestProbeWaiterCancelsAndCloseInterruptsDial(t *testing.T) {
 	}
 	if _, err := client.ProbeHandshake(context.Background()); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("probe after Close error = %v, want net.ErrClosed", err)
+	}
+}
+
+func TestLivenessFramesValidateRoleShapeAndBuffer(t *testing.T) {
+	nonce := []byte("0123456789abcdef")
+	if len(nonce) != probeNonceSize {
+		t.Fatal("test nonce has wrong length")
+	}
+	server := &Session{}
+	client := &Session{roleClient: true, pong: make(chan []byte, 1)}
+	bad := []struct {
+		name   string
+		target *Session
+		frame  Frame
+	}{
+		{"client sends ping", client, Frame{Type: FramePing, Payload: nonce}},
+		{"ping has flags", server, Frame{Type: FramePing, Flags: 1, Payload: nonce}},
+		{"ping has stream id", server, Frame{Type: FramePing, StreamID: 1, Payload: nonce}},
+		{"ping is short", server, Frame{Type: FramePing, Payload: nonce[:len(nonce)-1]}},
+		{"ping is long", server, Frame{Type: FramePing, Payload: append(append([]byte{}, nonce...), 0)}},
+		{"server sends pong", server, Frame{Type: FramePong, Payload: nonce}},
+		{"pong has flags", client, Frame{Type: FramePong, Flags: 1, Payload: nonce}},
+		{"pong has stream id", client, Frame{Type: FramePong, StreamID: 1, Payload: nonce}},
+		{"pong is short", client, Frame{Type: FramePong, Payload: nonce[:len(nonce)-1]}},
+		{"pong is long", client, Frame{Type: FramePong, Payload: append(append([]byte{}, nonce...), 0)}},
+	}
+	for _, tc := range bad {
+		if err := tc.target.handleFrame(tc.frame); err == nil {
+			t.Errorf("%s was accepted", tc.name)
+		}
+	}
+	// A valid reply is copied out of the record layer and delivered once.
+	if err := client.handleFrame(Frame{Type: FramePong, Payload: nonce}); err != nil {
+		t.Fatalf("valid PONG rejected: %v", err)
+	}
+	nonce[0] ^= 0xff
+	if got := <-client.pong; !bytes.Equal(got, []byte("0123456789abcdef")) {
+		t.Fatalf("delivered PONG = %q", got)
+	}
+	// Unsolicited replies are bounded: they neither block the reader nor
+	// accumulate without a matching probe.
+	for i := 0; i < 3; i++ {
+		if err := client.handleFrame(Frame{Type: FramePong, Payload: nonce}); err != nil {
+			t.Fatalf("shape-valid unsolicited PONG rejected: %v", err)
+		}
+	}
+	if len(client.pong) != 1 {
+		t.Fatalf("buffered PONG count = %d, want 1", len(client.pong))
 	}
 }

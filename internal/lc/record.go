@@ -30,6 +30,11 @@ const (
 	// outgoing direction. Older peers reject this extension instead of
 	// silently ignoring it.
 	FrameChaff FrameType = 9
+	// FramePing and FramePong are the authenticated liveness extension used
+	// by ProbeHandshake. They are never interleaved with stream data: their
+	// stream id is zero and their payload is a fixed-size probe nonce.
+	FramePing FrameType = 10
+	FramePong FrameType = 11
 )
 
 const (
@@ -137,7 +142,7 @@ func paddedRecordSize(n int) int {
 }
 
 func validFrameType(t FrameType) bool {
-	return t >= FrameOpen && t <= FrameChaff
+	return t >= FrameOpen && t <= FramePong
 }
 
 // recordWritePool holds complete wire buffers. A frame is encrypted in place
