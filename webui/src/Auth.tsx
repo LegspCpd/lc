@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { Locale } from "./types";
 import type { MessageKey } from "./i18n";
-import { IconArrow, IconCheck, IconEye, IconEyeOff, IconLock, IconShield, LogoMark } from "./icons";
+import { IconArrow, IconCheck, IconEye, IconEyeOff, IconLock, IconShield, IconUsers, LogoMark } from "./icons";
 
 type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
@@ -11,7 +11,7 @@ interface Props {
   t: T;
   onToggleLocale: () => void;
   onSetup: (password: string) => Promise<void>;
-  onLogin: (password: string) => Promise<void>;
+  onLogin: (username: string, password: string) => Promise<void>;
 }
 
 export function LanguageButton({ locale, onClick }: { locale: Locale; onClick: () => void }) {
@@ -24,6 +24,7 @@ export function LanguageButton({ locale, onClick }: { locale: Locale; onClick: (
 }
 
 export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }: Props) {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [visible, setVisible] = useState(false);
@@ -40,7 +41,7 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
     }
     setBusy(true);
     try {
-      if (isSetup) await onSetup(password); else await onLogin(password);
+      if (isSetup) await onSetup(password); else await onLogin(username.trim(), password);
     } catch (err) {
       setError(t(isSetup ? "setupFailed" : "loginFailed"));
       void err;
@@ -81,10 +82,20 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
             <h2>{t(isSetup ? "setupTitle" : "loginTitle")}</h2>
             <p className="auth-desc">{t(isSetup ? "setupDesc" : "loginDesc")}</p>
             <form onSubmit={submit} noValidate>
+              {!isSetup && <>
+                <label htmlFor="operator-username">{t("username")}</label>
+                <div className="input-wrap">
+                  <IconUsers size={18} />
+                  <input id="operator-username" name="username" autoComplete="username" autoFocus
+                    type="text" value={username} onChange={(e) => setUsername(e.target.value)}
+                    placeholder={t("usernamePlaceholder")} maxLength={64} spellCheck={false} disabled={busy} />
+                </div>
+                <p className="input-hint">{t("usernameHint")}</p>
+              </>}
               <label htmlFor="admin-password">{t("password")}</label>
               <div className="input-wrap">
                 <IconLock size={18} />
-                <input id="admin-password" name="password" autoComplete={isSetup ? "new-password" : "current-password"} autoFocus
+                <input id="admin-password" name="password" autoComplete={isSetup ? "new-password" : "current-password"} autoFocus={isSetup}
                   type={visible ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)}
                   placeholder={t("passwordPlaceholder")} maxLength={128} disabled={busy} />
                 <button type="button" className="input-action" onClick={() => setVisible(v => !v)} aria-label={t(visible ? "hidePassword" : "showPassword")}>

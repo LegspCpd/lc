@@ -696,6 +696,169 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await page.getByRole("button", { name: "Unlock dashboard" }).click();
   await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
 
+  // Named operators have independent passwords and server-bound roles. The
+  // primary administrator still manages them through the same panel.
+  const primaryNav = page.getByRole("navigation", { name: "Primary" });
+  await primaryNav.getByRole("button", { name: "Operators", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Operators", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No named operators yet" })).toBeVisible();
+  const viewerPassword = "E2E-Viewer-Read-Only-2026!";
+  const adminPassword = "E2E-Named-Admin-2026!";
+  await page.getByRole("button", { name: "New operator", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Create an operator" })).toBeVisible();
+  await dialog.locator("#operator-name").fill("E2E Viewer");
+  await dialog.locator("#operator-password").fill("short");
+  await dialog.locator("#operator-confirm").fill("short");
+  await dialog.getByRole("button", { name: "Create operator", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Use a password between 10 and 128 characters.");
+  await dialog.locator("#operator-password").fill(viewerPassword);
+  await dialog.locator("#operator-confirm").fill(viewerPassword);
+  await dialog.locator("#operator-name").fill("root");
+  await dialog.getByRole("button", { name: "Create operator", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("That name is reserved for the built-in primary administrator.");
+  await dialog.locator("#operator-name").fill("E2E Viewer");
+  await dialog.getByRole("button", { name: "Create operator", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  let viewerRow = page.getByRole("row", { name: /E2E Viewer/ });
+  await expect(viewerRow.locator(".operator-role.viewer")).toHaveText("Viewer");
+  await expect(viewerRow.locator(".status-cell")).toContainText("Active");
+  await expect(page.locator(".operator-table")).not.toContainText(viewerPassword);
+
+  // Editing the display name revokes old credentials; the password stays.
+  await viewerRow.getByRole("button", { name: "Edit operator — E2E Viewer" }).click();
+  dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Edit operator" })).toBeVisible();
+  await dialog.locator("#operator-name").fill("E2E Reader");
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  let readerRow = page.getByRole("row", { name: /E2E Reader/ });
+  await expect(readerRow.locator(".operator-role.viewer")).toHaveText("Viewer");
+  await expect(page.getByRole("row", { name: /E2E Viewer/ })).toHaveCount(0);
+
+  // A named administrator is a full operator but cannot disable or delete
+  // the account carrying its own current session.
+  await page.getByRole("button", { name: "New operator", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.locator("#operator-name").fill("E2E Admin");
+  await dialog.locator("#operator-role").selectOption("admin");
+  await dialog.locator("#operator-password").fill(adminPassword);
+  await dialog.locator("#operator-confirm").fill(adminPassword);
+  await dialog.getByRole("button", { name: "Create operator", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const namedAdminRow = page.getByRole("row", { name: /E2E Admin/ });
+  await expect(namedAdminRow.locator(".operator-role.admin")).toHaveText("Administrator");
+  await expect(page.locator(".operator-table")).not.toContainText(adminPassword);
+  await namedAdminRow.getByRole("switch").click();
+  await expect(namedAdminRow.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  await expect(namedAdminRow.locator(".status-cell")).toContainText("Disabled");
+  await namedAdminRow.getByRole("switch").click();
+  await expect(namedAdminRow.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+  await primaryNav.getByRole("button", { name: "Operators", exact: true }).click();
+  readerRow = page.getByRole("row", { name: /E2E Reader/ });
+  await expect(readerRow.locator(".operator-role.viewer")).toHaveText("Viewer");
+  await expect(page.getByRole("row", { name: /E2E Admin/ }).locator(".operator-role.admin")).toHaveText("Administrator");
+
+  // A renamed account's old login no longer exists. Login is case-insensitive
+  // but displays the server's canonical name.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+  await page.locator("#operator-username").fill("E2E Viewer");
+  await page.locator("#admin-password").fill(viewerPassword);
+  await page.getByRole("button", { name: "Unlock dashboard" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Unable to sign in right now.");
+  await page.locator("#operator-username").fill("e2e reader");
+  await page.locator("#admin-password").fill(viewerPassword);
+  await page.getByRole("button", { name: "Unlock dashboard" }).click();
+  await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+  await expect(page.locator(".admin-chip strong")).toHaveText("Read-only operator");
+  await expect(page.locator(".admin-chip small")).toHaveText("E2E Reader");
+  await expect(page.locator(".viewer-scope strong")).toHaveText("Read-only access");
+  await expect(page.locator(".endpoint-card")).toHaveCount(0);
+  await expect(page.locator("form.transport-form")).toHaveCount(0);
+  await expect(page.locator(".notifications-card")).toHaveCount(0);
+  await expect(page.locator(".quick-card")).toHaveCount(0);
+  await expect(primaryNav.getByRole("button", { name: "Operators", exact: true })).toHaveCount(0);
+  await primaryNav.getByRole("button", { name: "Clients", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
+  const readOnlyLaptop = page.getByRole("row", { name: /E2E laptop/ });
+  await expect(readOnlyLaptop).toBeVisible();
+  await expect(readOnlyLaptop.locator(".read-only-label")).toHaveText("Read only");
+  await expect(readOnlyLaptop.getByRole("switch")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New client", exact: true })).toHaveCount(0);
+
+  // Hiding controls is not the security boundary: a viewer's live session is
+  // allowed to read monitoring data but gets 403 for every sensitive action.
+  const viewerAccess = await page.evaluate(async () => {
+    const call = async (path, method = "GET", payload) => {
+      const response = await fetch(path, {
+        method, credentials: "same-origin", cache: "no-store",
+        headers: { "X-LC-Request": "dashboard", ...(payload === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
+      });
+      return { status: response.status, text: await response.text() };
+    };
+    const overview = await call("/api/overview");
+    const clients = await call("/api/clients");
+    return {
+      overview: JSON.parse(overview.text), clients: JSON.parse(clients.text),
+      statuses: {
+        overview: overview.status, clients: clients.status,
+        notifications: (await call("/api/notifications")).status,
+        operators: (await call("/api/operators")).status,
+        bundle: (await call("/api/clients/not-issued/bundle")).status,
+        transport: (await call("/api/transport", "PUT", { transport: { mode: "grpc" } })).status,
+        createClient: (await call("/api/clients", "POST", { name: "Viewer must not issue this" })).status,
+        createOperator: (await call("/api/operators", "POST", { name: "Viewer must not create this", role: "viewer", password: "Viewer-forbidden-2026!" })).status
+      }
+    };
+  });
+  expect(viewerAccess.statuses).toEqual({
+    overview: 200, clients: 200, notifications: 403, operators: 403, bundle: 403,
+    transport: 403, createClient: 403, createOperator: 403
+  });
+  for (const field of ["host", "listen", "stream_path", "server_public_key", "certificate_fingerprint"]) {
+    expect(viewerAccess.overview[field], `viewer overview.${field}`).toBe("");
+  }
+  expect(viewerAccess.overview.transport.mode).toBe("grpc");
+  for (const field of ["path", "fingerprint", "lc_quic_packet_password"]) {
+    expect(viewerAccess.overview.transport[field] ?? "", `viewer transport.${field}`).toBe("");
+  }
+  expect(viewerAccess.overview.product).toBe("lc");
+  expect(viewerAccess.clients.clients).toHaveLength(1);
+  expect(viewerAccess.clients.clients[0].name).toBe("E2E laptop");
+  await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
+
+  // A named administrator gets admin navigation and forms, with self-delete
+  // and self-disable disabled in the UI as well.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+  await page.locator("#operator-username").fill("e2e admin");
+  await page.locator("#admin-password").fill(adminPassword);
+  await page.getByRole("button", { name: "Unlock dashboard" }).click();
+  await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+  await expect(page.locator(".admin-chip strong")).toHaveText("Administrator");
+  await expect(page.locator(".admin-chip small")).toHaveText("E2E Admin");
+  await expect(page.locator(".endpoint-card")).toBeVisible();
+  await expect(page.locator("form.transport-form")).toBeVisible();
+  await primaryNav.getByRole("button", { name: "Operators", exact: true }).click();
+  const selfRow = page.getByRole("row", { name: /E2E Admin/ });
+  await expect(selfRow.getByRole("switch")).toBeDisabled();
+  await expect(selfRow.getByRole("button", { name: "Delete operator — E2E Admin" })).toBeDisabled();
+  await expect(selfRow.getByRole("button", { name: "Edit operator — E2E Admin" })).toBeEnabled();
+  await expect(page.getByRole("row", { name: /E2E Reader/ })).toBeVisible();
+
+  // Signing out a named administrator does not affect the primary account.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+  await page.locator("#operator-username").fill("");
+  await page.locator("#admin-password").fill(password);
+  await page.getByRole("button", { name: "Unlock dashboard" }).click();
+  await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+  await expect(page.locator(".admin-chip small")).toHaveText("root@lc-relay");
+
   expect(jsErrors, `uncaught browser errors: ${jsErrors.join(" | ")}`).toEqual([]);
   expect(serverErrors, `unexpected 5xx responses: ${serverErrors.join(" | ")}`).toEqual([]);
 });

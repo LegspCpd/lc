@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import type { Locale, Operator, OperatorCreate, OperatorRole, OperatorUpdate } from "./types";
+import type { T } from "./Dashboard";
+import { ApiError, api } from "./api";
+import { formatDate, shortId } from "./format";
+import { IconCheck, IconEye, IconKey, IconPlus, IconRefresh, IconShield, IconTrash, IconTune, IconUsers, IconX } from "./icons";
+
+interface Props {
+  locale: Locale;
+  t: T;
+  principalName: string;
+  onUnauthorized: () => void;
+}
+
+type DialogState =
+  | { kind: "create" }
+  | { kind: "edit"; operator: Operator }
+  | { kind: "delete"; operator: Operator }
+  | null;
+
+function sameName(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+function savedOperatorError(err: unknown, t: T, creation: boolean, onUnauthorized: () => void): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401 || err.status === 403) { onUnauthorized(); return ""; }
+    if (err.status === 409) return t("operatorsNameTaken");
+    if (err.status === 400) {
+      const detail = err.message.toLowerCase();
+      if (detail.includes("password")) return t("operatorsPasswordRule");
+      if (detail.includes("reserved")) return t("operatorsNameReserved");
+      return t("operatorsInvalidName");
+    }
+  }
+  return t(creation ? "operatorsCreateFailed" : "operatorsUpdateFailed");
+}
+
+export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Props) {
+  const [operators, setOperators] = useState<Operator[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [spinning, setSpinning] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>(null);
+
+  const load = useCallback(async (manual = false) => {
+    if (manual) setSpinning(true);
+    try {
+      const next = await api.operators();
+      setOperators(next);
+      setLoadError("");
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) { onUnauthorized(); return; }
+      if (!manual) setLoadError(err instanceof TypeError ? t("networkError") : t("errorGeneric"));
+    } finally {
+      if (manual) setSpinning(false);
+    }
+  }, [onUnauthorized, t]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  function report(err: unknown, fallback: string) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) { onUnauthorized(); return; }
+    setActionError(fallback);
+  }
+
+  async function toggle(op: Operator) {
+    if (busyId !== null || sameName(op.name, principalName)) return;
+    setBusyId(op.id); setActionError("");
+    try {
+      const updated = await api.updateOperator(op.id, { enabled: !op.enabled });
+      setOperators(prev => prev ? prev.map(item => item.id === updated.id ? updated : item) : prev);
+    } catch (err) { report(err, t("operatorsUpdateFailed")); }
+    finally { setBusyId(null); }
+  }
+
+  async function confirmDelete(op: Operator) {
+    if (busyId !== null || sameName(op.name, principalName)) return;
+    setBusyId(op.id); setActionError("");
+    try {
+      await api.deleteOperator(op.id);
+      setOperators(prev => prev ? prev.filter(item => item.id !== op.id) : prev);
+      setDialog(null);
+    } catch (err) { setDialog(null); report(err, t("operatorsDeleteFailed")); }
+    finally { setBusyId(null); }
+  }
+
+  function onSaved(updated: Operator, self: boolean) {
+    setDialog(null);
+    if (self) { onUnauthorized(); return; }
+    setOperators(prev => prev ? prev.some(item => item.id === updated.id)
+      ? prev.map(item => item.id === updated.id ? updated : item)
+      : [updated, ...prev] : [updated]);
+  }
+
+  return (
+    <div className="page-enter">
+      <section className="page-head">
+        <div>
+          <div className="eyebrow"><span className="pulse-dot" />{t("operatorsEyebrow")}</div>
+          <h1>{t("operatorsTitle")}</h1>
+          <p>{t("operatorsDesc")}</p>
+        </div>
+        <div className="head-actions">
+          <button type="button" className="btn ghost icon-only" onClick={() => void load(true)} aria-label={t("refresh")} title={t("refresh")}><IconRefresh size={18} className={spinning ? "spin" : ""} /></button>
+          <button type="button" className="btn primary" onClick={() => { setActionError(""); setDialog({ kind: "create" }); }}><IconPlus size={17} />{t("operatorsNew")}</button>
+        </div>
+      </section>
+      <div className="operator-role-guide">
+        <div><span className="operator-role admin"><IconShield size={13} />{t("operatorsRoleAdmin")}</span><p>{t("operatorsAdminHint")}</p></div>
+        <div><span className="operator-role viewer"><IconEye size={13} />{t("operatorsRoleViewer")}</span><p>{t("operatorsViewerHint")}</p></div>
+      </div>
+      {actionError && <div className="inline-error" role="alert">{actionError}<button type="button" onClick={() => setActionError("")} aria-label={t("cancel")}><IconX size={15} /></button></div>}
+      {loadError && <div className="inline-error" role="alert">{loadError}</div>}
+      {!operators && !loadError && <div className="client-skeleton">{[0, 1].map(i => <div key={i} className="skeleton-row"><span /><span /><span /></div>)}</div>}
+      {operators && operators.length === 0 && (
+        <div className="empty-state compact"><div className="empty-art"><IconUsers size={34} /></div><h3>{t("operatorsEmptyTitle")}</h3><p>{t("operatorsEmptyDesc")}</p></div>
+      )}
+      {operators && operators.length > 0 && (
+        <div className="table-card">
+          <table className="client-table operator-table">
+            <thead><tr><th>{t("operatorsColIdentity")}</th><th>{t("operatorsColRole")}</th><th>{t("operatorsColStatus")}</th><th>{t("operatorsColCreated")}</th><th className="align-right">{t("colActions")}</th></tr></thead>
+            <tbody>
+              {operators.map(op => {
+                const self = sameName(op.name, principalName);
+                const rowBusy = busyId === op.id;
+                return (
+                  <tr key={op.id} data-operator={op.name} className={op.enabled ? "" : "row-paused"}>
+                    <td data-label={t("operatorsColIdentity")}>
+                      <div className="identity-cell"><div className={op.enabled ? "client-avatar" : "client-avatar paused"}>{op.name.trim().slice(0, 1).toUpperCase() || "?"}</div><div className="identity-text"><strong>{op.name}</strong><span title={op.id}>{shortId(op.id)}</span></div></div>
+                    </td>
+                    <td data-label={t("operatorsColRole")}>
+                      <span className={`operator-role ${op.role}`}>{op.role === "admin" ? <IconShield size={13} /> : <IconEye size={13} />}{t(op.role === "admin" ? "operatorsRoleAdmin" : "operatorsRoleViewer")}</span>
+                    </td>
+                    <td data-label={t("operatorsColStatus")}>
+                      <div className="status-cell"><span className={`status-dot ${op.enabled ? "online" : "paused"}`} /><span>{t(op.enabled ? "operatorsEnabled" : "operatorsDisabled")}</span>{self && <span className="limit-badge unlimited">{t("operatorsYou")}</span>}</div>
+                    </td>
+                    <td data-label={t("operatorsColCreated")}><span className="date-cell">{formatDate(op.created_at, locale)}</span></td>
+                    <td data-label={t("colActions")}>
+                      <div className="row-actions">
+                        <button type="button" role="switch" aria-checked={op.enabled} aria-label={t(op.enabled ? "operatorsDisableAria" : "operatorsEnableAria", { name: op.name })} title={self ? t("operatorsSelfToggle") : t(op.enabled ? "operatorsDisableAria" : "operatorsEnableAria", { name: op.name })} className={op.enabled ? "switch on" : "switch"} onClick={() => void toggle(op)} disabled={busyId !== null || self}><span /></button>
+                        <button type="button" className="icon-btn" title={t("operatorsEdit")} aria-label={`${t("operatorsEdit")} — ${op.name}`} onClick={() => { setActionError(""); setDialog({ kind: "edit", operator: op }); }} disabled={busyId !== null}><IconTune size={17} /></button>
+                        <button type="button" className="icon-btn danger" title={self ? t("operatorsSelfDelete") : t("operatorsDelete")} aria-label={`${t("operatorsDelete")} — ${op.name}`} onClick={() => { setActionError(""); setDialog({ kind: "delete", operator: op }); }} disabled={busyId !== null || self}><IconTrash size={17} /></button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {dialog?.kind === "create" && <OperatorEditor t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, false)} />}
+      {dialog?.kind === "edit" && <OperatorEditor operator={dialog.operator} self={sameName(dialog.operator.name, principalName)} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, sameName(dialog.operator.name, principalName))} />}
+      {dialog?.kind === "delete" && <OperatorDeleteDialog operator={dialog.operator} busy={busyId === dialog.operator.id} t={t} onClose={() => { if (busyId === null) setDialog(null); }} onConfirm={() => void confirmDelete(dialog.operator)} />}
+    </div>
+  );
+}
+
+function OperatorModal({ children, onClose, labelledBy, locked }: { children: ReactNode; onClose: () => void; labelledBy: string; locked: boolean }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !locked) onClose(); };
+    document.addEventListener("keydown", onKey);
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = before; };
+  }, [locked, onClose]);
+  return (
+    <div className="modal-layer" onMouseDown={e => { if (e.target === e.currentTarget && !locked) onClose(); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={labelledBy}>{children}</div>
+    </div>
+  );
+}
+
+function OperatorEditor({ operator, self, t, onClose, onSaved, onUnauthorized }: {
+  operator?: Operator; self?: boolean; t: T; onClose: () => void; onSaved: (updated: Operator) => void; onUnauthorized: () => void;
+}) {
+  const editing = operator !== undefined;
+  const [name, setName] = useState(operator?.name ?? "");
+  const [role, setRole] = useState<OperatorRole>(operator?.role ?? "viewer");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const titleId = "operator-editor-title";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const clean = name.trim();
+    if (!clean) { setError(t("operatorsNameRequired")); return; }
+    if (!editing) {
+      const length = [...password].length;
+      if (length < 10 || length > 128) { setError(t("operatorsPasswordRule")); return; }
+      if (password !== confirm) { setError(t("operatorsPasswordMismatch")); return; }
+    } else if (password !== "" && password !== confirm) {
+      setError(t("operatorsPasswordMismatch")); return;
+    }
+    setBusy(true); setError("");
+    try {
+      let updated: Operator;
+      if (editing) {
+        const patch: OperatorUpdate = {};
+        if (clean !== operator.name) patch.name = clean;
+        if (role !== operator.role) patch.role = role;
+        if (password !== "") patch.password = password;
+        if (Object.keys(patch).length === 0) { onClose(); return; }
+        updated = await api.updateOperator(operator.id, patch);
+      } else {
+        const input: OperatorCreate = { name: clean, role, password };
+        updated = await api.createOperator(input);
+      }
+      onSaved(updated);
+    } catch (err) {
+      setError(savedOperatorError(err, t, !editing, onUnauthorized));
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <OperatorModal onClose={onClose} labelledBy={titleId} locked={busy}>
+      <form onSubmit={submit} noValidate>
+        <div className="modal-head"><div className="modal-icon">{editing ? <IconTune size={21} /> : <IconKey size={21} />}</div><div><h2 id={titleId}>{t(editing ? "operatorsEditTitle" : "operatorsCreateTitle")}</h2><p>{t(editing ? "operatorsEditDesc" : "operatorsCreateDesc")}</p></div></div>
+        <div className="access-field">
+          <label htmlFor="operator-name" className="field-label">{t("operatorsNameLabel")}</label>
+          <input id="operator-name" className="text-input" autoFocus autoComplete="off" spellCheck={false} value={name} onChange={e => { setName(e.target.value); setError(""); }} placeholder={t("operatorsNamePlaceholder")} maxLength={64} disabled={busy} />
+          <p className="field-hint">{t("operatorsNameHint")}</p>
+        </div>
+        <div className="access-field">
+          <label htmlFor="operator-role" className="field-label">{t("operatorsRoleLabel")}</label>
+          <select id="operator-role" className="text-input operator-select" value={role} onChange={e => { setRole(e.target.value as OperatorRole); setError(""); }} disabled={busy}>
+            <option value="viewer">{t("operatorsRoleViewerOption")}</option>
+            <option value="admin">{t("operatorsRoleAdminOption")}</option>
+          </select>
+          <p className="field-hint">{t(role === "admin" ? "operatorsAdminHint" : "operatorsViewerHint")}</p>
+        </div>
+        <div className="access-field">
+          <label htmlFor="operator-password" className="field-label">{t(editing ? "operatorsNewPasswordLabel" : "operatorsPasswordLabel")}</label>
+          <input id="operator-password" className="text-input" type="password" autoComplete="new-password" spellCheck={false} value={password} onChange={e => { setPassword(e.target.value); setError(""); }} placeholder={t(editing ? "operatorsPasswordKeep" : "operatorsPasswordPlaceholder")} maxLength={128} disabled={busy} />
+          <p className="field-hint">{t(editing ? "operatorsPasswordEditHint" : "operatorsPasswordHint")}</p>
+        </div>
+        <div className="access-field">
+          <label htmlFor="operator-confirm" className="field-label">{t("operatorsConfirmLabel")}</label>
+          <input id="operator-confirm" className="text-input" type="password" autoComplete="new-password" spellCheck={false} value={confirm} onChange={e => { setConfirm(e.target.value); setError(""); }} placeholder={t("operatorsConfirmPlaceholder")} maxLength={128} disabled={busy} />
+        </div>
+        <div className="access-note">{t("operatorsRevokeNote")}</div>
+        {self && <div className="access-note operator-self-note">{t("operatorsEditingSelf")}</div>}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{t("cancel")}</button>
+          <button type="submit" className="btn primary" disabled={busy}>{busy ? <span className="spinner small dark" /> : editing ? <IconCheck size={16} /> : <IconPlus size={16} />}{t(busy ? (editing ? "operatorsSaving" : "operatorsCreating") : editing ? "operatorsSave" : "operatorsCreateSubmit")}</button>
+        </div>
+      </form>
+    </OperatorModal>
+  );
+}
+
+function OperatorDeleteDialog({ operator, busy, t, onClose, onConfirm }: { operator: Operator; busy: boolean; t: T; onClose: () => void; onConfirm: () => void }) {
+  const titleId = "operator-delete-title";
+  return (
+    <OperatorModal onClose={onClose} labelledBy={titleId} locked={busy}>
+      <div className="modal-head"><div className="modal-icon danger"><IconTrash size={21} /></div><div><h2 id={titleId}>{t("operatorsDeleteTitle")}</h2><p>{t("operatorsDeleteDesc", { name: operator.name })}</p></div></div>
+      <div className="access-note">{t("operatorsDeleteNote")}</div>
+      <div className="modal-actions">
+        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{t("cancel")}</button>
+        <button type="button" className="btn danger-btn" onClick={onConfirm} disabled={busy}>{busy ? <span className="spinner small dark" /> : <IconTrash size={16} />}{t(busy ? "operatorsDeleting" : "operatorsDeleteSubmit")}</button>
+      </div>
+    </OperatorModal>
+  );
+}

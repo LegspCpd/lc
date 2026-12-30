@@ -509,6 +509,29 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .notes-card ul { margin: 15px 0 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 11px; }
 .notes-card li::marker { color: #5fbca5; }
 
+/* Named operators and read-only access. Viewer surfaces never mount the
+   credential-bearing transport panels or mutation controls. */
+.viewer-scope { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; padding: 15px 17px; border: 1px solid rgba(119, 201, 255, .19); border-radius: 15px; background: linear-gradient(120deg, rgba(119, 201, 255, .075), rgba(114, 239, 194, .035)); color: #9ed8ff; }
+.viewer-scope > svg { flex: none; margin-top: 2px; }
+.viewer-scope strong { display: block; color: #d4ecf8; font-size: 13px; font-weight: 620; margin-bottom: 4px; }
+.viewer-scope p { margin: 0; color: #8eaab8; font-size: 11.5px; line-height: 1.65; max-width: 760px; }
+.overview-grid.viewer { grid-template-columns: minmax(0, 1fr); }
+.overview-grid.viewer .overview-rail { display: block; }
+.overview-grid.viewer .fabric-card { max-width: 640px; }
+.read-only-label { color: #6f8c9b; font-size: 10px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
+.operator-role-guide { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 20px; }
+.operator-role-guide > div { padding: 16px 17px; border: 1px solid rgba(138, 170, 185, .12); border-radius: 15px; background: rgba(13, 23, 34, .54); }
+.operator-role-guide p { margin: 9px 0 0; color: #849ca8; font-size: 11.5px; line-height: 1.65; }
+.operator-role { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid transparent; border-radius: 7px; font-size: 10px; font-weight: 660; line-height: 1.4; white-space: nowrap; }
+.operator-role.admin { color: #96ebd2; background: rgba(114, 239, 194, .075); border-color: rgba(114, 239, 194, .2); }
+.operator-role.viewer { color: #9bcfe9; background: rgba(119, 201, 255, .07); border-color: rgba(119, 201, 255, .19); }
+.operator-table .identity-text strong { max-width: 280px; }
+.operator-table td:last-child { width: 148px; white-space: nowrap; }
+.operator-select { appearance: auto; cursor: pointer; }
+.operator-select option { color: #edf5f1; background: #101b28; }
+.operator-self-note { margin-top: 10px; border-color: rgba(255, 196, 107, .18); background: rgba(255, 196, 107, .055); color: #d9c293; }
+.operator-delete-note { margin-top: 13px; }
+
 @media (max-width: 1180px) {
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overview-grid { grid-template-columns: 1fr; }
@@ -561,6 +584,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .metric-value { font-size: 24px; margin-top: 13px; }
   .metric-foot { font-size: 9.5px; }
   .overview-rail { grid-template-columns: 1fr; }
+  .operator-role-guide { grid-template-columns: 1fr; gap: 10px; }
+  .viewer-scope { padding: 13px 14px; }
   .endpoint-card { padding: 19px 16px 15px; }
   .transport-card { padding: 19px 16px 17px; }
   .transport-head { flex-wrap: wrap; }

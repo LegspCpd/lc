@@ -3,13 +3,12 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { api } from "./api";
 import { translate, type MessageKey } from "./i18n";
-import type { Locale } from "./types";
+import type { Locale, Principal } from "./types";
 import { AuthScreen, LanguageButton } from "./Auth";
 import { Dashboard, type T } from "./Dashboard";
 import { IconRefresh, LogoMark } from "./icons";
 
 type Mode = "loading" | "offline" | "setup" | "login" | "ready";
-
 function initialLocale(): Locale {
   try {
     const saved = window.localStorage.getItem("lc.relay.locale");
@@ -21,6 +20,7 @@ function initialLocale(): Locale {
 function Root() {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [mode, setMode] = useState<Mode>("loading");
+  const [principal, setPrincipal] = useState<Principal | null>(null);
   const t: T = useCallback((key: MessageKey, vars?: Record<string, string | number>) => translate(locale, key, vars), [locale]);
 
   useEffect(() => {
@@ -33,6 +33,9 @@ function Root() {
     if (showLoading) setMode("loading");
     try {
       const status = await api.authStatus();
+      setPrincipal(status.authenticated
+        ? { role: status.role === "admin" ? "admin" : "viewer", name: status.name || "Administrator" }
+        : null);
       setMode(status.authenticated ? "ready" : status.initialized ? "login" : "setup");
     } catch {
       setMode("offline");
@@ -42,9 +45,17 @@ function Root() {
   useEffect(() => { void detect(); }, [detect]);
 
   const toggleLocale = useCallback(() => setLocale(current => current === "zh" ? "en" : "zh"), []);
-  const onSetup = useCallback(async (password: string) => { await api.setup(password); setMode("ready"); }, []);
-  const onLogin = useCallback(async (password: string) => { await api.login(password); setMode("ready"); }, []);
-  const onLogout = useCallback(() => { setMode("login"); void api.logout().catch(() => undefined); }, []);
+  const onSetup = useCallback(async (password: string) => {
+    await api.setup(password);
+    setPrincipal({ role: "admin", name: "Primary administrator" });
+    setMode("ready");
+  }, []);
+  const onLogin = useCallback(async (username: string, password: string) => {
+    const session = await api.login(username, password);
+    setPrincipal({ role: session.role === "admin" ? "admin" : "viewer", name: session.name || username || "Administrator" });
+    setMode("ready");
+  }, []);
+  const onLogout = useCallback(() => { setPrincipal(null); setMode("login"); void api.logout().catch(() => undefined); }, []);
 
   if (mode === "loading" || mode === "offline") {
     return (
@@ -62,7 +73,7 @@ function Root() {
   if (mode === "setup" || mode === "login") {
     return <AuthScreen mode={mode} locale={locale} t={t} onToggleLocale={toggleLocale} onSetup={onSetup} onLogin={onLogin} />;
   }
-  return <Dashboard locale={locale} t={t} onToggleLocale={toggleLocale} onLogout={onLogout} />;
+  return <Dashboard locale={locale} t={t} principal={principal ?? { role: "admin", name: "Administrator" }} onToggleLocale={toggleLocale} onLogout={onLogout} />;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><Root /></StrictMode>);

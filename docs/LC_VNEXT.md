@@ -42,6 +42,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 持久化有效载荷配额 | 已实现为软预算（`v2.12.0`） | 每客户端可选 `traffic_quota_bytes`，只累计已准入会话成功转发的上下行 SOCKS 有效载荷；耗尽撤销旧会话并拒绝新会话，在线或排空时不能离线重置。检查点落盘、崩溃可能遗漏尾数、并发在途块可软超限，不是硬封顶、账单或带宽限制，详见 [DASHBOARD.md](DASHBOARD.md#有效载荷配额v2120)。 |
 | 每身份有效载荷聚合限速 | 实验性可选（`v2.14.0`，`0205ab6` 托管验证） | 可选 `traffic_rate_bytes_per_sec`，默认不限；令牌桶对已准入会话的 SOCKS TCP/UDP 有效载荷上下行共享整形，支持流切片等待、整数据报信用、撤销取消和热更新。是本地发送背压和软整形，保留突发、调度延迟和超大 UDP 单包超额，不改变线协议/bundle，不是物理链路硬限速、按内容分类或账单，详见 [DASHBOARD.md](DASHBOARD.md#有效载荷聚合限速实验性) 与 [v2.14.0 发布说明](RELEASE_v2.14.0.md)。 |
 | 可选远程 HTTPS 管理面板 | 实验性基础入口（`v2.19.0`）；可选客户端 mTLS（`v2.20.0`） | `-panel-tls-listen` / `LC_PANEL_TLS_LISTEN` 默认关闭；显式设置后同进程新增 TLS 1.3 HTTPS listener，复用同一管理应用与 API。证书默认复用中继，亦可由 `LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY` 成对指定独立 PEM；TLS 响应 HSTS，HTTPS 会话 Cookie `Secure`。`v2.20.0` 可另设 `-panel-tls-client-ca` / `LC_PANEL_TLS_CLIENT_CA`，仅该 HTTPS listener 要求可信客户端证书；明文回环入口仍运行、LC-1 中继与客户端 bundle 不变。无自动签发/续期/轮换、CRL/OCSP、热重载、跳转、管理员身份映射/RBAC 或防火墙自动化；配置与边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。 |
+| 命名运维账户与面板 RBAC | 已实现（`v2.24.0`） | 内置主管理员保留，新增持久化命名 `admin`/`viewer`、独立 Argon2id 凭据与服务端会话角色绑定；viewer 只读且概览脱敏，账户变更撤销该账户全部会话。不是 OIDC/MFA/审计日志、细粒度授权或 mTLS 身份映射，不改客户端或 LC-1 线协议；详见 [RBAC.md](RBAC.md)。 |
 | lc 自有 QUIC 包信封 | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选 `salamander` 名称的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，预共享密钥随受保护配置与 bundle 下发。不是原生 Salamander 或 Hysteria 的互操作实现，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
@@ -95,7 +96,9 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
    探测或带宽补偿。`v2.19.0` 新增的直接 HTTPS 管理入口是基础实现，不等于
    完整远程访问网关；`v2.20.0` 的 mTLS 只在显式配置的 HTTPS listener 上
    增加客户端证书验证，不等同于身份映射、RBAC、自动撤销或证书生命周期。
-   多管理员/RBAC、在线/第三方订阅、多路径调度与端口跳跃仍未实现。不能把
+   在线/第三方订阅、多路径调度与端口跳跃仍未实现；`v2.24.0` 的命名管理账户
+   与两档面板 RBAC 已交付，但不等于 OIDC/外部目录、细粒度多租户授权、MFA、
+   不可变审计或持久化会话。不能把
    会话上限、字节配额、软整形或基础 TLS/mTLS 入口宣传为精确账单、硬限速、
    生产级控制面或 Brutal 带宽补偿。
 5. **优先级 5**：后量子完整路径、ECH、CDN 友好模式、XHTTP 风格分离；
@@ -131,8 +134,8 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
   6/6 全部成功。标签浏览器默认档 `3 passed (30.0s)`、rootless 档
   `3 passed (26.4s)`，均包含 OpenSSL 临时 PKI 下的持证成功/无证拒绝及真实
   Chromium 出示客户端证书后的首次设置与刷新；默认端口仍明文可达，中继 TLS
-  配置不受影响。这不是对自动登录、管理员身份映射/RBAC、CRL/OCSP、热重载或
-  公网 CA 的验证。发布的 36 个公开资产、两档公开下载安装冒烟与摘要校验见
+  配置不受影响。mTLS 增量本身不提供自动登录、管理员身份映射/RBAC、CRL/OCSP、
+  热重载或公网 CA 的验证。发布的 36 个公开资产、两档公开下载安装冒烟与摘要校验见
   [v2.20.0 发布说明](RELEASE_v2.20.0.md)。
 - `v2.19.1` 是取消错误分类的维护补丁。归档证据提交 `87b47ba` 的 `main`
   流水线在既有探针测试中发现 `ws-utls` 过期 socket 返回普通 timeout 而非

@@ -121,4 +121,41 @@ export interface NotificationUpdate {
   clear_url?: true;
 }
 
+/** Server-side roles. The cookie is opaque; the server binds every session to its role. */
+export type OperatorRole = "admin" | "viewer";
+
+/** Authenticated control-plane identity. A viewer never receives admin UI. */
+export interface Principal {
+  role: OperatorRole;
+  name: string;
+}
+
+export interface AuthStatus {
+  initialized: boolean;
+  authenticated: boolean;
+  role?: OperatorRole;
+  name?: string;
+}
+
+export interface Operator {
+  id: string;
+  name: string;
+  role: OperatorRole;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface OperatorCreate {
+  name: string;
+  role: OperatorRole;
+  password: string;
+}
+
+export interface OperatorUpdate {
+  name?: string;
+  role?: OperatorRole;
+  password?: string;
+  enabled?: boolean;
+}
+
 export type Locale = "en" | "zh";

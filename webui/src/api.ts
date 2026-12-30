@@ -1,3 +1,5 @@
+import type { AuthStatus, Operator, OperatorCreate, OperatorUpdate } from "./types";
+
 const MARKER = "dashboard";
 
 export class ApiError extends Error {
@@ -34,12 +36,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  authStatus: () => request<{ initialized: boolean; authenticated: boolean }>("/api/auth/status"),
-  setup: (password: string) => request<{ initialized: boolean; authenticated: boolean }>("/api/setup", {
+  authStatus: () => request<AuthStatus>("/api/auth/status"),
+  setup: (password: string) => request<AuthStatus>("/api/setup", {
     method: "POST", body: JSON.stringify({ password })
   }),
-  login: (password: string) => request<{ authenticated: boolean }>("/api/auth/login", {
-    method: "POST", body: JSON.stringify({ password })
+  // An empty username selects the built-in primary administrator login.
+  login: (username: string, password: string) => request<AuthStatus>("/api/auth/login", {
+    method: "POST", body: JSON.stringify(username ? { username, password } : { password })
   }),
   logout: () => request<void>("/api/auth/logout", { method: "POST", body: "{}" }),
   overview: () => request<import("./types").Overview>("/api/overview"),
@@ -71,6 +74,16 @@ export const api = {
   rotateClient: (id: string) => request<import("./types").CreatedClient>(`/api/clients/${encodeURIComponent(id)}/rotate`, {
     method: "POST", body: "{}"
   }),
+  operators: async () => (await request<{ operators: Operator[] }>("/api/operators")).operators,
+  createOperator: async (input: OperatorCreate) =>
+    (await request<{ operator: Operator }>("/api/operators", {
+      method: "POST", body: JSON.stringify(input)
+    })).operator,
+  updateOperator: async (id: string, patch: OperatorUpdate) =>
+    (await request<{ operator: Operator }>(`/api/operators/${encodeURIComponent(id)}`, {
+      method: "PATCH", body: JSON.stringify(patch)
+    })).operator,
+  deleteOperator: (id: string) => request<void>(`/api/operators/${encodeURIComponent(id)}`, { method: "DELETE" }),
   bundle: async (id: string): Promise<Blob> => {
     const response = await fetch(`/api/clients/${encodeURIComponent(id)}/bundle`, {
       headers: { "X-LC-Request": MARKER }, credentials: "same-origin", cache: "no-store"

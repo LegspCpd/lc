@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/LegspCpd/lc/internal/lc"
+	"golang.org/x/crypto/argon2"
 )
 
 const maxJSONBody = 64 << 10
@@ -46,7 +47,25 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 
 func (a *App) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := a.sessionFromRequest(r); !ok {
+		_, principal, ok := a.sessionFromRequest(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		if principal.Role != operatorRoleAdmin {
+			writeError(w, http.StatusForbidden, "administrator role required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// view allows any authenticated operator to read the explicitly selected
+// non-secret monitoring endpoints. Credentials, bundles, webhook settings and
+// every mutation stay behind auth (the administrator role).
+func (a *App) view(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := a.sessionFromRequest(r); !ok {
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
@@ -71,15 +90,33 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
-	_, authenticated := a.sessionFromRequest(r)
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"initialized":   a.store.snapshot().Initialized,
-		"authenticated": authenticated,
+	_, principal, authenticated := a.sessionFromRequest(r)
+	role, name := "", ""
+	if authenticated {
+		role, name = principal.Role, principal.Name
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Initialized   bool   `json:"initialized"`
+		Authenticated bool   `json:"authenticated"`
+		Role          string `json:"role,omitempty"`
+		Name          string `json:"name,omitempty"`
+	}{
+		Initialized:   a.store.snapshot().Initialized,
+		Authenticated: authenticated,
+		Role:          role,
+		Name:          name,
 	})
 }
 
 type passwordRequest struct {
+	Username string `json:"username,omitempty"`
 	Password string `json:"password"`
+}
+
+type loginResponse struct {
+	Authenticated bool   `json:"authenticated"`
+	Role          string `json:"role,omitempty"`
+	Name          string `json:"name,omitempty"`
 }
 
 func validPassword(password string) bool {
@@ -139,6 +176,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.Username != "" {
+		a.handleOperatorLogin(w, r, req)
+		return
+	}
 	var valid bool
 	if len(req.Password) <= 512 {
 		switch scheme {
@@ -169,7 +210,42 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookie(w, r, token)
-	writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
+	writeJSON(w, http.StatusOK, loginResponse{Authenticated: true, Role: operatorRoleAdmin, Name: "Primary administrator"})
+}
+
+func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req passwordRequest) {
+	name, validName := operatorLoginName(req.Username)
+	var rec OperatorRecord
+	var found bool
+	if validName {
+		rec, found = a.store.operatorCredentials(name)
+	}
+	valid := false
+	if len(req.Password) <= 512 {
+		if found && rec.PasswordHash != "" && rec.PasswordSalt != "" {
+			// Verify even a disabled account's password before returning the
+			// same generic failure; enabled state is not a credential oracle.
+			valid = passwordMatchesArgon2id(req.Password, rec.PasswordHash, rec.PasswordSalt)
+		} else {
+			// Keep unknown-name and malformed-verifier attempts on the same
+			// memory-hard path and similar work profile as a real account.
+			var zeroSalt [argonSaltLen]byte
+			_ = argon2.IDKey([]byte(req.Password), zeroSalt[:], argonTime, argonMemoryKiB, argonThreads, argonKeyLen)
+		}
+	}
+	valid = valid && found && rec.Enabled
+	if !valid {
+		time.Sleep(180 * time.Millisecond)
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	token, err := a.sessions.createOperator(rec)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create session")
+		return
+	}
+	a.setSessionCookie(w, r, token)
+	writeJSON(w, http.StatusOK, loginResponse{Authenticated: true, Role: rec.Role, Name: rec.Name})
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -217,7 +293,7 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 	transportUsage := a.relay.TransportUsage()
 	traffic := a.traffic.Totals()
 	traffic.PayloadRxBytes, traffic.PayloadTxBytes, traffic.OverheadRxBytes, traffic.OverheadTxBytes = sumTransportUsage(transportUsage)
-	writeJSON(w, http.StatusOK, overviewResponse{
+	overview := overviewResponse{
 		Product:                "lc",
 		Profile:                a.opts.Profile,
 		Version:                a.version(),
@@ -235,7 +311,19 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 		Traffic:                traffic,
 		ClientsTotal:           len(st.Clients),
 		ClientsEnabled:         enabled,
-	})
+	}
+	// Viewers receive health and aggregate telemetry, not deployment secrets or
+	// the transport's pre-shared packet-envelope password. The administrator
+	// response stays unchanged.
+	if _, principal, ok := a.sessionFromRequest(r); !ok || principal.Role != operatorRoleAdmin {
+		overview.Host = ""
+		overview.Listen = ""
+		overview.StreamPath = ""
+		overview.ServerPublicKey = ""
+		overview.CertificateFingerprint = ""
+		overview.Transport = lc.TransportConfig{Mode: st.Transport.Mode}
+	}
+	writeJSON(w, http.StatusOK, overview)
 }
 
 type clientDTO struct {

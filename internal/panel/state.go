@@ -63,24 +63,39 @@ type NotificationSettings struct {
 	URL     string `json:"url,omitempty"`
 }
 
+// OperatorRecord is an optional, named management account. The primary
+// administrator stays in the legacy AdminPassword* fields; these records do
+// not replace it, inherit its password, or grant relay identities any new
+// capability. Credentials never appear in API responses.
+type OperatorRecord struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Role         string    `json:"role"`
+	Enabled      bool      `json:"enabled"`
+	PasswordHash string    `json:"password_hash"`
+	PasswordSalt string    `json:"password_salt"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 // State is persisted as panel.json with mode 0600 inside the data directory.
 type State struct {
-	Version             int                      `json:"version"`
-	Initialized         bool                     `json:"initialized"`
-	AdminPasswordHash   string                   `json:"admin_password_hash,omitempty"`
-	AdminPasswordSalt   string                   `json:"admin_password_salt,omitempty"`
-	AdminPasswordScheme string                   `json:"admin_password_scheme,omitempty"`
-	AdminIterations     int                      `json:"admin_iterations,omitempty"`
-	Host                string                   `json:"host"`
-	Listen              string                   `json:"listen"`
-	StreamPath          string                   `json:"stream_path"`
-	Transport           lc.TransportConfig       `json:"transport"`
-	CertificatePath     string                   `json:"certificate_path"`
-	CertificateKeyPath  string                   `json:"certificate_key_path"`
-	IdentityPath        string                   `json:"identity_path"`
-	Clients             map[string]*ClientRecord `json:"clients"`
-	Notifications       NotificationSettings     `json:"notifications"`
-	CreatedAt           time.Time                `json:"created_at"`
+	Version             int                        `json:"version"`
+	Initialized         bool                       `json:"initialized"`
+	AdminPasswordHash   string                     `json:"admin_password_hash,omitempty"`
+	AdminPasswordSalt   string                     `json:"admin_password_salt,omitempty"`
+	AdminPasswordScheme string                     `json:"admin_password_scheme,omitempty"`
+	AdminIterations     int                        `json:"admin_iterations,omitempty"`
+	Host                string                     `json:"host"`
+	Listen              string                     `json:"listen"`
+	StreamPath          string                     `json:"stream_path"`
+	Transport           lc.TransportConfig         `json:"transport"`
+	CertificatePath     string                     `json:"certificate_path"`
+	CertificateKeyPath  string                     `json:"certificate_key_path"`
+	IdentityPath        string                     `json:"identity_path"`
+	Clients             map[string]*ClientRecord   `json:"clients"`
+	Operators           map[string]*OperatorRecord `json:"operators,omitempty"`
+	Notifications       NotificationSettings       `json:"notifications"`
+	CreatedAt           time.Time                  `json:"created_at"`
 }
 
 // Store owns the state lock and atomic persistence. No method returns a map
@@ -222,7 +237,22 @@ func (s *Store) snapshot() State {
 		copyRec := cloneClientRecord(*rec)
 		out.Clients[id] = &copyRec
 	}
+	if s.state.Operators != nil {
+		out.Operators = make(map[string]*OperatorRecord, len(s.state.Operators))
+		for id, rec := range s.state.Operators {
+			copyRec := cloneOperatorRecord(*rec)
+			out.Operators[id] = &copyRec
+		}
+	}
 	return out
+}
+
+func cloneOperatorRecord(rec OperatorRecord) OperatorRecord {
+	copyRec := rec
+	if !rec.CreatedAt.IsZero() {
+		copyRec.CreatedAt = rec.CreatedAt.UTC()
+	}
+	return copyRec
 }
 
 // cloneClientRecord gives snapshots and persistence their own deadline value.

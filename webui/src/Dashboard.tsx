@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { Locale, Overview as OverviewData } from "./types";
+import type { Locale, Overview as OverviewData, Principal } from "./types";
 import type { MessageKey } from "./i18n";
 import { ApiError, api } from "./api";
 import { formatBytes, formatClock, formatDuration, formatNumber, middleTruncate } from "./format";
@@ -10,14 +10,16 @@ import {
 } from "./icons";
 import { ClientsPage } from "./Clients";
 import { NotificationsPanel } from "./NotificationsPanel";
+import { OperatorsPage } from "./Operators";
 import { MODE_LABELS, TransportPanel } from "./TransportPanel";
 
 export type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
-type View = "overview" | "clients" | "guide";
+type View = "overview" | "clients" | "operators" | "guide";
 
 interface ShellProps {
   locale: Locale;
   t: T;
+  principal: Principal;
   onToggleLocale: () => void;
   onLogout: () => void;
 }
@@ -37,14 +39,16 @@ async function writeClipboard(text: string): Promise<void> {
   area.remove();
 }
 
-export function Dashboard({ locale, t, onToggleLocale, onLogout }: ShellProps) {
+export function Dashboard({ locale, t, principal, onToggleLocale, onLogout }: ShellProps) {
   const [view, setView] = useState<View>("overview");
   const [navOpen, setNavOpen] = useState(false);
   const expire = useCallback(() => onLogout(), [onLogout]);
+  const canAdmin = principal.role === "admin";
 
   const nav: { id: View; label: MessageKey; icon: typeof IconOverview }[] = [
     { id: "overview", label: "navOverview", icon: IconOverview },
     { id: "clients", label: "navClients", icon: IconUsers },
+    ...(canAdmin ? [{ id: "operators" as View, label: "navOperators" as MessageKey, icon: IconShield }] : []),
     { id: "guide", label: "navGuide", icon: IconBook }
   ];
   function go(next: View) { setView(next); setNavOpen(false); }
@@ -71,7 +75,7 @@ export function Dashboard({ locale, t, onToggleLocale, onLogout }: ShellProps) {
           <div className="side-node-meta">LC-1 <span>·</span> TLS 1.3</div>
         </div>
         <div className="side-foot">
-          <div className="admin-chip"><div className="admin-avatar">A</div><div><strong>{t("footerRole")}</strong><small>root@lc-relay</small></div></div>
+          <div className="admin-chip"><div className="admin-avatar">{(canAdmin ? "A" : principal.name.trim().slice(0, 1).toUpperCase() || "V")}</div><div><strong>{t(canAdmin ? "footerRole" : "viewerRole")}</strong><small>{canAdmin && principal.name === "Primary administrator" ? "root@lc-relay" : principal.name}</small></div></div>
           <button type="button" className="icon-btn side-logout" onClick={onLogout} aria-label={t("signOut")} title={t("signOut")}><IconLogout size={19} /></button>
         </div>
       </aside>
@@ -81,15 +85,16 @@ export function Dashboard({ locale, t, onToggleLocale, onLogout }: ShellProps) {
           <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={() => setNavOpen(true)}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
           </button>
-          <div className="top-crumb"><span className="top-root">LC RELAY</span><span>/</span><span>{t(view === "overview" ? "navOverview" : view === "clients" ? "navClients" : "navGuide")}</span></div>
+          <div className="top-crumb"><span className="top-root">LC RELAY</span><span>/</span><span>{t(view === "overview" ? "navOverview" : view === "clients" ? "navClients" : view === "operators" ? "navOperators" : "navGuide")}</span></div>
           <div className="top-actions">
             <span className="live-tag"><span className="pulse-dot" />{t("live")}</span>
             <LanguageButton locale={locale} onClick={onToggleLocale} />
           </div>
         </header>
         <div className="content">
-          {view === "overview" && <Overview locale={locale} t={t} onUnauthorized={expire} onManage={() => go("clients")} />}
-          {view === "clients" && <ClientsPage locale={locale} t={t} onUnauthorized={expire} />}
+          {view === "overview" && <Overview locale={locale} t={t} readOnly={!canAdmin} onUnauthorized={expire} onManage={() => go("clients")} />}
+          {view === "clients" && <ClientsPage locale={locale} t={t} readOnly={!canAdmin} onUnauthorized={expire} />}
+          {view === "operators" && canAdmin && <OperatorsPage locale={locale} t={t} principalName={principal.name} onUnauthorized={expire} />}
           {view === "guide" && <Guide t={t} onBack={() => go("overview")} />}
           <footer className="page-foot"><span>{t("footNote")}</span><span>LC-1 / {new Date().getFullYear()}</span></footer>
         </div>
@@ -101,11 +106,12 @@ export function Dashboard({ locale, t, onToggleLocale, onLogout }: ShellProps) {
 interface OverviewProps {
   locale: Locale;
   t: T;
+  readOnly: boolean;
   onUnauthorized: () => void;
   onManage: () => void;
 }
 
-function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
+function Overview({ locale, t, readOnly, onUnauthorized, onManage }: OverviewProps) {
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState("");
   const [spinning, setSpinning] = useState(false);
@@ -183,8 +189,9 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
         </div>
         <p className="ledger-window">{t("trafficWindowNote", { time: formatClock(data.started_at, locale) })}</p>
       </section>
-      <div className="overview-grid">
-        <section className="card endpoint-card">
+      {readOnly && <div className="viewer-scope" role="note"><IconShield size={18} /><div><strong>{t("viewerNoticeTitle")}</strong><p>{t("viewerNoticeDesc")}</p></div></div>}
+      <div className={readOnly ? "overview-grid viewer" : "overview-grid"}>
+        {!readOnly && <section className="card endpoint-card">
           <div className="card-head">
             <div><div className="card-kicker"><IconGlobe size={16} />{t("endpointTitle")}</div><p>{t("endpointDesc")}</p></div>
             <span className="soft-badge">{MODE_LABELS[data.transport.mode]} / TLS 1.3</span>
@@ -197,7 +204,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
             <CopyRow label={t("certFingerprint")} value={data.certificate_fingerprint} mono t={t} compact />
           </div>
           <p className="card-note"><IconShield size={15} /><span>{t("endpointNote")}</span></p>
-        </section>
+        </section>}
         <div className="overview-rail">
           <section className="card fabric-card">
             <div className="fabric-graphic" aria-hidden="true"><div className="beam beam-a" /><div className="beam beam-b" /><div className="fabric-core"><LogoMark size={42} /></div></div>
@@ -209,7 +216,7 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
               <li><span><IconCheck size={13} /></span>{t("fabricPoint3")}</li>
             </ul>
           </section>
-          <section className="card quick-card">
+          {!readOnly && <section className="card quick-card">
             <div className="card-kicker"><IconServer size={16} />{t("quickTitle")}</div>
             <p>{t("quickDesc")}</p>
             <ol className="quick-steps">
@@ -218,10 +225,10 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
               <li><b>03</b><span>{t("quickStep3")}</span></li>
             </ol>
             <button type="button" className="btn secondary full" onClick={onManage}>{t("quickAction")}<IconArrow size={16} /></button>
-          </section>
+          </section>}
         </div>
       </div>
-      <TransportPanel
+      {!readOnly && <TransportPanel
         locale={locale}
         transport={data.transport}
         usage={data.transport_usage ?? []}
@@ -233,8 +240,8 @@ function Overview({ locale, t, onUnauthorized, onManage }: OverviewProps) {
           transport_usage: next.transport_usage
         } : current)}
         onUnauthorized={onUnauthorized}
-      />
-      <NotificationsPanel locale={locale} t={t} onUnauthorized={onUnauthorized} />
+      />}
+      {!readOnly && <NotificationsPanel locale={locale} t={t} onUnauthorized={onUnauthorized} />}
       <section className="runtime-strip">
         <div><span>{t("runtimeTitle")}</span><strong>{formatDuration(uptime, locale)}</strong><small>{t("runtimeUptime")}</small></div>
         <div><span>PROFILE</span><strong>{data.profile === "rootless" ? t("profileRootless") : t("profileRoot")}</strong><small>{t("runtimeProfile")}</small></div>

@@ -11,6 +11,7 @@ import {
 interface Props {
   locale: Locale;
   t: T;
+  readOnly?: boolean;
   onUnauthorized: () => void;
 }
 
@@ -117,7 +118,7 @@ async function copyValue(text: string) {
   area.remove();
 }
 
-export function ClientsPage({ locale, t, onUnauthorized }: Props) {
+export function ClientsPage({ locale, t, readOnly = false, onUnauthorized }: Props) {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -224,7 +225,7 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
         </div>
         <div className="head-actions">
           <button type="button" className="btn ghost icon-only" onClick={() => void load(true)} aria-label={t("refresh")} title={t("refresh")}><IconRefresh size={18} className={spinning ? "spin" : ""} /></button>
-          <button type="button" className="btn primary" onClick={() => { setActionError(""); setDialog({ kind: "create" }); }}><IconPlus size={17} />{t("newClient")}</button>
+          {!readOnly && <button type="button" className="btn primary" onClick={() => { setActionError(""); setDialog({ kind: "create" }); }}><IconPlus size={17} />{t("newClient")}</button>}
         </div>
       </section>
       {actionError && <div className="inline-error" role="alert">{actionError}<button type="button" onClick={() => setActionError("")} aria-label={t("cancel")}><IconX size={15} /></button></div>}
@@ -237,7 +238,7 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
       {loadError && <div className="inline-error" role="alert">{loadError}</div>}
       {!clients && !loadError && <div className="client-skeleton">{[0, 1, 2].map(i => <div key={i} className="skeleton-row"><span /><span /><span /></div>)}</div>}
       {clients && clients.length === 0 && (
-        <div className="empty-state"><div className="empty-art"><div className="empty-ring" /><IconKey size={36} /></div><h3>{t("emptyTitle")}</h3><p>{t("emptyDesc")}</p><button type="button" className="btn primary" onClick={() => setDialog({ kind: "create" })}><IconPlus size={17} />{t("createFirst")}</button></div>
+        <div className="empty-state"><div className="empty-art"><div className="empty-ring" /><IconKey size={36} /></div><h3>{t("emptyTitle")}</h3><p>{t("emptyDesc")}</p>{!readOnly && <button type="button" className="btn primary" onClick={() => setDialog({ kind: "create" })}><IconPlus size={17} />{t("createFirst")}</button>}</div>
       )}
       {clients && clients.length > 0 && visible.length === 0 && (
         <div className="empty-state compact"><h3>{t("emptyFilterTitle")}</h3><p>{t("emptyFilterDesc")}</p><button type="button" className="btn ghost" onClick={() => { setQuery(""); setFilter("all"); }}>{t("clearFilters")}</button></div>
@@ -299,13 +300,13 @@ export function ClientsPage({ locale, t, onUnauthorized }: Props) {
                     </td>
                     <td data-label={t("colEnrolled")}><span className="date-cell">{formatDate(c.created_at, locale)}</span></td>
                     <td data-label={t("colActions")}>
-                      <div className="row-actions">
+                      {readOnly ? <div className="row-actions"><span className="read-only-label">{t("viewerReadOnly")}</span></div> : <div className="row-actions">
                         <button type="button" role="switch" aria-checked={c.enabled} aria-label={t(c.enabled ? "toggleDisable" : "toggleEnable")} title={t(c.enabled ? "toggleDisable" : "toggleEnable")} className={c.enabled ? "switch on" : "switch"} onClick={() => void toggle(c)} disabled={busyId !== null}><span /></button>
                         <button type="button" className="icon-btn" title={t("accessSettings")} aria-label={`${t("accessSettings")} — ${c.name}`} onClick={() => { setActionError(""); setDialog({ kind: "access", client: c }); }} disabled={busyId !== null}><IconTune size={17} /></button>
                         <button type="button" className="icon-btn" title={t("downloadBundle")} aria-label={`${t("downloadBundle")} — ${c.name}`} onClick={() => void download(c)} disabled={busyId !== null}>{rowBusy ? <span className="spinner small" /> : <IconDownload size={17} />}</button>
                         <button type="button" className="icon-btn" title={t("rotate")} aria-label={`${t("rotate")} — ${c.name}`} onClick={() => { setActionError(""); setDialog({ kind: "rotate", client: c }); }} disabled={busyId !== null}><IconKey size={17} /></button>
                         <button type="button" className="icon-btn danger" title={t("delete")} aria-label={`${t("delete")} — ${c.name}`} onClick={() => { setActionError(""); setDialog({ kind: "delete", client: c }); }} disabled={busyId !== null}><IconTrash size={17} /></button>
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 );

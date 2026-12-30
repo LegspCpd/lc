@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -59,7 +60,18 @@ func pbkdf2SHA256(password, salt []byte, iterations, keyLen int) []byte {
 }
 
 type session struct {
-	expiresAt time.Time
+	expiresAt  time.Time
+	role       string
+	operator   string
+	name       string
+	credential string
+}
+
+type sessionPrincipal struct {
+	Role                  string
+	Operator              string
+	Name                  string
+	credentialHashVersion string
 }
 
 type sessionManager struct {
@@ -71,7 +83,25 @@ func newSessionManager() *sessionManager {
 	return &sessionManager{sessions: make(map[string]session)}
 }
 
+// create issues the built-in primary administrator session. Named accounts
+// use createOperator and carry their role and record ID in the server-side
+// session, never in a client-controlled cookie.
 func (m *sessionManager) create() (string, error) {
+	return m.createPrincipal(operatorRoleAdmin, "", "Primary administrator", "")
+}
+
+func (m *sessionManager) createOperator(rec OperatorRecord) (string, error) {
+	if rec.ID == "" || !rec.Enabled || !validOperatorRole(rec.Role) || rec.PasswordHash == "" || rec.PasswordSalt == "" {
+		return "", errors.New("panel: operator cannot receive a session")
+	}
+	return m.createPrincipal(rec.Role, rec.ID, rec.Name, verifierVersion(rec))
+}
+
+func verifierVersion(rec OperatorRecord) string {
+	return rec.PasswordHash + "\x00" + rec.PasswordSalt
+}
+
+func (m *sessionManager) createPrincipal(role, operator, name, credential string) (string, error) {
 	token, err := randomToken(32)
 	if err != nil {
 		return "", err
@@ -84,7 +114,7 @@ func (m *sessionManager) create() (string, error) {
 			delete(m.sessions, key)
 		}
 	}
-	m.sessions[hashToken(token)] = session{expiresAt: now.Add(sessionTTL)}
+	m.sessions[hashToken(token)] = session{expiresAt: now.Add(sessionTTL), role: role, operator: operator, name: name, credential: credential}
 	return token, nil
 }
 
@@ -94,21 +124,30 @@ func hashToken(token string) string {
 }
 
 func (m *sessionManager) valid(token string) bool {
+	_, ok := m.principal(token)
+	return ok
+}
+
+func (m *sessionManager) principal(token string) (sessionPrincipal, bool) {
 	if token == "" {
-		return false
+		return sessionPrincipal{}, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := hashToken(token)
 	sess, ok := m.sessions[key]
 	if !ok {
-		return false
+		return sessionPrincipal{}, false
 	}
 	if !time.Now().Before(sess.expiresAt) {
 		delete(m.sessions, key)
-		return false
+		return sessionPrincipal{}, false
 	}
-	return true
+	if !validOperatorRole(sess.role) || (sess.operator == "" && (sess.role != operatorRoleAdmin || sess.credential != "")) || (sess.operator != "" && sess.credential == "") {
+		delete(m.sessions, key)
+		return sessionPrincipal{}, false
+	}
+	return sessionPrincipal{Role: sess.role, Operator: sess.operator, Name: sess.name, credentialHashVersion: sess.credential}, true
 }
 
 func (m *sessionManager) revoke(token string) {
@@ -117,6 +156,22 @@ func (m *sessionManager) revoke(token string) {
 	}
 	m.mu.Lock()
 	delete(m.sessions, hashToken(token))
+	m.mu.Unlock()
+}
+
+// revokeOperator invalidates every live session for a changed, disabled or
+// removed named account. The primary administrator has no operator ID and is
+// intentionally unaffected.
+func (m *sessionManager) revokeOperator(id string) {
+	if id == "" {
+		return
+	}
+	m.mu.Lock()
+	for token, sess := range m.sessions {
+		if sess.operator == id {
+			delete(m.sessions, token)
+		}
+	}
 	m.mu.Unlock()
 }
 
@@ -179,13 +234,25 @@ func (a *App) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (a *App) sessionFromRequest(r *http.Request) (string, bool) {
+func (a *App) sessionFromRequest(r *http.Request) (string, sessionPrincipal, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return "", false
+		return "", sessionPrincipal{}, false
 	}
-	if !a.sessions.valid(c.Value) {
-		return "", false
+	principal, ok := a.sessions.principal(c.Value)
+	if !ok {
+		return "", sessionPrincipal{}, false
 	}
-	return c.Value, true
+	if principal.Operator != "" {
+		// Re-check the account state held by this store on every request so
+		// that a missed eager revocation cannot preserve stale authority.
+		// Sessions are also revoked eagerly on every saved account change.
+		rec, exists := a.store.operatorByID(principal.Operator)
+		if !exists || !rec.Enabled || rec.Role != principal.Role || verifierVersion(rec) != principal.credentialHashVersion {
+			a.sessions.revoke(c.Value)
+			return "", sessionPrincipal{}, false
+		}
+		principal.Name = rec.Name
+	}
+	return c.Value, principal, true
 }
