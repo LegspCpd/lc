@@ -74,6 +74,7 @@ type delivery struct {
 	endpoint      string
 	signingSecret string
 	event         Envelope
+	retired       bool
 }
 
 // Dispatcher owns one bounded queue and one sequential delivery worker.
@@ -125,19 +126,22 @@ func (d *Dispatcher) Configure(cfg Config) {
 		// signing key's error must not be attributed to the new configuration.
 		d.status.LastError = ""
 	}
+	d.settleStale(d.cfg)
 	d.mu.Unlock()
 }
 
 // Emit queues an event without waiting for DNS, TLS or the remote endpoint.
 // It returns false when notifications are disabled or the bounded queue is full.
 func (d *Dispatcher) Emit(eventType string, data map[string]string) bool {
-	cfg := d.currentConfig()
-	if !cfg.Enabled || cfg.URL == "" || d.ctx.Err() != nil {
-		return false
-	}
 	copied := make(map[string]string, len(data))
 	for k, v := range data {
 		copied[k] = v
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	cfg := d.cfg
+	if !cfg.Enabled || cfg.URL == "" || d.ctx.Err() != nil {
+		return false
 	}
 	job := delivery{
 		endpoint:      cfg.URL,
@@ -148,15 +152,44 @@ func (d *Dispatcher) Emit(eventType string, data map[string]string) bool {
 	}
 	select {
 	case d.queue <- job:
-		d.mu.Lock()
 		d.status.Queued++
-		d.mu.Unlock()
 		return true
 	default:
-		d.mu.Lock()
 		d.status.Dropped++
-		d.mu.Unlock()
 		return false
+	}
+}
+
+// retire removes only jobs not admitted by the last configuration applied
+// under the same lock. A job which starts afterward must therefore see that
+// configuration or a newer one; it is never marked stale before it is posted.
+func (d *Dispatcher) retire(job delivery) {
+	d.mu.Lock()
+	if job.retired {
+		d.mu.Unlock()
+		return
+	}
+	cfg := d.cfg
+	if cfg.Enabled && cfg.URL != "" && cfg.URL == job.endpoint && cfg.SigningSecret == job.signingSecret {
+		d.mu.Unlock()
+		return
+	}
+	job.retired = true
+	d.status.Dropped++
+	d.mu.Unlock()
+}
+
+// settleStale runs with d.mu held. It marks only jobs which Configure has
+// already superseded. Emit publishes its complete job under the same lock.
+func (d *Dispatcher) settleStale(cfg Config) {
+	for len(d.queue) > 0 {
+		job := <-d.queue
+		if cfg.Enabled && cfg.URL != "" && job.endpoint == cfg.URL && job.signingSecret == cfg.SigningSecret {
+			d.queue <- job // preserve FIFO for jobs admitted by this configuration
+			return
+		}
+		job.retired = true
+		d.status.Dropped++
 	}
 }
 
@@ -204,13 +237,7 @@ func (d *Dispatcher) run() {
 		case <-d.ctx.Done():
 			return
 		case job := <-d.queue:
-			cfg := d.currentConfig()
-			if !cfg.Enabled || cfg.URL == "" || cfg.URL != job.endpoint || cfg.SigningSecret != job.signingSecret {
-				d.mu.Lock()
-				d.status.Dropped++
-				d.mu.Unlock()
-				continue
-			}
+			d.retire(job)
 			d.deliver(job)
 		}
 	}
@@ -226,11 +253,15 @@ func (d *Dispatcher) deliver(job delivery) {
 		return
 	}
 	attempts := 1 + len(d.backoff)
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := 0; attempt < attempts && !job.retired; attempt++ {
 		if attempt > 0 {
 			if !sleepContext(d.ctx, d.backoff[attempt-1]) {
 				return
 			}
+			d.retire(job)
+		}
+		if job.retired {
+			return
 		}
 		retry, reason := d.post(job.endpoint, job.signingSecret, payload)
 		if d.ctx.Err() != nil {

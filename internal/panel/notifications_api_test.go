@@ -37,6 +37,7 @@ func (n *recordingNotifier) Configure(cfg notify.Config) {
 	n.cfg = cfg
 	n.status.Enabled = cfg.Enabled && cfg.URL != ""
 	n.status.Configured = cfg.URL != ""
+	n.status.SignatureConfigured = cfg.SigningSecret != ""
 	n.status.Endpoint = ""
 	if cfg.URL != "" {
 		n.status.Endpoint = "configured"
