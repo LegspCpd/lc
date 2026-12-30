@@ -99,6 +99,35 @@ HSTS。测试清理子进程、上下文与临时目录。它验证最终收敛�
 
 ## 正式标签与公开产物
 
-正式标签 `v2.21.0` 只在包含本说明的提交先通过 `main` 的 Test、Build、两档
-Acceptance 后创建。标签触发的独立验证、公开归档校验及两档下载安装证据在发布
-完成后补入本节；此处的 main 证据不外推为标签发布成功。
+包含本说明的文档提交 `13c2e336f6be81bda0ddd866aaeee12ea26003d7` 先通过
+`main` 的 [Test 52690342184](https://github.com/LegspCpd/lc/actions/runs/52690342184)
+（3/3）、[Build 52690342228](https://github.com/LegspCpd/lc/actions/runs/52690342228)
+（18/18）及 [Acceptance 52690512888](https://github.com/LegspCpd/lc/actions/runs/52690512888)
+（默认与 rootless 安装验收均通过；非标签运行按设计不发布），随后才创建带说明
+的标签对象 `89763ec4c34ee6ddc78097702d4496ef4ac608dd` 并推送 `v2.21.0`。
+标签指向上述提交，未把较早功能提交的测试结果当作最终文档/标签状态的替代。
+
+标签触发的独立结果全部成功：
+
+| 标签工作流 | 实际结果 |
+| --- | --- |
+| [Test 52690919534](https://github.com/LegspCpd/lc/actions/runs/52690919534) | 3/3；对标签提交重新执行 Dashboard 检查、Linux Go 测试与竞态/格式/脚本/E2E 语法。 |
+| [Build 52690919634](https://github.com/LegspCpd/lc/actions/runs/52690919634) | 18/18；控制台及 17 个 Linux/Android 目标产物构建成功。 |
+| [Acceptance and Release 52691085332](https://github.com/LegspCpd/lc/actions/runs/52691085332) | 6/6；测试后暂存安装验收、标签发布、公开归档下载验证全部成功。标签基线的默认实例 `4 passed (28.2s)`，rootless 普通用户实例 `4 passed (36.1s)`。 |
+
+公开 [v2.21.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.21.0)
+于 2026-12-30 06:04:12 UTC 发布，非草稿、非预发布。下载清单包含 17 个 Linux/
+Android 目标归档、各归档的独立 `.sha256`、汇总 `SHA256SUMS` 及 `install.sh`，
+共 36 个资产。发布后的两个独立作业均实际从公开 Release 下载、验证版本与校验和、
+安装并清理：root 配置完成 systemd 启动、回环认证边界、健康检查、幂等重部署和
+自更新到同版的快速验证；普通用户配置确认无 root、无低端口、systemd user
+服务健康并成功卸载。可用 `gh release download v2.21.0 -R LegspCpd/lc` 获取。
+
+另从公开资产下载 `lc-linux-amd64.tar.gz`、独立校验文件及 `SHA256SUMS`，本机
+核对两者均为
+`77bca58cfe0d9a8cc84713c7413ffc66305bb1db49494ae2e0848b43fd837282`。
+归档内二进制在 Actions 日志报告为
+`lc v2.21.0 (13c2e336f6be81bda0ddd866aaeee12ea26003d7, built 2026-12-30T05:59:46Z, go1.24.13)`；
+`lcd` 报告相同版本、提交和构建时间。Android 仅交叉构建和归档，Linux 其他架构
+仅构建，不等于已在每种架构真机验收；本版运行时验收范围仍是 Ubuntu amd64 的
+两项安装及真实 Chromium，以及上述公开归档两档 Linux amd64 冒烟测试。
