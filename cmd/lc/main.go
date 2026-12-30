@@ -53,6 +53,8 @@ func main() {
 		err = runLink(os.Args[2:])
 	case "traffic-report":
 		err = runTrafficReport(os.Args[2:])
+	case "subscription":
+		err = runSubscription(os.Args[2:])
 	case "import-link":
 		err = runImportLink(os.Args[2:])
 	case "update":
@@ -81,6 +83,8 @@ Usage:
   lc client  -config client.json
   lc fleet   -config fleet.json                     (experimental local failover)
   lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
+  lc subscription export -config fleet.json -out FILE [-format base64|plain]
+  lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]
   lc link    -config client.json [-name NAME]       (prints a secret lc:// link)
   lc import-link -link lc://... -dir DIR [-name NAME] (writes client.json + client.key)
   lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
@@ -93,6 +97,11 @@ new SOCKS5 connection; it does not migrate established connections.
 traffic-report reads a classic pcap file offline and prints TCP/UDP packet
 length and timing distributions. It never transmits captured data and does
 not establish that traffic is indistinguishable from another application.
+
+subscription is an offline pack of private lc:// links for enabled fleet
+nodes. Both plain and base64 forms contain private keys, not encryption.
+Exports create a new 0600 file; imports must target a new directory. Packs
+are not compatible with Clash, sing-box, or remote subscription updaters.
 
 update checks the latest stable GitHub release, verifies the SHA-256 of the
 archive for this Linux/Android architecture, validates both new binaries, and
@@ -143,6 +152,65 @@ func runImportLink(args []string) error {
 		return err
 	}
 	fmt.Printf("imported %s into %s\n", imported.Name, filepath.Join(*dir, "client.json"))
+	return nil
+}
+
+func runSubscription(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: lc subscription export -config fleet.json -out FILE [-format base64|plain] | lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]")
+	}
+	switch args[0] {
+	case "export":
+		return runSubscriptionExport(args[1:])
+	case "import":
+		return runSubscriptionImport(args[1:])
+	default:
+		return fmt.Errorf("lc subscription: unknown action %q; use export or import", args[0])
+	}
+}
+
+func runSubscriptionExport(args []string) error {
+	fs := flag.NewFlagSet("subscription export", flag.ContinueOnError)
+	configPath := fs.String("config", "", "fleet configuration to export")
+	out := fs.String("out", "", "new private file to create (mode 0600; never overwritten)")
+	format := fs.String("format", lc.SubscriptionFormatBase64, "pack format: base64 or plain")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *configPath == "" || *out == "" || fs.NArg() != 0 {
+		return errors.New("usage: lc subscription export -config fleet.json -out FILE [-format base64|plain]")
+	}
+	data, err := lc.ExportFleetSubscription(*configPath, *format)
+	if err != nil {
+		return err
+	}
+	if err = lc.WriteSubscriptionFile(*out, data); err != nil {
+		return err
+	}
+	fmt.Printf("exported enabled fleet subscription to %s (secret; new file mode 0600)\n", *out)
+	return nil
+}
+
+func runSubscriptionImport(args []string) error {
+	fs := flag.NewFlagSet("subscription import", flag.ContinueOnError)
+	input := fs.String("file", "", "existing plain or base64 lc subscription pack")
+	dir := fs.String("dir", "", "new directory for fleet.json and imported node configs")
+	listen := fs.String("listen", "127.0.0.1:1080", "local SOCKS5 listen address for the imported fleet")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *input == "" || *dir == "" || fs.NArg() != 0 {
+		return errors.New("usage: lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]")
+	}
+	data, err := lc.LoadSubscriptionFile(*input)
+	if err != nil {
+		return err
+	}
+	cfg, err := lc.ImportFleetSubscription(data, *dir, *listen)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("imported %d nodes; fleet configuration: %s\n", len(cfg.Nodes), filepath.Join(*dir, "fleet.json"))
 	return nil
 }
 
