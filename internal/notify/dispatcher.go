@@ -74,6 +74,8 @@ type delivery struct {
 	endpoint      string
 	signingSecret string
 	ctx           context.Context
+	cancel        context.CancelFunc
+	generation    uint64
 	event         Envelope
 }
 
@@ -105,6 +107,12 @@ type Dispatcher struct {
 	backoff []time.Duration
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) bool
+
+	// generation changes when the delivery policy changes. activeCancel is
+	// guarded by mu and is cleared when Configure cancels it or the worker
+	// records a terminal result.
+	generation   uint64
+	activeCancel context.CancelFunc
 }
 
 // New returns a running dispatcher with a hardened production HTTP client.
@@ -129,7 +137,9 @@ func newWithClient(client *http.Client, backoff []time.Duration) *Dispatcher {
 // Configure replaces the destination used for subsequently queued events.
 func (d *Dispatcher) Configure(cfg Config) {
 	d.mu.Lock()
-	destinationChanged := d.cfg.URL != cfg.URL || d.cfg.SigningSecret != cfg.SigningSecret
+	previous := d.cfg
+	destinationChanged := previous.URL != cfg.URL || previous.SigningSecret != cfg.SigningSecret
+	policyChanged := destinationChanged || previous.Enabled != cfg.Enabled
 	d.cfg = cfg
 	d.status.Enabled = cfg.Enabled && cfg.URL != ""
 	d.status.Configured = cfg.URL != ""
@@ -140,7 +150,15 @@ func (d *Dispatcher) Configure(cfg Config) {
 		// signing key's error must not be attributed to the new configuration.
 		d.status.LastError = ""
 	}
-	d.settleStale(d.cfg)
+	if policyChanged {
+		d.generation++
+		if d.activeCancel != nil {
+			d.activeCancel()
+			d.activeCancel = nil
+			d.status.Dropped++
+		}
+		d.settleStale(cfg)
+	}
 	d.mu.Unlock()
 }
 
@@ -154,7 +172,8 @@ func (d *Dispatcher) Emit(eventType string, data map[string]string) bool {
 // TryEmit queues an event and distinguishes disabled delivery, a full queue
 // and shutdown. It never waits for transport work. The payload is copied under
 // the same lock as admission; a configuration change retires all queue items
-// using the old destination or key, but does not cancel a request already in flight.
+// using the old destination or key, and cancels an in-flight request or retry
+// delay belonging to that policy. Its result is not attributed to the new policy.
 func (d *Dispatcher) TryEmit(eventType string, data map[string]string) (string, error) {
 	copied := make(map[string]string, len(data))
 	for k, v := range data {
@@ -170,10 +189,13 @@ func (d *Dispatcher) TryEmit(eventType string, data map[string]string) (string, 
 		return "", DeliveryClosed
 	}
 	id := newEventID()
+	ctx, cancel := context.WithCancel(d.ctx)
 	job := delivery{
 		endpoint:      cfg.URL,
 		signingSecret: cfg.SigningSecret,
-		ctx:           d.ctx,
+		ctx:           ctx,
+		cancel:        cancel,
+		generation:    d.generation,
 		event: Envelope{
 			ID: id, Type: eventType, CreatedAt: d.now().UTC(), Data: copied,
 		},
@@ -183,42 +205,50 @@ func (d *Dispatcher) TryEmit(eventType string, data map[string]string) (string, 
 		d.status.Queued++
 		return id, nil
 	default:
+		cancel()
 		d.status.Dropped++
 		return "", DeliveryQueueFull
 	}
 }
 
-// settleStale runs with d.mu held. It cancels and counts only queued jobs
+// begin claims the single active slot under the same lock as Configure. A job
+// dequeued just before a policy change is either canceled as active or, if the
+// configuration committed first, rejected and counted as dropped here.
+func (d *Dispatcher) begin(job delivery) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if job.ctx.Err() != nil {
+		return false
+	}
+	if job.generation != d.generation || !d.cfg.Enabled || d.cfg.URL == "" || d.cfg.URL != job.endpoint || d.cfg.SigningSecret != job.signingSecret {
+		job.cancel()
+		d.status.Dropped++
+		return false
+	}
+	d.activeCancel = job.cancel
+	return true
+}
+
+// finish releases the per-job context. If Configure already canceled the job it
+// also cleared activeCancel and accounted for the dropped event.
+func (d *Dispatcher) finish(job delivery) {
+	job.cancel()
+	d.mu.Lock()
+	d.activeCancel = nil
+	d.mu.Unlock()
+}
+
+// settleStale runs with d.mu held. It cancels and counts queued jobs
 // superseded by Configure; TryEmit publishes complete jobs under the same lock.
 func (d *Dispatcher) settleStale(cfg Config) {
 	for len(d.queue) > 0 {
 		job := <-d.queue
-		if cfg.Enabled && cfg.URL != "" && job.endpoint == cfg.URL && job.signingSecret == cfg.SigningSecret {
+		if job.generation == d.generation && cfg.Enabled && cfg.URL != "" && job.endpoint == cfg.URL && job.signingSecret == cfg.SigningSecret {
 			d.queue <- job // preserve FIFO for jobs admitted by this configuration
 			return
 		}
-		job.ctx = canceledContext{}
+		job.cancel()
 		d.status.Dropped++
-	}
-}
-
-type canceledContext struct{}
-
-func (canceledContext) Deadline() (time.Time, bool) { return time.Time{}, false }
-func (canceledContext) Done() <-chan struct{} {
-	closed := make(chan struct{})
-	close(closed)
-	return closed
-}
-func (canceledContext) Err() error        { return context.Canceled }
-func (canceledContext) Value(key any) any { return nil }
-
-func (d *Dispatcher) contextCanceled() bool {
-	select {
-	case <-d.ctx.Done():
-		return true
-	default:
-		return false
 	}
 }
 
@@ -266,24 +296,31 @@ func (d *Dispatcher) run() {
 		case <-d.ctx.Done():
 			return
 		case job := <-d.queue:
-			if job.ctx.Err() != nil {
+			if !d.begin(job) {
+				job.cancel()
 				continue
 			}
 			d.deliver(job)
+			d.finish(job)
 		}
 	}
 }
 
 func (d *Dispatcher) deliver(job delivery) {
+	if job.ctx.Err() != nil {
+		return
+	}
 	payload, err := json.Marshal(job.event)
 	if err != nil {
 		d.mu.Lock()
+		if job.ctx.Err() != nil {
+			d.mu.Unlock()
+			return
+		}
 		d.status.Failed++
 		d.status.LastError = "notification could not be encoded"
+		d.activeCancel = nil
 		d.mu.Unlock()
-		return
-	}
-	if job.ctx.Err() != nil {
 		return
 	}
 	attempts := 1 + len(d.backoff)
@@ -295,24 +332,30 @@ func (d *Dispatcher) deliver(job delivery) {
 		}
 		retry, reason := d.post(job.ctx, job.endpoint, job.signingSecret, payload)
 		now := d.now().UTC()
-		if job.ctx.Err() != nil || d.contextCanceled() {
+		if job.ctx.Err() != nil {
 			// The HTTP client may have cancelled the old request already, even
 			// if post has not returned yet. Never let that cancellation race with
 			// an attempt or success belonging to the replacement destination.
 			return
 		}
 		d.mu.Lock()
+		if job.ctx.Err() != nil {
+			d.mu.Unlock()
+			return
+		}
 		d.status.LastAttemptAt = &now
 		if reason == "" {
 			d.status.Delivered++
 			d.status.LastSuccessAt = &now
 			d.status.LastError = ""
+			d.activeCancel = nil
 			d.mu.Unlock()
 			return
 		}
 		d.status.LastError = reason
 		if !retry || attempt == attempts-1 {
 			d.status.Failed++
+			d.activeCancel = nil
 			d.mu.Unlock()
 			return
 		}
@@ -342,7 +385,7 @@ func (d *Dispatcher) post(ctx context.Context, endpoint, signingSecret string, p
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil || d.contextCanceled() {
+		if ctx.Err() != nil {
 			return false, ""
 		}
 		return true, "network or TLS failure"

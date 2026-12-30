@@ -316,8 +316,8 @@ func TestDispatcherRotationDropsQueuedEventsSignedWithOldKey(t *testing.T) {
 	keyA := strings.Repeat("A", 32)
 	keyB := strings.Repeat("B", 32)
 	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate", SigningSecret: keyA})
-	// Start with two jobs on A. While the first is in flight, the second
-	// remains stale and can never be sent using B.
+	// Start with two jobs on A. Rotate while the first is in flight: the old
+	// request is canceled and the queued job is retired; neither is sent using B.
 	if !d.Emit("client.created", nil) {
 		t.Fatal("queued job to be retired was not enqueued")
 	}
@@ -335,9 +335,9 @@ func TestDispatcherRotationDropsQueuedEventsSignedWithOldKey(t *testing.T) {
 	}
 	close(release)
 	released = true
-	status := waitStatus(t, d, func(s Status) bool { return s.Queued == 3 && s.Delivered+s.Dropped == 3 && s.Failed == 0 })
-	if status.Queued != 3 || status.Delivered != 2 || status.Dropped != 1 || status.Failed != 0 || hits.Load() != 2 || !status.SignatureConfigured {
-		t.Fatalf("in-flight plus current job should finish once, retired job should drop: hits=%d status=%+v", hits.Load(), status)
+	status := waitStatus(t, d, func(s Status) bool { return s.Queued == 3 && s.Delivered == 1 && s.Dropped == 2 })
+	if status.Queued != 3 || status.Delivered != 1 || status.Dropped != 2 || status.Failed != 0 || hits.Load() != 2 || !status.SignatureConfigured {
+		t.Fatalf("only the job admitted after rotation should deliver: hits=%d status=%+v", hits.Load(), status)
 	}
 	d.Configure(Config{Enabled: true, URL: server.URL + "/rotate"})
 	if d.Status().SignatureConfigured {
@@ -393,19 +393,14 @@ func TestDispatcherStopsAfterFinalTransientFailure(t *testing.T) {
 
 func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 	entered := make(chan struct{})
-	var hits atomic.Int32
-	release := make(chan struct{})
-	canceled := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var attempts atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		default:
-			if hits.Add(1) == 1 {
-				close(entered)
-				<-canceled
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
+		if attempts.Add(1) == 1 {
+			close(entered)
+			<-releaseFirst
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -426,12 +421,14 @@ func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 		t.Fatal("first request did not start")
 	}
 	d.Configure(Config{Enabled: true, URL: server.URL + "/replacement?token=replacement-secret"})
-	close(canceled)
 	_, _ = d.TryEmit("client.deleted", map[string]string{"id": "second"})
-	close(release)
-	terminal := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered+s.Failed == 2 })
-	if terminal.Dropped != 0 || terminal.Failed != 0 || terminal.Delivered != 2 || terminal.LastError != "" || hits.Load() != 2 {
-		t.Fatalf("old request had one result and replacement succeeded: hits=%d status=%+v", hits.Load(), terminal)
+	close(releaseFirst)
+	terminal := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered == 1 })
+	if terminal.Dropped != 1 || terminal.Failed != 0 || terminal.Delivered != 1 || terminal.LastError != "" {
+		t.Fatalf("canceled old request must not be retried or attributed to replacement: status=%+v", terminal)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("canceled request and its replacement each reached the receiver once: attempts=%d", attempts.Load())
 	}
 	d.Configure(Config{Enabled: false, URL: server.URL + "/replacement"})
 	// The client returns promptly even if a handler has not yet unwound.
@@ -440,6 +437,7 @@ func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 	}
 	d.Close()
 	d.mu.Lock()
+	d.cfg.Enabled = true
 	d.status.Enabled = true
 	d.mu.Unlock()
 	if _, err := d.TryEmit("client.updated", nil); err != DeliveryClosed {
