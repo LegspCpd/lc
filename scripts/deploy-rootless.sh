@@ -246,6 +246,11 @@ LC_RELAY_LISTEN=:$PORT
 LC_PANEL_LISTEN=127.0.0.1:$PANEL_PORT
 LC_TLS_CERT=
 LC_TLS_KEY=
+# Optional remote dashboard HTTPS on an address in ports 1024..65535.
+# Empty listener keeps HTTP loopback only; empty keypair reuses relay TLS.
+LC_PANEL_TLS_LISTEN=
+LC_PANEL_TLS_CERT=
+LC_PANEL_TLS_KEY=
 EOF
   )
   chmod 0600 "$env_tmp"

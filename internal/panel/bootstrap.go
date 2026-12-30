@@ -31,10 +31,16 @@ type Options struct {
 	RelayListen string
 	CertFile    string
 	KeyFile     string
-	Version     string
-	Commit      string
-	BuildDate   string
-	Profile     string
+	// PanelTLSListen enables a separate HTTPS dashboard listener. Empty keeps
+	// the long-standing loopback HTTP-only administration plane. The optional
+	// dedicated certificate/key fall back to the relay's certificate/key.
+	PanelTLSListen   string
+	PanelTLSCertFile string
+	PanelTLSKeyFile  string
+	Version          string
+	Commit           string
+	BuildDate        string
+	Profile          string
 }
 
 func firstNonEmpty(values ...string) string {
@@ -268,6 +274,33 @@ func NewApp(opts Options) (*App, error) {
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{tlsCert},
 		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	if opts.PanelTLSListen != "" {
+		if _, _, splitErr := net.SplitHostPort(opts.PanelTLSListen); splitErr != nil {
+			return nil, fmt.Errorf("panel: invalid dashboard TLS listen address: %w", splitErr)
+		}
+		panelCertPath := firstNonEmpty(opts.PanelTLSCertFile)
+		panelKeyPath := firstNonEmpty(opts.PanelTLSKeyFile)
+		if (panelCertPath == "") != (panelKeyPath == "") {
+			return nil, errors.New("panel: dashboard TLS certificate and key must be configured together")
+		}
+		if panelCertPath == "" {
+			// A public relay certificate normally also names the dashboard
+			// hostname. Operators serving it from another name can opt into an
+			// independent keypair rather than weakening either listener.
+			panelCertPath, panelKeyPath = certPath, keyPath
+		}
+		panelCert, loadErr := tls.LoadX509KeyPair(panelCertPath, panelKeyPath)
+		if loadErr != nil {
+			return nil, fmt.Errorf("panel: load dashboard TLS keypair: %w", loadErr)
+		}
+		app.panelTLSConfig = &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{panelCert},
+			NextProtos:   []string{"h2", "http/1.1"},
+		}
+	} else if strings.TrimSpace(opts.PanelTLSCertFile) != "" || strings.TrimSpace(opts.PanelTLSKeyFile) != "" {
+		return nil, errors.New("panel: dashboard TLS certificate requires the dashboard TLS listener")
 	}
 	relay.SetObserver(app.traffic)
 	if err = relay.ReloadClients(store.enabledKeys()); err != nil {

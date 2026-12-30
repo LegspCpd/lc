@@ -14,19 +14,20 @@ import (
 
 // App is the management plane plus the in-process relay's runtime dependencies.
 type App struct {
-	store       *Store
-	relay       *lc.Server
-	sessions    *sessionManager
-	traffic     *trafficTracker
-	opts        Options
-	startedAt   time.Time
-	certPath    string
-	keyPath     string
-	tlsConfig   *tls.Config
-	mux         http.Handler
-	transportMu sync.Mutex
-	notifyMu    sync.Mutex
-	notify      eventNotifier
+	store          *Store
+	relay          *lc.Server
+	sessions       *sessionManager
+	traffic        *trafficTracker
+	opts           Options
+	startedAt      time.Time
+	certPath       string
+	keyPath        string
+	tlsConfig      *tls.Config
+	panelTLSConfig *tls.Config
+	mux            http.Handler
+	transportMu    sync.Mutex
+	notifyMu       sync.Mutex
+	notify         eventNotifier
 }
 
 // eventNotifier is the small boundary between the dashboard lifecycle and
@@ -73,6 +74,16 @@ func (a *App) RelayHandler() http.Handler { return a.relay.Handler() }
 
 // TLSConfig returns a defensive copy of the relay TLS configuration.
 func (a *App) TLSConfig() *tls.Config { return a.tlsConfig.Clone() }
+
+// PanelTLSConfig returns a defensive copy of the optional dashboard TLS
+// configuration. A nil result means the HTTPS listener is disabled. Serving
+// this configuration never changes the relay's ALPN or certificate choice.
+func (a *App) PanelTLSConfig() *tls.Config {
+	if a == nil || a.panelTLSConfig == nil {
+		return nil
+	}
+	return a.panelTLSConfig.Clone()
+}
 
 // RelayListen returns the persisted public relay listen address.
 func (a *App) RelayListen() string { return a.store.snapshot().Listen }
@@ -122,6 +133,11 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if r.TLS != nil {
+			// Only HTTPS responses may pin the browser to TLS. A plaintext
+			// loopback response must never be allowed to set transport policy.
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		if len(r.URL.Path) >= 5 && r.URL.Path[:5] == "/api/" {
 			h.Set("Cache-Control", "no-store")
 		}
