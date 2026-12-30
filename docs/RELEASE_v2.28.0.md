@@ -1,0 +1,116 @@
+# lc v2.28.0 — 离线抓包分布比较诊断
+
+发布日期：2026-12-30。
+
+这是一个只增加离线诊断工具的增量：`lc traffic-report` 在 `v2.16.0` 提供单份
+classic pcap 的逐流描述统计；`v2.28.0` 增加 `lc traffic-compare`，用同一
+解析口径比较两份捕获的包长与到达间隔量化分布。它不修改 LC-1、SOCKS5、
+中继、QUIC/包信封、fleet、订阅、面板、认证、配置或默认行为，也没有改变
+`traffic-report` 的 JSON schema。旧客户端、旧配置和默认路径保持。
+
+## 新增能力
+
+```sh
+lc traffic-compare -baseline baseline.pcap -candidate candidate.pcap
+lc traffic-compare -baseline baseline.pcap -candidate candidate.pcap -json
+lc traffic-compare -baseline baseline.pcap -candidate candidate.pcap -max-packets 100000 -max-flows 4096
+```
+
+两份抓包都是只读本地输入，工具不抓包、不联网、不发送或执行捕获内容、不解密、
+不自动改变发送参数。`-json` 写出 `lc-traffic-compare/v1`，默认写出文本；
+`-max-packets` / `-max-flows` 对两份输入分别生效，错误不产生部分比较。两个
+文件依次读取，没有并发发送或逐包配对。完整用法、示例与限制见
+[TRAFFIC_REPORT.md](TRAFFIC_REPORT.md#离线比较lc-traffic-comparev2280实验性)。
+
+输出保留两份捕获原有的聚合计数（含时间戳、线上字节等元数据），不输出逐流
+地址/端口、载荷、包级时间戳或原始样本。三个新增指标为：
+
+- `wire_length`：每个已分析包一次，单位字节，取 pcap 声明的原始线上长度。
+- `payload_length`：每个已分析包一次，单位字节，去掉链路/IP/TCP/UDP 头后的
+  有效载荷长度；是加密前后与计费均不同的线观测口径。
+- `inter_packet_gaps_ns`：每个单向 TCP/UDP 流内相邻且不倒退的记录一次，
+  单位纳秒；不跨方向或跨流，不制造负间隔，首包不贡献。
+
+### 固定量化、精确算术且无阈值
+
+长度与间隙都进入固定的 2101 桶直方图：`v < 2048` 单独成桶，`v >= 2048`
+按二次幂区间合并。`2048..4095`、`4096..8191` 等各共享一桶，`uint64`
+最大值也有明确桶。阈值以下保留逐单位差异，以上会丢失同桶幅值差异，TV 不随
+未量化距离线性变化。
+
+对每个指标，设两侧总样本数为 `A`、`B`，两侧各桶计数为 `a_i`、`b_i`，则：
+
+```text
+TV = sum_i |a_i * B - b_i * A| / (2 * A * B)
+```
+
+分子用整数交叉乘积求差并累加，再以浮点除得结果。TV 在 `[0,1]` 内，只描述
+归一化比例：`0` 为同一组非空桶上的比例一致，`1` 为非空桶完全不相交；
+样本量成比例变化不变。任一侧没有该指标的样本时，JSON 省略
+`total_variation`，保留两侧样本数，文本显示 `unavailable`。捕获的聚合统计、
+桶化结果和 TV 不回灌到任何配置或运行中的传输。
+
+这不是统计假设检验、分类器、通过阈值、自动调参或对真实观察者的检测率估计。
+它不做逐包配对、置信区间、标注数据拟合或真实浏览器/受限网络实验；相同
+边缘分布也不表示时序或同一应用。无样本、样本稀疏、单包、不同捕获点偏差、
+包数差异与量化损失都可能使读数不宜过度解释。它不能作为“强随机”、抗分类、
+抗封锁或“看起来像某应用”的证明。
+
+## 实现位置
+
+- [traffic_compare.go](../internal/lc/traffic_compare.go)：独立比较 schema、
+  定长直方图与分桶、整数分子 TV、公开的 `CompareTrafficFiles` /
+  `CompareTrafficCaptures`、`WriteTrafficComparison`。
+- [pcap.go](../internal/lc/pcap.go)：只给内部比较路径附加可选的三个采样
+  直方图；普通 `traffic-report` 不分配这些直方图，既有字段/行为不变。
+- [main.go](../cmd/lc/main.go)：`traffic-compare` 子命令、参数校验和 JSON/
+  文本输出入口。
+- [traffic_compare_test.go](../internal/lc/traffic_compare_test.go)：分桶、
+  距离算术、相同/部分重叠/单包合成夹具、JSON/文本、失败写出与拒绝输入。
+
+## 自动化验证
+
+本机仍只做静态检查（`gofmt`、`git diff --check`）；真实编译、单元、竞态、
+集成、跨平台构建和浏览器回归由 GitHub Actions 执行。
+
+实现提交 `14495cd` 的首次 Test 因新增测试中两组期望值写错而失败，编译、
+Vet 与 Build 均通过；随后仅两次修改测试夹具/期望：
+
+- `74ee850` 把“不相交”夹具从与 baseline 共享的 4096 桶改为独立桶；
+- `caf259c` 修正混合分布的手算期望为正确的 `0.5`。
+
+功能代码自 `14495cd` 起未因这些测试失败改变。修正候选
+`caf259c571128fda8e7039c7180a8d47ef74f973` 的托管流水线：
+
+| `main` 流水线 | 实际结果 |
+| --- | --- |
+| [Test 52755448981](https://github.com/LegspCpd/lc/actions/runs/52755448981) | 成功，3/3。Dashboard 类型检查/Vite、Linux amd64 Vet/单元与回环集成、Race/格式/脚本语法/记录层基准均通过。 |
+| [Build 52755448999](https://github.com/LegspCpd/lc/actions/runs/52755448999) | 成功，18/18：Dashboard 与 Linux 386/amd64/arm/arm64/mips/mipsle/mips64/mips64le/ppc64/ppc64le/s390x/riscv64/loong64、Android 386/amd64/arm/arm64。 |
+
+新增比较器测试实际覆盖：2047/2048/4095/4096/`1<<63`/最大值分桶边界；计数
+成倍但比例相同的 TV 0；不相交支持 TV 1；`{100×3,200}` 对 `{100,300}` 的
+TV 0.5；空侧不可用；同份混合抓包的三个 TV 均 0 且间隙样本数与既有报告
+一致；只改第二个包长度的捕获得到包长 TV 0.5、相同间隙 TV 0；单包两侧间隙
+不可用且包长 TV 1；JSON schema/字段/数值与无逐流地址；文本与写失败；文件
+输入、缺失文件、空/错误候选、包数上限和错误标签。测试不调用真实网络或
+真实抓包器，不验证真实浏览器拟合、检测规避或第三方协议。
+
+## 标签前浏览器验收
+
+非标签 [Acceptance and Release 52755708276](https://github.com/LegspCpd/lc/actions/runs/52755708276)
+验证了实际安装包的两条浏览器路径。首轮唯一失败是托管运行器的既有环境冲突：
+默认安装的 root 服务起监听 `:443` 时，该虚拟机上的 `outbound-proxy` 正占用
+`127.0.0.2:443`，日志为 `listen tcp :443: bind: address already in use`；
+rootless 用户安装及其 Chromium 验收已同时通过。未改动产品代码或工作流，
+对同一提交执行托管 `--failed` 重跑（attempt 2）后：
+
+- `Verify tests and stage artifacts`：成功；
+- `Default install + real Chromium acceptance`：成功；
+- `Rootless user install + real Chromium acceptance`：成功。
+
+非标签运行按设计跳过发布和公开资产下载测试。因此这次浏览器证据针对
+`caf259c` 对应代码；正式版本的发布与下载证据见下一节。
+
+## 发布与公开资产
+
+待正式标签、资产发布和下载核验后回填。
