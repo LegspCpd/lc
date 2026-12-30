@@ -101,3 +101,48 @@ CA。修正提交 `dacb4a464405c553b6c4bc847db137e2612bf5d7` 只修正测试：
 非 200/压缩/空响应/坏包/声明或流式超限拒绝、真实超时及取消分类、非法 URL
 和文件边界在联网前失败且不回显秘密。验收继续检查既有安装和面板，不执行
 新增 CLI 操作，也不把一次回环成功当作公网 CA、代理绕过或恶意端点审计。
+
+## 正式标签与公开产物
+
+包含功能说明的文档提交 `a0641de350cf0d3a0b05d14ca68f70d9a4d553dd` 先通过
+`main` 的 [Test 52695765412](https://github.com/LegspCpd/lc/actions/runs/52695765412)
+（3/3）、[Build 52695765278](https://github.com/LegspCpd/lc/actions/runs/52695765278)
+（18/18）及 [Acceptance 52695938780](https://github.com/LegspCpd/lc/actions/runs/52695938780)
+（默认与 rootless 均通过；非标签运行按设计不发布），随后才创建带说明的标签
+对象 `60877aa09fdf74d12e229608e8f2bbe7e1f355e7` 并推送 `v2.22.0`；标签
+指向该文档提交。最终标签不必以较早功能提交的结果代替自己的托管结果。
+
+标签触发的独立工作流中，[Test 52696691186](https://github.com/LegspCpd/lc/actions/runs/52696691186)
+3/3 成功，[Build 52696691152](https://github.com/LegspCpd/lc/actions/runs/52696691152)
+18/18 成功。[Acceptance and Release 52696868988](https://github.com/LegspCpd/lc/actions/runs/52696868988)
+的第一次尝试未通过默认安装作业：该次托管 runner 上的基础设施进程
+`outbound-proxy` 已监听 `127.0.0.2:443`，与产品按默认配置监听的 `:443`
+冲突，`lcd` 报 `bind: address already in use`；不是本版拉取逻辑或浏览器的
+断言失败。同一运行中 rootless 作业成功，发布及公开下载作业因未满足依赖而
+未执行，不能把第一次尝试当作发布证据。未修改代码或测试条件，重新运行同一
+标签工作流的第二次尝试全部 6/6 成功：
+
+| 标签重跑作业 | 实际结果 |
+| --- | --- |
+| Verify tests and stage artifacts | 成功，验证对应托管的测试与构建结果并暂存发布集。 |
+| Default install + real Chromium acceptance | 成功，默认路径/端口真实安装及清理，`4 passed (30.2s)`。 |
+| Rootless user install + real Chromium acceptance | 成功，普通用户真实安装、控制面/数据面回归及卸载，`4 passed (29.4s)`。 |
+| Publish tagged release assets | 成功，从已验收的暂存集发布正式资产。 |
+| Download published Linux release and smoke-test install | 成功，从公开 Release 下载、校验、以 root 配置安装并清理。 |
+| Download published Linux release and smoke-test rootless install | 成功，从公开 Release 下载、校验、以普通用户安装并清理。 |
+
+公开 [v2.22.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.22.0)
+于 2026-12-30 06:51:24 UTC 发布，不是草稿或预发布。共 36 个资产：17 个
+Linux/Android 目标归档、各归档的独立 `.sha256`、汇总 `SHA256SUMS` 和
+`install.sh`。可用 `gh release download v2.22.0 -R LegspCpd/lc` 获取。
+本机另从公开资产下载 `lc-linux-amd64.tar.gz`、其独立 `.sha256` 和
+`SHA256SUMS`，核对独立校验通过且两处归档摘要均为
+`77f53689070af4a60110865a417fb028fe84ea958c47d4064be736597aeb6675`。
+默认/rootless 标签安装日志中的二进制自报
+`lc v2.22.0 (a0641de350cf0d3a0b05d14ca68f70d9a4d553dd, built 2026-12-30T06:42:30Z, go1.24.13)`，
+`lcd` 报告相同版本、提交与构建时间。
+
+Linux 其他架构与 Android 仅在本版说明的托管构建范围内，Android 交叉构建与
+归档不等于真机运行验收。运行时证据是上述 Ubuntu amd64 的安装/浏览器测试和
+公开归档两档安装冒烟；没有对新增 `lc subscription fetch` 做真实公网服务、
+第三方客户端、Android UI 或生产订阅服务端到端证明，也没有独立审计。
