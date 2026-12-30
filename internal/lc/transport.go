@@ -115,6 +115,12 @@ type TransportConfig struct {
 	// require fragmentation and trade extra unreliable traffic for tolerance
 	// of isolated datagram loss. There is no acknowledgement or retransmission.
 	QUICDatagramFragmentRedundancy int `json:"lc_quic_datagram_fragment_redundancy,omitempty"`
+	// QUICDatagramPadding opt-ins an LC1P envelope that zero-pads every native
+	// datagram to exactly QUICDatagramFragmentSize bytes. It is deterministic
+	// length padding inside QUIC protection, not encryption or timing cover.
+	// A receiver must enable it to accept LC1P; enabled receivers still accept
+	// plain LC1D/LC1F from senders that have not opted in.
+	QUICDatagramPadding bool `json:"lc_quic_datagram_padding,omitempty"`
 }
 
 // NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
@@ -135,6 +141,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		QUICDatagrams:                  in.QUICDatagrams,
 		QUICDatagramFragmentSize:       in.QUICDatagramFragmentSize,
 		QUICDatagramFragmentRedundancy: in.QUICDatagramFragmentRedundancy,
+		QUICDatagramPadding:            in.QUICDatagramPadding,
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -200,6 +207,14 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		}
 		if out.QUICDatagramFragmentRedundancy < 1 || out.QUICDatagramFragmentRedundancy > MaxQUICDatagramFragmentRedundancy {
 			return TransportConfig{}, fmt.Errorf("lc: lc_quic_datagram_fragment_redundancy must be 1-%d extra copies per fragment", MaxQUICDatagramFragmentRedundancy)
+		}
+	}
+	if out.QUICDatagramPadding {
+		if !out.QUICDatagrams || out.Mode != TransportQUIC || out.QUICDatagramFragmentSize == 0 {
+			return TransportConfig{}, errors.New("lc: lc_quic_datagram_padding requires enabled LC1F fragmentation on the QUIC carrier")
+		}
+		if out.QUICDatagramFragmentSize < MinQUICDatagramPaddingSize {
+			return TransportConfig{}, fmt.Errorf("lc: lc_quic_datagram_fragment_size must be %d-%d bytes when lc_quic_datagram_padding is enabled", MinQUICDatagramPaddingSize, MaxQUICDatagramFragmentSize)
 		}
 	}
 	if out.Path == "" {

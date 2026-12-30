@@ -78,6 +78,10 @@ type Conn struct {
 	// nativeFragmentRedundancy is the number of extra LC1F copies per fragment.
 	// It is read-only after construction and only applies when fragmenting.
 	nativeFragmentRedundancy int
+	// nativeDatagramPadding wraps each outbound LC1D/LC1F in a fixed-length
+	// LC1P envelope of nativeFragmentSize bytes. Inbound LC1P is accepted
+	// only when this is enabled; ordinary LC1D/LC1F remain accepted.
+	nativeDatagramPadding bool
 	// fragmentSeq assigns distinct message ids within this authenticated conn.
 	fragmentSeq atomic.Uint64
 	// clientID is set by the server after the inner handshake proves the

@@ -235,4 +235,75 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != nativeSelection {
 		t.Fatalf("native Salamander transport not persisted: %d %s", status, body)
 	}
+
+	paddedSelection := nativeSelection
+	paddedSelection.QUICDatagramFragmentSize = 512
+	paddedSelection.QUICDatagramFragmentRedundancy = 1
+	paddedSelection.QUICDatagramPadding = true
+	status, _, body = afterNative.request(http.MethodPut, "/api/transport", map[string]any{"transport": paddedSelection})
+	if status != http.StatusOK {
+		t.Fatalf("select fixed-length padding: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != paddedSelection {
+		t.Fatalf("padded native datagram update = %+v, want %+v", got.Transport, paddedSelection)
+	}
+	for _, invalid := range []map[string]any{
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_padding": true}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fragment_size": lc.MinQUICDatagramPaddingSize - 1, "lc_quic_datagram_padding": true}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagram_fragment_size": 512, "lc_quic_datagram_padding": true}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fragment_size": 512, "lc_quic_datagram_padding": true}},
+	} {
+		if status, _, _ = afterNative.request(http.MethodPut, "/api/transport", invalid); status != http.StatusBadRequest {
+			t.Fatalf("invalid padding selection status = %d", status)
+		}
+	}
+	status, _, body = afterNative.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != paddedSelection {
+		t.Fatalf("invalid padding updates changed live transport: %d %s", status, body)
+	}
+	status, _, bundle = afterNative.request(http.MethodGet, "/api/clients/"+created.Client.ID+"/bundle", nil)
+	if status != http.StatusOK {
+		t.Fatalf("padded native datagram bundle: %d", status)
+	}
+	zr, err = zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundledPadding := false
+	for _, f := range zr.File {
+		if f.Name != "client.json" {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		var decoded lc.ClientConfig
+		decodeErr := json.NewDecoder(rc).Decode(&decoded)
+		_ = rc.Close()
+		if decodeErr != nil {
+			t.Fatalf("decode bundled padded client.json: %v", decodeErr)
+		}
+		bundledPadding = decoded.Transport == paddedSelection && decoded.ServerURL == "https://relay.example.test"+paddedSelection.Path
+	}
+	if !bundledPadding {
+		t.Fatal("fixed-length padding, fragment target and redundancy were not exported unchanged in client bundle")
+	}
+	afterPadded := newTestAPI(t, dir)
+	if status, _, body = afterPadded.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after padded restart: %d %s", status, body)
+	}
+	status, _, body = afterPadded.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != paddedSelection {
+		t.Fatalf("padded native datagram transport not persisted: %d %s", status, body)
+	}
+	sc, err = lc.LoadServerConfig(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Transport != paddedSelection {
+		t.Fatalf("standalone relay config did not persist padding: %+v", sc.Transport)
+	}
 }

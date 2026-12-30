@@ -105,14 +105,9 @@ func (s *Session) nativeReadLoop() {
 		if err != nil {
 			return
 		}
-		if len(raw) >= 4 && binary.BigEndian.Uint32(raw[:4]) == nativeDatagramFragmentMagic {
-			if s.nativeFragments == nil {
-				continue
-			}
-			raw = s.nativeFragments.add(raw, time.Now())
-			if raw == nil {
-				continue
-			}
+		raw = s.acceptNativeDatagram(raw, time.Now())
+		if raw == nil {
+			continue
 		}
 		id, payload, decodeErr := decodeNativeDatagram(raw)
 		if decodeErr != nil {
@@ -124,6 +119,30 @@ func (s *Session) nativeReadLoop() {
 		}
 		st.deliverDatagram(payload)
 	}
+}
+
+// acceptNativeDatagram optionally removes LC1P and reassembles LC1F before
+// the ordinary LC1D association lookup. A peer with padding enabled still
+// accepts plain LC1D/LC1F from a sender that has not opted in. Conversely,
+// padding-disabled peers drop LC1P, so padded senders require an updated peer.
+func (s *Session) acceptNativeDatagram(raw []byte, now time.Time) []byte {
+	if len(raw) >= 4 && binary.BigEndian.Uint32(raw[:4]) == nativeDatagramPaddingMagic {
+		if !s.conn.nativeDatagramPadding {
+			return nil
+		}
+		inner, err := unpadNativeDatagram(raw)
+		if err != nil {
+			return nil
+		}
+		raw = inner
+	}
+	if len(raw) >= 4 && binary.BigEndian.Uint32(raw[:4]) == nativeDatagramFragmentMagic {
+		if s.nativeFragments == nil {
+			return nil
+		}
+		raw = s.nativeFragments.add(raw, now)
+	}
+	return raw
 }
 
 // wait blocks until the record reader and every stream hook have returned.

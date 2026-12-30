@@ -461,30 +461,53 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   const nativeDatagrams = persistedNative.locator("input.quic-datagram-toggle");
   const fragmentSize = persistedNative.locator("input.quic-datagram-fragment");
   const redundancy = persistedNative.locator("select.quic-datagram-redundancy");
+  const datagramPadding = persistedNative.locator("input.quic-datagram-padding-toggle");
   await expect(nativeDatagrams).not.toBeChecked();
   await expect(fragmentSize).toBeDisabled();
   await expect(fragmentSize).toHaveValue("0");
   await expect(redundancy).toBeDisabled();
   await expect(redundancy).toHaveValue("0");
+  await expect(datagramPadding).not.toBeChecked();
+  await expect(datagramPadding).toBeDisabled();
   await nativeDatagrams.check();
   await expect(fragmentSize).toBeEnabled();
   await expect(redundancy).toBeDisabled();
+  await expect(datagramPadding).toBeDisabled();
   await fragmentSize.fill("64");
   await expect(redundancy).toBeEnabled();
+  await expect(datagramPadding).toBeDisabled();
   await redundancy.selectOption("1");
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("alert")).toContainText("0 (off) or 128–1200 bytes");
   await fragmentSize.fill("512");
   await expect(redundancy).toHaveValue("1");
+  await expect(datagramPadding).toBeEnabled();
+  await expect(datagramPadding).not.toBeChecked();
+  // LC1P needs six bytes inside the configured wire target. A 512-byte target
+  // can be selected, but lowering it to 133 clears the dependent padding
+  // choice; restoring 512 does not silently re-enable it.
+  await datagramPadding.check();
+  await fragmentSize.fill("133");
+  await expect(datagramPadding).not.toBeChecked();
+  await expect(datagramPadding).toBeDisabled();
+  await fragmentSize.fill("512");
+  await expect(datagramPadding).toBeEnabled();
+  await expect(datagramPadding).not.toBeChecked();
+  await datagramPadding.check();
   // Turning fragmentation off clears extra copies in the draft; selecting a
-  // valid size again must not silently restore the previous redundancy.
+  // valid size again must not silently restore redundancy or padding.
   await fragmentSize.fill("0");
   await expect(redundancy).toBeDisabled();
   await expect(redundancy).toHaveValue("0");
+  await expect(datagramPadding).not.toBeChecked();
+  await expect(datagramPadding).toBeDisabled();
   await fragmentSize.fill("512");
   await expect(redundancy).toBeEnabled();
   await expect(redundancy).toHaveValue("0");
+  await expect(datagramPadding).toBeEnabled();
+  await expect(datagramPadding).not.toBeChecked();
   await redundancy.selectOption("2");
+  await datagramPadding.check();
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("status")).toContainText("Enabling, disabling or changing the QUIC packet envelope closes old QUIC sessions");
   await expect(persistedNative.getByRole("alert")).toHaveCount(0);
@@ -494,9 +517,17 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persistedFragments.locator("input.quic-datagram-fragment")).toHaveValue("512");
   await expect(persistedFragments.locator("select.quic-datagram-redundancy")).toHaveValue("2");
   await expect(persistedFragments.locator("select.quic-datagram-redundancy")).toBeEnabled();
+  await expect(persistedFragments.locator("input.quic-datagram-padding-toggle")).toBeChecked();
+  await expect(persistedFragments.locator("input.quic-datagram-padding-toggle")).toBeEnabled();
   await expect(persistedFragments.locator(".transport-dirty")).toHaveCount(0);
-  // Return to gRPC for the measured installed-client echo below. Selecting a
-  // non-QUIC carrier clears the packet envelope and secret in the draft.
+  // A non-QUIC carrier clears all native-datagram options. Returning to QUIC
+  // before saving must not restore padding or fragmentation from the draft.
+  await transport.getByRole("radio", { name: /gRPC/ }).click();
+  await transport.getByRole("radio", { name: /QUIC/ }).click();
+  await expect(transport.locator("input.quic-datagram-toggle")).not.toBeChecked();
+  await expect(transport.locator("input.quic-datagram-padding-toggle")).not.toBeChecked();
+  await expect(transport.locator("input.quic-datagram-padding-toggle")).toBeDisabled();
+  // Return to gRPC for the measured installed-client echo below.
   await transport.getByRole("radio", { name: /gRPC/ }).click();
   const pathInput = transport.locator("input.mono-value").nth(0);
   await pathInput.fill("/e2e-acceptance");

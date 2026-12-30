@@ -61,19 +61,35 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 	if c.nativeFragmentRedundancy > 0 && c.nativeFragmentSize == 0 {
 		return false, errors.New("lc: native datagram fragment redundancy requires fragmentation")
 	}
+	if c.nativeDatagramPadding && (c.nativeFragmentSize < MinQUICDatagramPaddingSize || c.nativeFragmentSize > MaxQUICDatagramFragmentSize) {
+		return false, errors.New("lc: native datagram padding requires a fragment size of 134-1200 bytes")
+	}
 	raw := encodeNativeDatagram(id, payload)
-	if c.nativeFragmentSize > 0 && len(raw) > c.nativeFragmentSize {
-		fragments, err := fragmentNativeDatagram(raw, c.nativeFragmentSize, c.fragmentSeq.Add(1))
+	innerLimit := c.nativeFragmentSize
+	if c.nativeDatagramPadding {
+		// The padded LC1P datagram, not the inner LC1F fragment, is limited to
+		// nativeFragmentSize bytes. Leave room for the six-byte envelope.
+		innerLimit -= nativeDatagramPaddingHeaderSize
+	}
+	if c.nativeFragmentSize > 0 && len(raw) > innerLimit {
+		fragments, err := fragmentNativeDatagram(raw, innerLimit, c.fragmentSeq.Add(1))
 		if err != nil {
 			return false, err
 		}
 		for _, fragment := range fragments {
+			wire := fragment
+			if c.nativeDatagramPadding {
+				wire, err = padNativeDatagram(fragment, c.nativeFragmentSize)
+				if err != nil {
+					return false, err
+				}
+			}
 			// Copies are adjacent so each duplicate is suppressed by the
 			// receiver's pending entry. The completed-id window also covers
 			// reordering across the message boundary. Redundancy is fixed
 			// per fragment, not a retransmission after detecting loss.
 			for copy := 0; copy <= c.nativeFragmentRedundancy; copy++ {
-				if err := c.native.SendDatagram(fragment); err != nil {
+				if err := c.native.SendDatagram(wire); err != nil {
 					var tooLarge *quic.DatagramTooLargeError
 					if errors.As(err, &tooLarge) {
 						// Some copies may already be queued. The peer cannot
@@ -85,6 +101,13 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 			}
 		}
 		return true, nil
+	}
+	if c.nativeDatagramPadding {
+		var err error
+		raw, err = padNativeDatagram(raw, c.nativeFragmentSize)
+		if err != nil {
+			return false, err
+		}
 	}
 	err := c.native.SendDatagram(raw)
 	if err != nil {
