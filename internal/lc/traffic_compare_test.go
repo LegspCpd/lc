@@ -51,8 +51,8 @@ func TestTrafficHistogramQuantizationAndDistance(t *testing.T) {
 	mixedB.add(100)
 	mixedB.add(300)
 	mixed := compareTrafficHistograms(&mixedA, &mixedB)
-	if mixed.TotalVariation == nil || math.Abs(*mixed.TotalVariation-0.25) > 1e-12 {
-		t.Fatalf("mixed distance = %+v, want 0.25", mixed)
+	if mixed.TotalVariation == nil || math.Abs(*mixed.TotalVariation-0.5) > 1e-12 {
+		t.Fatalf("mixed distance = %+v, want 0.5", mixed)
 	}
 
 	unavailable := compareTrafficHistograms(&baseline, &empty)
