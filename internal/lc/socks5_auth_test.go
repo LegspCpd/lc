@@ -16,7 +16,23 @@ import (
 
 func startSOCKS5Negotiation(t *testing.T, auth *socks5Auth) (net.Conn, <-chan bool) {
 	t.Helper()
-	server, client := net.Pipe()
+	// A real loopback TCP pair buffers a whole malformed write even when the
+	// server rejects an early field without consuming the trailing octets.
+	// net.Pipe's synchronous Write would instead race the server's close.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	client, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := listener.(*net.TCPListener).AcceptTCP()
+	if err != nil {
+		_ = client.Close()
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_ = client.Close()
 		_ = server.Close()
@@ -216,12 +232,15 @@ func TestSOCKS5RequiredAuthRejectsMalformedRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 			requireNegotiationReply(t, conn, socksVersion, socksMethodUsernamePassword)
-			if _, err := conn.Write(tc.bytes); err != nil {
-				t.Fatal(err)
-			}
 			if tc.reply {
+				// The server may reject an early field and close without
+				// reading trailing bytes; the reply/result are the contract.
+				_, _ = conn.Write(tc.bytes)
 				requireNegotiationReply(t, conn, socksAuthVersion, socksAuthFailure)
 			} else {
+				if _, err := conn.Write(tc.bytes); err != nil {
+					t.Fatal(err)
+				}
 				// Closing our end lets the server observe EOF instead of waiting.
 				if err := conn.Close(); err != nil {
 					t.Fatal(err)
@@ -507,6 +526,67 @@ func TestFleetRejectsIncompleteLocalCredentials(t *testing.T) {
 				t.Fatalf("unexpected NewFleet validation error: %v", err)
 			}
 		})
+	}
+}
+
+func TestFleetWithoutTopCredentialsIgnoresChildPair(t *testing.T) {
+	child, _ := startFleetChildConfig(t)
+	child.SocksUsername = "ignored-child-user"
+	child.SocksPassword = "ignored-child-password"
+	raw, err := json.Marshal(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childPath := filepath.Join(t.TempDir(), "child-with-ignored-auth.json")
+	if err := os.WriteFile(childPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := fleetTestConfig(fleetStrategyPriority, FleetNodeConfig{Name: "child-auth-ignored", ConfigFile: childPath})
+	fleet, err := NewFleet(cfg)
+	if err != nil {
+		t.Fatalf("NewFleet without top-level credentials: %v", err)
+	}
+	defer func() {
+		if err := fleet.Close(); err != nil {
+			t.Errorf("Fleet.Close: %v", err)
+		}
+	}()
+	if fleet.socksAuth != nil {
+		t.Fatal("child credentials enabled authentication at the fleet listener")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- fleet.Serve(ctx, ln) }()
+	conn, err := dialSOCKSConnect(ln.Addr().String(), startTCPEcho(t), 10*time.Second)
+	if err != nil {
+		t.Fatalf("default fleet entry rejected no-auth greeting because of ignored child fields: %v", err)
+	}
+	payload := []byte("top-level unauthenticated fleet endpoint")
+	if _, err := conn.Write(payload); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		_ = conn.Close()
+		t.Fatalf("read echo: %v", err)
+	}
+	_ = conn.Close()
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("echo = %q, want %q", got, payload)
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatal(err)
 	}
 }
 
