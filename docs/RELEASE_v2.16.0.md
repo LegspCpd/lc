@@ -59,7 +59,45 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
 
 验收的自动化范围是合成捕获夹具与既有真实安装/浏览器回归，**没有**在 CI 中
 执行真实浏览器抓包、真实网络 DDoS/抗探测评估或 Android 真机运行；Android
-只验证交叉编译。代码和文档的公开发布核对记录将在打标后补入。
+只验证交叉编译。
+
+## 最终基线、标签与公开资产
+
+包含使用文档与首版发布说明的 `b89f8eb` 是打标基线，独立复验全部通过：
+
+- [Test 52655718410](https://github.com/LegspCpd/lc/actions/runs/52655718410)
+  的 Dashboard、Linux 单元/回环、竞态/格式/脚本检查 **3/3 成功**；
+  [Build 52655718467](https://github.com/LegspCpd/lc/actions/runs/52655718467)
+  **18/18 成功**（Dashboard、13 个 Linux 目标和 4 个 Android ABI）。
+- main 的 [Acceptance and Release 52655909628](https://github.com/LegspCpd/lc/actions/runs/52655909628)
+  首轮成功：默认安装+真实 Chromium `1 passed (25.2s)`，无 root 档 `1 passed
+  (23.7s)`；日志 `.tmp/v216-final-default.log`、`.tmp/v216-final-rootless.log`。
+  推送 main 不发布资产，相关作业按设计跳过。
+- 在该绿色基线创建并推送 annotated tag `v2.16.0`（标签对象
+  `b1b4bddc76cdd4fbb14590f155422e2097cabcef` 指向 `b89f8eb`）。标签触发的
+  [Test 52656424599](https://github.com/LegspCpd/lc/actions/runs/52656424599)
+  **3/3 成功**、[Build 52656424943](https://github.com/LegspCpd/lc/actions/runs/52656424943)
+  **18/18 成功**、[Acceptance and Release 52656605548](https://github.com/LegspCpd/lc/actions/runs/52656605548)
+  **全部作业成功**。两档真实 Chromium 分别 `1 passed (26.6s)` / `1 passed
+  (29.7s)`；随后草稿发布、从公开 Release 下载的两档 Linux 冒烟也成功
+  （`.tmp/v216-tag-default.log`、`.tmp/v216-tag-rootless.log`、
+  `.tmp/v216-public-smoke-default.log`、`.tmp/v216-public-smoke-rootless.log`）。
+- [公开 Release v2.16.0](https://github.com/LegspCpd/lc/releases/tag/v2.16.0)
+  已非草稿、非预发布，资产 ID `503285798`，UTC `2026-12-30T01:44:15Z` 发布，
+  共 **36 项**：17 个 Linux/Android `.tar.gz`、对应 17 个 `.sha256` 边车、
+  `install.sh` 和汇总 `SHA256SUMS`。公开冒烟报告实际下载的二进制为
+  `v2.16.0 (b89f8eb…, built 2026-12-30T01:40:51Z, go1.24.13)`；默认档验证
+  首次安装、systemd 启动、监听/认证边界、健康、幂等重部署和从公开 Release
+  自更新；无 root 档验证公开下载、校验、用户态启动、profile/version 健康、
+  认证边界和卸载清理。
+- 本机另行从公开 Release 下载 `lc-linux-amd64.tar.gz`、其边车与 `SHA256SUMS`，
+  实算 SHA-256 为
+  `b6418643ba1dddca72c0c28f857d7872287fd8e1e484e1806964c78f294b0ec0`，
+  与边车、汇总清单及 Releases API 服务端摘要一致。Android 产物只验证托管
+  交叉编译，未声称真机运行；其他架构也未由本机执行。
+
+本段是发布后补记在 main 的验证记录；正式标签和资产仍固定在上述已验收基线，
+补记不改动发布二进制或校验和。
 
 ## 兼容、限制与后续
 
