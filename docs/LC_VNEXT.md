@@ -1,11 +1,14 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-状态基线：`v2.17.0` 已由正式标签托管测试、18 项构建、两档 Linux 真实安装/
-Chromium 验收、公开产物下载冒烟与摘要核对确认，详细证据见
-[RELEASE_v2.17.0.md](RELEASE_v2.17.0.md)。本版的实验增量是在现有私有 `lc://` 链接与 fleet 之上增加
-仅面向 lc 的离线多节点密钥包（`lc subscription export/import`），不是在线
-订阅或第三方协议兼容。`v2.16.0` 已公开的增量是只读 classic pcap 的离线
-流量元数据报告，`v2.15.0` 是 fleet 冷却恢复探测；
+状态基线：`v2.18.0` 已由正式标签托管测试、18 项构建、两档 Linux 真实安装/
+Chromium 验收、公开产物下载与摘要核对确认，详细证据见
+[RELEASE_v2.18.0.md](RELEASE_v2.18.0.md)。本版的实验增量是 `lc probe`：
+按 fleet 配置对启用节点取得真实 LC-1 会话，以新认证 `PING` / `PONG` 帧在
+中继准入后确认双向存活，并输出人类可读或稳定 JSON 诊断报告。它不测外部
+网站、带宽或纯 RTT，不是完整故障转移或生产监控。`v2.17.0` 的增量为仅面向
+lc 的离线多节点密钥包（`lc subscription export/import`），不表示在线订阅、
+第三方协议兼容或已经完成优先级 3 的全部产品；`v2.16.0` 是只读 classic pcap
+的离线流量元数据报告，`v2.15.0` 是 fleet 冷却恢复探测；
 清单中标注“已实现”的
 基础增量已随相应标签交付；未实现项仍须保持“未实现”状态。这里没有第三方安全
 审计、真实伊朗/俄罗斯网络测量或浏览器抓包拟合结论。项目继续按**实验性软件**
@@ -100,6 +103,25 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 
 ## 4. 实际验收记录（按时间倒序）
 
+- `v2.18.0` 的认证存活探测最终代码 `e9aba5c7261673b1870ee3f231bc5cba80b829fe`
+  通过 [Test 52666863310](https://github.com/LegspCpd/lc/actions/runs/52666863310)
+  3/3、[Build 52666863389](https://github.com/LegspCpd/lc/actions/runs/52666863389)
+  18/18 和 [Acceptance 52667030182](https://github.com/LegspCpd/lc/actions/runs/52667030182)
+  的产物校验及两档真实 Chromium 回归（`22.5s` / `26.0s`）。文档基线
+  `2f0f876ac524410aaeb80317ce10cac3a5fcd1d0` 的
+  [Test 52667947776](https://github.com/LegspCpd/lc/actions/runs/52667947776)
+  3/3、[Build 52667947741](https://github.com/LegspCpd/lc/actions/runs/52667947741)
+  18/18 与 [Acceptance 52668127323](https://github.com/LegspCpd/lc/actions/runs/52668127323)
+  的产物校验及两档回归（`22.5s` / `21.6s`）也通过。正式标签
+  `v2.18.0` 的 [Test 52668588175](https://github.com/LegspCpd/lc/actions/runs/52668588175)
+  3/3、[Build 52668588160](https://github.com/LegspCpd/lc/actions/runs/52668588160)
+  18/18、[Acceptance and Release 52668775961](https://github.com/LegspCpd/lc/actions/runs/52668775961)
+  6/6 全部成功；两档发布前真实浏览器场景为 `26.0s` / `26.3s`，发布后的两档
+  公开下载、摘要与安装冒烟均成功。发布资产、独立下载的 amd64 归档与安装
+  脚本摘要核对见 [v2.18.0 发布说明](RELEASE_v2.18.0.md)。此前首轮探针测试
+  暴露异步准入断言与真实服务器确认语义的缺口，最终通过新增 `PING` /
+  `PONG` 修复，没有把失败运行记作通过；证据均为 GitHub 托管 Linux 回环与
+  安装验收，不声称为真实公网或多地区节点实测。
 - 分传输/分客户端流量总账与访问策略的最终 `main` 提交
   `6b8cf0c814b6deb76bbf575c5e61596f185f7ac9` 已通过三条真实托管流水线：
   [Test 52599387388](https://github.com/LegspCpd/lc/actions/runs/52599387388)

@@ -108,6 +108,39 @@ GitHub Actions 执行；本机只做静态格式、差异与脚本语法检查�
 ### 文档基线与公开交付
 
 文档更新见 `docs/PROBE.md`、`docs/PROTOCOL.md`、`docs/FLEET.md`、
-`docs/LC_VNEXT.md` 与 `README.md`。文档提交、其托管运行、正式标签
-`v2.18.0` 及从公开 Release 下载的产物/摘要/安装复验证据，将在该标签完成后
-补全于本节；没有把本地静态检查替代远端结果。
+`docs/LC_VNEXT.md` 与 `README.md`。文档提交
+`2f0f876ac524410aaeb80317ce10cac3a5fcd1d0`（父提交 `e9aba5c`）的
+[Test 52667947776](https://github.com/LegspCpd/lc/actions/runs/52667947776)
+**3/3 成功**，[Build 52667947741](https://github.com/LegspCpd/lc/actions/runs/52667947741)
+**18/18 成功**；自动触发的
+[Acceptance and Release 52668127323](https://github.com/LegspCpd/lc/actions/runs/52668127323)
+中暂存产物校验、默认安装 Chromium、普通用户 rootless 安装 Chromium 全部
+成功（`1 passed (22.5s)` / `1 passed (21.6s)`），并完成两档清理；三个仅
+推送 `main` 不执行的发布/公网复验 job 按设计跳过。没有把本地静态检查替代
+远端结果。
+
+### 正式标签与公开产物
+
+在上述全绿文档基线提交上创建并推送经过托管验证的正式标签 `v2.18.0`
+（附注标签对象 `ee143e40637b77eebcbe795505a7f032b40ab05b`）：
+
+- [标签 Test 52668588175](https://github.com/LegspCpd/lc/actions/runs/52668588175)
+  **3/3 成功**；[标签 Build 52668588160](https://github.com/LegspCpd/lc/actions/runs/52668588160)
+  **18/18 成功**，含 Dashboard 与 17 个 Go 目标。
+- [Acceptance and Release 52668775961](https://github.com/LegspCpd/lc/actions/runs/52668775961)
+  **6/6 作业成功**：核验远端测试与暂存归档、默认安装真实 Chromium、无 root
+  安装真实 Chromium、发布标签资产、从已发布公开 Release 下载并冒烟默认安装、
+  从公开 Release 下载并冒烟无 root 安装。两档发布前浏览器场景分别
+  `1 passed (26.0s)` / `1 passed (26.3s)`，均完成清理；发布后的两次公开下载
+  安装验收也均成功。
+- [公开 Release](https://github.com/LegspCpd/lc/releases/tag/v2.18.0) 已发布且
+  非草稿/非预发布，共 **36 个资产**：17 个平台归档、17 个独立 `.sha256`、
+  `SHA256SUMS` 与 `install.sh`。其中本轮在下载目录额外核对
+  `lc-linux-amd64.tar.gz`（16,084,285 字节）实际 SHA-256
+  `a5bcbc9a34dcf66a8bfc660a200d7dd333f03dfe45bee36082b282c3b5fff851`
+  与清单、独立摘要文件和 GitHub Release API 的 `sha256:` digest 一致；
+  `install.sh`（7,862 字节）实际摘要
+  `55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`
+  与 API digest 一致。本机没有执行下载的 Linux 二进制，也没有逐一重新下载
+  全部 36 个资产；实际安装与两档运行证据来自上述托管作业。平台支持范围仍是
+  Linux 与静态交叉编译的 Android，新增探针不改变这一点。
