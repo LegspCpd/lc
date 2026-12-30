@@ -133,6 +133,17 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.17.0` 的实验增量**是仅面向 lc 的**离线多节点订阅包**：
+`lc subscription export -config fleet.json -out NEW_FILE [-format base64|plain]`
+从 fleet 的启用节点生成完整 `lc://` 链接列表，`lc subscription import -file
+PACK -dir NEW_DIR [-listen 127.0.0.1:1080]` 将其物化到新目录，生成可直接交给
+`lc fleet` 的配置。导出只写新建的 `0600` 私有文件，拒绝覆盖；导入先在私有
+暂存目录验证并整套提交，普通失败不留下目标或已写节点。包内有客户端私钥和
+可选私有 CA；plain 与 base64 都不是加密或访问控制。它是离线密钥包，不是
+在线订阅 URL、自动刷新或第三方客户端表单，也不兼容 Clash、sing-box 等
+订阅格式。格式、权限、恢复边界和验证范围见
+[docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md)。
+
 **`v2.16.0` 的实验增量**是离线流量元数据报告
 `lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]`。
 它只读取 classic pcap，不联网、不执行抓包内容、不解密也不改写文件；汇总
@@ -180,7 +191,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 的 1..3 条随机认证开头填充。它们是有界启发式参数，**没有**用真实浏览器抓包
 拟合、没有改变固定长度握手，也没有独立审计；旧配置省略档位时完整保留原
 互操作行为。`lc link` / `lc import-link` 提供 `lc://`（导入也接受 `lc1://`）
-自包含节点链接。完整清单的正确性边界、兼容矩阵与逐项状态见
+自包含节点链接，`v2.17.0` 起可打包为上述离线订阅文件。完整清单的正确性边界、兼容矩阵与逐项状态见
 [docs/LC_VNEXT.md](docs/LC_VNEXT.md)；未完成项不存在于本版本，不能由名称推断。
 实验性 `lc fleet -config fleet.json` 进一步提供单端口多节点入口：每个新 SOCKS5
 连接按 `priority` 或 `round-robin` 选节点，会话获取失败后冷却并尝试其余节点。
@@ -650,7 +661,10 @@ lc client -config ./imported/client.json
 
 导出器接受 `lc://` 链接并始终输出带 `lc_` 字段名的版本化 payload；导入器同时
 接受 `lc://` 与 `lc1://`。不会覆盖已有文件，新建目录/文件分别用 `0700/0600`。
-链接目前不是订阅，也不包含服务器证书或自动决定 TUN/路由。
+单链接本身不是订阅包，也不包含服务器证书或自动决定 TUN/路由。`v2.17.0`
+新增的 `lc subscription export/import` 可将多个私有链接离线打包/导入为新
+fleet，见 [离线订阅包](docs/SUBSCRIPTIONS.md)；它不提供在线拉取或第三方订阅
+兼容性，`base64` 也只是编码而非加密。
 
 客户端 SOCKS5 默认监听 `127.0.0.1:1080`，支持无认证的 CONNECT 与 UDP ASSOCIATE。
 它没有用户名密码认证；**不要**把监听地址设为公网接口。UDP 可由支持 SOCKS5 UDP
