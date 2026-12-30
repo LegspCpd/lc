@@ -446,6 +446,11 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 	if err != nil {
 		return
 	}
+	if mode == TransportQUIC && s.transportSnapshot().QUICDatagrams {
+		if endpoint, ok := records.ReadWriteCloser.(nativeDatagramTransport); ok {
+			conn.native = &countedNativeDatagrams{endpoint: endpoint, records: records}
+		}
+	}
 	// Count and publish a session only after the inner key exchange has named
 	// an allowed client. In particular, QUIC has no outer ticket: its outer TLS
 	// proves possession of the relay certificate, not the client's identity.
@@ -481,6 +486,9 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 		defer func() { observer.SessionClosed(conn.clientID, records.rx.Load(), records.tx.Load()) }()
 	}
 	hooks := sessionHooks{onOpen: s.handleOpen, onOpenUDP: s.handleOpenUDP}
+	if conn.native != nil {
+		hooks.onOpenNativeUDP = s.handleOpenNativeUDP
+	}
 	sess := newSession(conn, false, hooks)
 	sess.telemetry = meter
 	meter.done = sess.Closed()
@@ -562,6 +570,14 @@ func (s *Server) handleOpen(st *Stream, payload []byte) {
 }
 
 func (s *Server) handleOpenUDP(st *Stream) {
+	s.handleUDPAssociation(st, false)
+}
+
+func (s *Server) handleOpenNativeUDP(st *Stream) {
+	s.handleUDPAssociation(st, true)
+}
+
+func (s *Server) handleUDPAssociation(st *Stream, native bool) {
 	udp, err := net.ListenUDP("udp", nil)
 	if err != nil {
 		_ = st.Reset("udp bind failed")
@@ -602,7 +618,17 @@ func (s *Server) handleOpenUDP(st *Stream) {
 			payload := make([]byte, 0, len(source)+n)
 			payload = append(payload, source...)
 			payload = append(payload, buf[:n]...)
-			if writeErr := st.sess.conn.WriteFrame(FrameUDP, st.id, payload); writeErr != nil {
+			if native {
+				sent, sendErr := st.writeNativeDatagram(payload)
+				if sendErr != nil {
+					return
+				}
+				if !sent {
+					// RFC 9221 datagrams cannot be fragmented. The current
+					// path-MTU allowance may be smaller than maxFramePayload.
+					continue
+				}
+			} else if writeErr := st.sess.conn.WriteFrame(FrameUDP, st.id, payload); writeErr != nil {
 				return
 			}
 			if meter := st.sess.telemetry; meter != nil {

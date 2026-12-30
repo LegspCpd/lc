@@ -1,0 +1,92 @@
+package lc
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+
+	quic "github.com/quic-go/quic-go"
+)
+
+// RFC 9221 application datagrams are an optional transport for UDP
+// associations. They are carried and protected by the same authenticated QUIC
+// connection as the LC-1 control stream, but are not LC-1 records: they are
+// unreliable, unfragmented, and never retransmitted.
+const (
+	nativeDatagramMagic      = uint32(0x4c433144) // "LC1D"
+	nativeDatagramHeaderSize = 12                 // magic + big-endian uint64 stream id
+)
+
+var errMalformedNativeDatagram = errors.New("lc: malformed native QUIC datagram")
+
+// nativeDatagramTransport is implemented by quicCarrier. It is kept separate
+// from io.ReadWriteCloser so ordinary carriers do not gain a datagram path.
+type nativeDatagramTransport interface {
+	SendDatagram(p []byte) error
+	ReceiveDatagram(ctx context.Context) ([]byte, error)
+}
+
+func encodeNativeDatagram(id uint64, payload []byte) []byte {
+	raw := make([]byte, nativeDatagramHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(raw[:4], nativeDatagramMagic)
+	binary.BigEndian.PutUint64(raw[4:nativeDatagramHeaderSize], id)
+	copy(raw[nativeDatagramHeaderSize:], payload)
+	return raw
+}
+
+func decodeNativeDatagram(raw []byte) (uint64, []byte, error) {
+	if len(raw) < nativeDatagramHeaderSize || binary.BigEndian.Uint32(raw[:4]) != nativeDatagramMagic {
+		return 0, nil, errMalformedNativeDatagram
+	}
+	id := binary.BigEndian.Uint64(raw[4:nativeDatagramHeaderSize])
+	if id == 0 || id%2 == 0 {
+		return 0, nil, errMalformedNativeDatagram
+	}
+	return id, raw[nativeDatagramHeaderSize:], nil
+}
+
+// Conn.writeNativeDatagram returns sent=false, err=nil for a payload that
+// cannot fit in the current QUIC packet. Like a congested UDP socket, that is
+// a dropped datagram, not a reason to terminate its association.
+func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
+	if c.native == nil {
+		return false, errors.New("lc: native QUIC datagrams are not enabled on this connection")
+	}
+	if len(payload) > maxFramePayload {
+		return false, errors.New("lc: native datagram payload is too large")
+	}
+	err := c.native.SendDatagram(encodeNativeDatagram(id, payload))
+	if err != nil {
+		var tooLarge *quic.DatagramTooLargeError
+		if errors.As(err, &tooLarge) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// countedNativeDatagrams accounts for accepted RFC 9221 frames at the QUIC
+// application boundary. Their bytes belong in the session's transport usage,
+// alongside LC-1 record bytes, so payload never exceeds the serialized total.
+// The record counters still exclude QUIC packet headers and TLS protection.
+type countedNativeDatagrams struct {
+	endpoint nativeDatagramTransport
+	records  *countingReadWriteCloser
+}
+
+func (c *countedNativeDatagrams) SendDatagram(p []byte) error {
+	err := c.endpoint.SendDatagram(p)
+	if err == nil {
+		c.records.tx.Add(uint64(len(p)))
+	}
+	return err
+}
+
+func (c *countedNativeDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+	p, err := c.endpoint.ReceiveDatagram(ctx)
+	if len(p) > 0 {
+		c.records.rx.Add(uint64(len(p)))
+	}
+	return p, err
+}

@@ -406,6 +406,11 @@ func (c *Client) dialSession(ctx context.Context) (*Session, error) {
 		_ = raw.Close()
 		return nil, net.ErrClosed
 	}
+	if carrier, ok := raw.(*quicCarrier); ok && c.transportCfg.QUICDatagrams {
+		// The outer QUIC connection is now also authenticated by the pinned
+		// LC-1 server handshake. Attach its RFC 9221 queue only to this conn.
+		conn.native = carrier
+	}
 	sess := newSession(conn, true, sessionHooks{})
 	sess.start()
 	return sess, nil

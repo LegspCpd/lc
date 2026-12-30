@@ -98,6 +98,10 @@ type TransportConfig struct {
 	// replacement for TLS or LC-1 authentication. Leading/trailing whitespace
 	// is trimmed. It is intentionally included in authenticated panel bundles.
 	QUICPacketPassword string `json:"lc_quic_packet_password,omitempty"`
+	// QUICDatagrams opts SOCKS5 UDP associations into RFC 9221 native QUIC
+	// datagrams. Both peers must enable it; default false preserves the
+	// reliable LC-1 UDP stream. It is available only on the QUIC carrier.
+	QUICDatagrams bool `json:"lc_quic_datagrams,omitempty"`
 }
 
 // NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
@@ -115,6 +119,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		OpeningPadCount:       in.OpeningPadCount,
 		QUICPacketObfuscation: strings.ToLower(strings.TrimSpace(in.QUICPacketObfuscation)),
 		QUICPacketPassword:    strings.TrimSpace(in.QUICPacketPassword),
+		QUICDatagrams:         in.QUICDatagrams,
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -157,6 +162,9 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		if size := len(out.QUICPacketPassword); size < MinQUICPacketPasswordBytes || size > MaxQUICPacketPasswordBytes {
 			return TransportConfig{}, fmt.Errorf("lc: QUIC packet password must be %d-%d bytes after trimming whitespace", MinQUICPacketPasswordBytes, MaxQUICPacketPasswordBytes)
 		}
+	}
+	if out.QUICDatagrams && out.Mode != TransportQUIC {
+		return TransportConfig{}, errors.New("lc: lc_quic_datagrams requires the QUIC carrier")
 	}
 	if out.Path == "" {
 		out.Path = legacyPath

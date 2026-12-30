@@ -21,6 +21,7 @@ export interface TransportConfig {
   idle_cover_ms: number;
   lc_quic_packet_obfuscation?: QUICPacketObfuscation;
   lc_quic_packet_password?: string;
+  lc_quic_datagrams?: boolean;
 }
 
 export interface TransportUsage {

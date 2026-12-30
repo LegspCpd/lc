@@ -99,10 +99,11 @@ Webhook 或零丢失事件总线；接口、负载、限制与验证方式见
 `v2.9.0` 增加第五种外层载体 `quic`：中继在同一个公开监听端口上同时接收 TCP/TLS
 与 UDP，QUIC 使用 TLS 1.3 和专用 ALPN `lc-quic-v1`，每条连接的一条双向流承载
 一条 LC-1 会话。它使用 Go `crypto/tls`，因此浏览器 uTLS 指纹档只适用于此前的
-TCP 载体；没有 0-RTT、HTTP/3 伪装、原生 Salamander 兼容或 QUIC DATAGRAM。
-另有默认关闭的实验性 lc 自有 UDP 包信封，见下文。SOCKS5
-UDP 关联仍由 LC-1 封装在 QUIC 可靠流内，保留 lc 自己的尽力而为中继语义，不会
-因外层改用 QUIC 就获得 Hysteria2 的原生 UDP 数据报调度或丢包容忍特性。所有载体
+TCP 载体；没有 0-RTT、HTTP/3 伪装或原生 Salamander 兼容。另有默认关闭的实验性
+lc 自有 UDP 包信封，见下文。`v2.9.0` 初始的 SOCKS5 UDP 关联由 LC-1 封装在
+QUIC 可靠流内；`v2.25.0` 起可两端显式开启 RFC 9221 原生 QUIC 数据报，让该 UDP
+关联不做重传，但不会因此获得 Hysteria2 的原生调度、拥塞调优或丢包容忍性能
+保证。所有载体
 的会话计数和观察者统计现在只在内层客户端身份认证成功后开始；细节与部署要求见
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md)。
 
@@ -169,6 +170,16 @@ Argon2id 密码验证器，持久化到原 `panel.json`；修改名称、角色�
 角色矩阵、API、验证范围与限制见 [docs/RBAC.md](docs/RBAC.md) 和
 [v2.24.0 发布说明](docs/RELEASE_v2.24.0.md)。此前版本的实现与验证说明保留
 在各自的发布文档中。
+
+**`v2.25.0` 的实验增量**是 `quic` 载体上默认关闭的 SOCKS5 UDP 原生数据报：
+`transport.lc_quic_datagrams: true` 在服务端与客户端同时启用后，UDP 关联用
+同一经过认证的 QUIC 连接上的 RFC 9221 不可靠数据报传输，不再作为 LC-1 记录
+经可靠流重传。可靠流继续承载 LC-1 控制、TCP 及其它流量；UDP 载荷受路径允许
+大小约束，超限或丢失只丢弃而不分片重传。未知/未启用该能力的服务端只拒绝该
+原生关联，不静默降级；默认配置与旧客户端路径保持不变。它只覆盖 lc 内置 SOCKS5
+UDP，不是 Hysteria/其它 QUIC 客户端兼容层，也未为本机 TUN、第三方客户端、
+性能或抗探测性提供新保证。字段、帧格式、计量、切换与验证边界见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的原生quic数据报v2250)。
 
 **`v2.21.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的**显式证书/
 客户端 CA 轮询热重载**：`-panel-tls-reload-seconds` /
@@ -849,8 +860,11 @@ UDP 的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析�
   不超过 16 KiB，接收方按实际交付量归还信用。OPENED 仅在上游 TCP 已连接或 UDP
   已绑定后发送。
 - **UDP**：每个 SOCKS UDP ASSOCIATE 对应一条尽力而为的 UDP 流；保留数据报边界，
-  负载大时允许丢弃，不提供可靠性或重传。首个客户端数据报锁定对端 IP:端口，
-  不支持 SOCKS FRAG。服务器使用通配 UDP 套接字，因此源地址随每个数据报传回。
+  负载大时允许丢弃，不提供可靠性或重传。默认外层用 QUIC 时仍经 LC-1 记录在
+  可靠流上承载，重传可能阻塞同会话其它流；`v2.25.0` 两端显式 opt-in 的 RFC 9221
+  原生数据报只改变这个 UDP 关联的重传语义，不适用于 TCP。首个客户端数据报
+  锁定对端 IP:端口，不支持 SOCKS FRAG。服务器使用通配 UDP 套接字，因此源地址
+  随每个数据报传回。
 - **回落**：无效票据、错误路径/方法使用 cover；未配置 `cover_upstream` 时只有
   简单首页与 404。配置后反向代理其他请求，并移除形如 `LC1 …` 的 Authorization，
   避免把票据转发给上游。默认首页只是占位，不是拟真网站。

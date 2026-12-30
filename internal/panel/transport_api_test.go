@@ -129,7 +129,7 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	}
 
 	quicSelection := lc.TransportConfig{Mode: lc.TransportQUIC, Path: "/v2/quic-session", Fingerprint: lc.FingerprintGo, PaddingBlocks: 13, IdleCoverMS: 30000,
-		QUICPacketObfuscation: lc.QUICPacketObfuscationSalamander, QUICPacketPassword: "panel-persistence-test-secret"}
+		QUICPacketObfuscation: lc.QUICPacketObfuscationSalamander, QUICPacketPassword: "panel-persistence-test-secret", QUICDatagrams: true}
 	status, _, body = restarted.request(http.MethodPut, "/api/transport", map[string]any{"transport": quicSelection})
 	if status != http.StatusOK {
 		t.Fatalf("select QUIC: %d %s", status, body)

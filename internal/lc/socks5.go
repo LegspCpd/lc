@@ -184,7 +184,12 @@ func (c *Client) handleUDPAssociate(ctx context.Context, control net.Conn) {
 		return
 	}
 	openCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	st, err := sess.OpenUDP(openCtx)
+	var st *Stream
+	if c.transportCfg.QUICDatagrams {
+		st, err = sess.OpenNativeUDP(openCtx)
+	} else {
+		st, err = sess.OpenUDP(openCtx)
+	}
 	cancel()
 	if err != nil {
 		_ = udp.Close()
@@ -210,8 +215,9 @@ func (c *Client) handleUDPAssociate(ctx context.Context, control net.Conn) {
 // same SOCKS5 failure path without unsafe type assertions.
 func connCode(c net.Conn) net.Conn { return c }
 
-// relayUDP bridges one SOCKS5 UDP association to one best-effort LC-1 UDP
-// stream. The association ends when its TCP control connection closes.
+// relayUDP bridges one SOCKS5 UDP association to either best-effort LC-1 UDP
+// records or opted-in RFC 9221 QUIC datagrams. In both cases delivery is
+// unreliable and the association ends when its TCP control connection closes.
 func relayUDP(control net.Conn, udp *net.UDPConn, st *Stream, allowedIP net.IP) {
 	var once sync.Once
 	done := make(chan struct{})
@@ -267,7 +273,14 @@ func relayUDP(control net.Conn, udp *net.UDPConn, st *Stream, allowedIP net.IP) 
 				peer = &net.UDPAddr{IP: append(net.IP(nil), src.IP...), Port: src.Port, Zone: src.Zone}
 			}
 			peerMu.Unlock()
-			if writeErr := st.sess.conn.WriteFrame(FrameUDP, st.id, copyOf); writeErr != nil {
+			if st.kind == streamNativeUDP {
+				// A packet too large for the current QUIC MTU is dropped, just
+				// like an oversized UDP send; it must not tear down control.
+				if _, writeErr := st.writeNativeDatagram(copyOf); writeErr != nil {
+					stop()
+					return
+				}
+			} else if writeErr := st.sess.conn.WriteFrame(FrameUDP, st.id, copyOf); writeErr != nil {
 				stop()
 				return
 			}

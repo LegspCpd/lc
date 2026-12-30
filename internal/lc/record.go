@@ -35,6 +35,10 @@ const (
 	// stream id is zero and their payload is a fixed-size probe nonce.
 	FramePing FrameType = 10
 	FramePong FrameType = 11
+	// FrameOpenNativeUDP opens a SOCKS5 UDP association whose payload uses
+	// RFC 9221 QUIC datagrams rather than LC-1 FrameUDP records. The reliable
+	// OPEN/RESET exchange still provides association identity and lifecycle.
+	FrameOpenNativeUDP FrameType = 12
 )
 
 const (
@@ -65,6 +69,9 @@ type Frame struct {
 // failure is fatal to the session.
 type Conn struct {
 	rw io.ReadWriteCloser
+	// native is non-nil only when both the outer carrier and local policy
+	// enable native QUIC datagrams on this authenticated connection.
+	native nativeDatagramTransport
 	// clientID is set by the server after the inner handshake proves the
 	// client's key. It is never taken from an unauthenticated outer request.
 	clientID  string
@@ -142,7 +149,7 @@ func paddedRecordSize(n int) int {
 }
 
 func validFrameType(t FrameType) bool {
-	return t >= FrameOpen && t <= FramePong
+	return t >= FrameOpen && t <= FrameOpenNativeUDP
 }
 
 // recordWritePool holds complete wire buffers. A frame is encrypted in place

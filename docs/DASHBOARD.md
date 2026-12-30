@@ -528,8 +528,9 @@ Upgrade 四种 TCP 载体，`v2.9.0` 增加 UDP 上的 QUIC 载体（TLS 1.3、A
 `lc-quic-v1`、一条双向流承载 LC-1）。TCP 载体支持 Go、Chrome、Firefox、Safari、
 Edge、iOS 六种客户端 ClientHello 档；uTLS 只影响客户端 TLS 握手外形，六档不是
 六个真实浏览器版本，也没有 Android 指纹档。QUIC 使用 Go TLS，只接受 `golang`
-档，不是 HTTP/3，也不在原生的 QUIC DATAGRAM 上转发 SOCKS UDP。默认 cover 只有
-简单占位页和 404，可配置反向上游。
+档，不是 HTTP/3。`v2.25.0` 起两端可显式开启 RFC 9221 原生 QUIC 数据报来承载
+SOCKS UDP 关联；默认仍是 LC-1 可靠流，不自动降级。默认 cover 只有简单占位页
+和 404，可配置反向上游。
 
 它没有伪装成通用 Xray 面板，没有实现 REALITY 借用目标站点、Hysteria 原生协议
 或 Salamander 混淆、多级混淆、自适应或全链路流量整形，也没有经证明的抗主动

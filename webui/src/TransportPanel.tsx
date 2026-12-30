@@ -49,7 +49,8 @@ function draftFromTransport(transport: TransportConfig): TransportConfig {
     padding_blocks: transport.padding_blocks ?? 0,
     idle_cover_ms: transport.idle_cover_ms ?? 0,
     lc_quic_packet_obfuscation: transport.lc_quic_packet_obfuscation ?? "none",
-    lc_quic_packet_password: transport.lc_quic_packet_password ?? ""
+    lc_quic_packet_password: transport.lc_quic_packet_password ?? "",
+    lc_quic_datagrams: transport.lc_quic_datagrams ?? false
   };
 }
 
@@ -62,12 +63,13 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
   useEffect(() => {
     setDraft(draftFromTransport(transport));
   }, [transport.mode, transport.path, transport.fingerprint, transport.padding_blocks, transport.idle_cover_ms,
-    transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password]);
+    transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password, transport.lc_quic_datagrams]);
 
   const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint
     || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0)
     || draft.lc_quic_packet_obfuscation !== (transport.lc_quic_packet_obfuscation ?? "none")
-    || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "");
+    || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "")
+    || (draft.lc_quic_datagrams ?? false) !== (transport.lc_quic_datagrams ?? false);
 
   function edit(patch: Partial<TransportConfig>) {
     setDraft(current => ({ ...current, ...patch }));
@@ -110,7 +112,8 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         padding_blocks: draft.padding_blocks,
         idle_cover_ms: draft.idle_cover_ms,
         lc_quic_packet_obfuscation: envelope,
-        lc_quic_packet_password: packetPassword
+        lc_quic_packet_password: packetPassword,
+        lc_quic_datagrams: draft.mode === "quic" && (draft.lc_quic_datagrams ?? false)
       });
       setDraft(draftFromTransport(next.transport));
       onUpdated(next);
@@ -149,7 +152,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   className={draft.mode === mode.id ? "transport-mode active" : "transport-mode"}
                   onClick={() => edit(mode.id === "quic"
                     ? { mode: mode.id, fingerprint: "golang" }
-                    : { mode: mode.id, lc_quic_packet_obfuscation: "none", lc_quic_packet_password: "" })}
+                    : { mode: mode.id, lc_quic_packet_obfuscation: "none", lc_quic_packet_password: "", lc_quic_datagrams: false })}
                   disabled={busy}
                 >
                   <span className="transport-mode-top"><code>{mode.label}</code><span className="transport-radio" /></span>
@@ -225,6 +228,16 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   <small>{t("quicPacketPasswordHint")}</small>
                 </label>
               </div>
+              <label className="native-datagram-option">
+                <input
+                  type="checkbox"
+                  checked={draft.lc_quic_datagrams ?? false}
+                  onChange={event => edit({ lc_quic_datagrams: event.target.checked })}
+                  disabled={busy}
+                />
+                <span>{t("quicNativeDatagrams")}</span>
+              </label>
+              <small className="native-datagram-hint">{t("quicNativeDatagramsHint")}</small>
             </fieldset>
           )}
           <fieldset className="transport-fieldset shaping-fieldset">

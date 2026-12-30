@@ -348,8 +348,10 @@ BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外�
 本仓库实现上述 v1 的客户端、服务器、TCP CONNECT 与 UDP ASSOCIATE、第 6 节
 的四种 TCP 外层载体、`v2.9.0` 新增的 QUIC/UDP 载体，以及仅用于 TCP 载体的
 六种客户端 TLS 指纹；记录层随机额外填充与空闲 cover 对五种载体都生效。
-QUIC 只使用 Go TLS 指纹，SOCKS5 UDP 关联仍封装在 LC 可靠记录内，没有原生
-QUIC DATAGRAM；可选 lc 包信封只包裹外层数据报，不是原生 Salamander。未实现
+QUIC 只使用 Go TLS 指纹。默认 SOCKS5 UDP 关联仍封装在 LC 可靠记录内；
+`v2.25.0` 增加两端同时显式开启的实验性 RFC 9221 原生 QUIC DATAGRAM 关联，
+不改变 TCP、LC-1 记录或默认路径；可选 lc 包信封只包裹外层数据报，不是原生
+Salamander。未实现
 多路径调度、0-RTT、自有拥塞控制实验、REALITY 式借用
 站点、恒定速率流量、自适应整形或经过验证的抗主动探测伪装。CI 对不同架构只做编译测试，
 原生回环测试运行在 GitHub 提供的 Ubuntu amd64 runner 上；Android 及其它架构

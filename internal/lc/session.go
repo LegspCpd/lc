@@ -34,11 +34,13 @@ type streamKind uint8
 const (
 	streamTCP streamKind = iota
 	streamUDP
+	streamNativeUDP
 )
 
 type sessionHooks struct {
-	onOpen    func(*Stream, []byte)
-	onOpenUDP func(*Stream)
+	onOpen          func(*Stream, []byte)
+	onOpenUDP       func(*Stream)
+	onOpenNativeUDP func(*Stream)
 }
 
 // Session multiplexes TCP streams and UDP associations over one LC-1 Conn.
@@ -74,11 +76,39 @@ func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {
 }
 
 func (s *Session) start() {
+	if s.conn.native != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.nativeReadLoop()
+		}()
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		s.readLoop()
 	}()
+}
+
+// nativeReadLoop demultiplexes unreliable RFC 9221 datagrams by association
+// id. A malformed or late datagram is dropped, never fatal to the reliable
+// control session. ReceiveDatagram unblocks when the outer QUIC conn closes.
+func (s *Session) nativeReadLoop() {
+	for {
+		raw, err := s.conn.native.ReceiveDatagram(context.Background())
+		if err != nil {
+			return
+		}
+		id, payload, decodeErr := decodeNativeDatagram(raw)
+		if decodeErr != nil {
+			continue
+		}
+		st := s.lookup(id)
+		if st == nil || st.kind != streamNativeUDP {
+			continue
+		}
+		st.deliverDatagram(payload)
+	}
 }
 
 // wait blocks until the record reader and every stream hook have returned.
@@ -185,6 +215,37 @@ func (s *Session) handleFrame(f Frame) error {
 		st := newStream(s, f.StreamID, streamUDP)
 		s.streams[f.StreamID] = st
 		hook := s.hooks.onOpenUDP
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go func() {
+			defer s.wg.Done()
+			hook(st)
+		}()
+	case FrameOpenNativeUDP:
+		if s.roleClient {
+			return errors.New("lc: unexpected OPEN_NATIVE_UDP frame")
+		}
+		if f.StreamID == 0 || f.StreamID%2 == 0 {
+			return errors.New("lc: invalid client stream id")
+		}
+		if s.hooks.onOpenNativeUDP == nil {
+			// The peer may be newer than this relay or native datagrams may
+			// have been disabled. Refuse only this unreliable association;
+			// keep TCP streams and reliable UDP associations on the session.
+			return s.conn.WriteFrame(FrameReset, f.StreamID, []byte("native QUIC datagrams disabled"))
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return errors.New("lc: session is closed")
+		}
+		if _, exists := s.streams[f.StreamID]; exists {
+			s.mu.Unlock()
+			return errors.New("lc: duplicate stream id")
+		}
+		st := newStream(s, f.StreamID, streamNativeUDP)
+		s.streams[f.StreamID] = st
+		hook := s.hooks.onOpenNativeUDP
 		s.wg.Add(1)
 		s.mu.Unlock()
 		go func() {
@@ -351,6 +412,17 @@ func (s *Session) OpenUDP(ctx context.Context) (*Stream, error) {
 	return s.openStream(ctx, FrameOpenUDP, nil, streamUDP)
 }
 
+// OpenNativeUDP opens a SOCKS5-style UDP association whose data uses
+// unreliable RFC 9221 QUIC datagrams. It requires an opted-in QUIC session;
+// control messages remain on the reliable LC-1 stream. There is no silent
+// fallback to reliable UDP records: both peers must enable the feature.
+func (s *Session) OpenNativeUDP(ctx context.Context) (*Stream, error) {
+	if s.conn.native == nil {
+		return nil, errors.New("lc: native QUIC datagrams are not enabled on this session")
+	}
+	return s.openStream(ctx, FrameOpenNativeUDP, nil, streamNativeUDP)
+}
+
 // Stream is one multiplexed, flow-controlled byte stream or UDP association.
 // It implements io.ReadWriteCloser, with CloseWrite for TCP half-closing.
 type Stream struct {
@@ -491,6 +563,22 @@ func (s *Stream) deliverDatagram(payload []byte) {
 		// UDP is lossy. Dropping under pressure keeps the multiplexed session
 		// responsive for other streams and mirrors a congested UDP path.
 	}
+}
+
+// writeNativeDatagram sends one unreliable association datagram. sent=false,
+// err=nil means the payload exceeded the current QUIC packet allowance and
+// was dropped without affecting the association.
+func (s *Stream) writeNativeDatagram(payload []byte) (bool, error) {
+	if s.kind != streamNativeUDP {
+		return false, errors.New("lc: native datagram write on a non-native stream")
+	}
+	s.mu.Lock()
+	alive := !s.terminal && s.resetErr == nil
+	s.mu.Unlock()
+	if !alive {
+		return false, net.ErrClosed
+	}
+	return s.sess.conn.writeNativeDatagram(s.id, payload)
 }
 
 // Read consumes received TCP bytes and returns flow-control credit only for

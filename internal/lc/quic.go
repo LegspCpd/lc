@@ -15,8 +15,9 @@ import (
 
 // QUIC transport constants. A QUIC connection carries exactly one lc session
 // on one bidirectional stream; LC-1 still provides client identity, record
-// encryption, muxing and optional shaping inside that stream. No QUIC
-// datagrams, 0-RTT data or application-level keepalives are enabled.
+// encryption, muxing and optional shaping inside that stream. No 0-RTT data
+// or application-level keepalives are enabled. RFC 9221 datagrams are an
+// opt-in, unreliable transport for SOCKS5 UDP associations.
 const (
 	quicHandshakeTimeout = 10 * time.Second
 	quicSessionIdleTime  = 120 * time.Second
@@ -34,17 +35,24 @@ func serverQUICConfig() *quic.Config {
 		MaxIdleTimeout:        quicSessionIdleTime,
 		MaxIncomingStreams:    1,
 		MaxIncomingUniStreams: -1,
+		// Advertise datagram support on the listener. Whether a particular
+		// authenticated session may use it is still gated by its transport
+		// configuration; the client advertises RFC 9221 only when opted in.
+		EnableDatagrams: true,
 	}
 }
 
-func clientQUICConfig() *quic.Config {
+func clientQUICConfigWithDatagrams(enabled bool) *quic.Config {
 	return &quic.Config{
 		HandshakeIdleTimeout:  quicHandshakeTimeout,
 		MaxIdleTimeout:        quicSessionIdleTime,
 		MaxIncomingStreams:    -1,
 		MaxIncomingUniStreams: -1,
+		EnableDatagrams:       enabled,
 	}
 }
+
+func clientQUICConfig() *quic.Config { return clientQUICConfigWithDatagrams(false) }
 
 func quicServerTLSConfig(base *tls.Config) (*tls.Config, error) {
 	if base == nil {
@@ -81,6 +89,11 @@ type quicCarrier struct {
 func (c *quicCarrier) Read(p []byte) (int, error) { return c.stream.Read(p) }
 func (c *quicCarrier) Write(p []byte) (int, error) {
 	return c.stream.Write(p)
+}
+
+func (c *quicCarrier) SendDatagram(p []byte) error { return c.conn.SendDatagram(p) }
+func (c *quicCarrier) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+	return c.conn.ReceiveDatagram(ctx)
 }
 
 // Close ends both directions of the stream and closes the QUIC connection.
@@ -338,7 +351,7 @@ func (c *Client) openQUIC(parent context.Context, _ string) (io.ReadWriteCloser,
 		_ = packetConn.Close()
 	}
 	dialCtx, cancel := context.WithTimeout(parent, quicHandshakeTimeout)
-	conn, err := transport.Dial(dialCtx, addr, tlsCfg, clientQUICConfig())
+	conn, err := transport.Dial(dialCtx, addr, tlsCfg, clientQUICConfigWithDatagrams(c.transportCfg.QUICDatagrams))
 	cancel()
 	if err != nil {
 		cleanup()
