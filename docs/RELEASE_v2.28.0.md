@@ -111,6 +111,47 @@ rootless 用户安装及其 Chromium 验收已同时通过。未改动产品代�
 非标签运行按设计跳过发布和公开资产下载测试。因此这次浏览器证据针对
 `caf259c` 对应代码；正式版本的发布与下载证据见下一节。
 
-## 发布与公开资产
+## 正式标签与公开产物
 
-待正式标签、资产发布和下载核验后回填。
+2026-12-30 正式推送 annotated tag `v2.28.0`（标签对象
+`77ed3c0d4458ad1b442783af88cd54d751d6399a`，指向提交
+`cfbdb1dcbca9f2d674c4a56c092f6240cf7483e7`；包含功能 `14495cd`、两次
+测试修正 `74ee850`/`caf259c`、文档 `cfbdb1d`）。正式
+[Release v2.28.0](https://github.com/LegspCpd/lc/releases/tag/v2.28.0)
+于 `2026-12-30T13:17:58Z` 发布，非草稿、非预发布。
+
+该提交的 `main` 与标签构建均由托管流水线实际验证：
+
+| 正式流水线 | 实际结果 |
+| --- | --- |
+| [main Test 52757090086](https://github.com/LegspCpd/lc/actions/runs/52757090086) | 成功，3/3，`2026-12-30T13:13:39Z` 更新。 |
+| [main Build 52757090106](https://github.com/LegspCpd/lc/actions/runs/52757090106) | 成功，18/18，包含 Dashboard 及上表全部 Linux/Android 目标。 |
+| [tag Test 52757098135](https://github.com/LegspCpd/lc/actions/runs/52757098135) | 成功，3/3，`2026-12-30T13:14:20Z` 更新。 |
+| [tag Build 52757098406](https://github.com/LegspCpd/lc/actions/runs/52757098406) | 成功，18/18，`2026-12-30T13:14:23Z` 更新。 |
+| [正式 Acceptance and Release 52757516940](https://github.com/LegspCpd/lc/actions/runs/52757516940) | 成功，6/6；暂存核对、默认与实际 Chromium、rootless 与实际 Chromium、标签资产发布、默认公开下载安装冒烟、rootless 公开下载安装冒烟全部通过，`2026-12-30T13:18:22Z` 更新。 |
+
+同一提交先由 main 推送运行的
+[Acceptance 52757294923](https://github.com/LegspCpd/lc/actions/runs/52757294923)
+也成功完成暂存核对与两档实际浏览器验收（3 项成功），按非标签预期跳过
+3 个发布/下载作业；它不是正式发布证据，以上 `52757516940` 的六项才是。
+正式运行中默认浏览器作业的实际墙钟区间为 `13:15:23Z–13:17:17Z`，
+rootless 为 `13:15:23Z–13:16:52Z`；两个公开下载冒烟分别于 `13:18:09Z`
+和 `13:18:22Z` 成功结束。
+
+Release API 列出 **36 个公开资产**，全部状态为 `uploaded`：
+
+- 17 个 `.tar.gz` 平台归档与对应的 17 个 `.sha256` 文件：Android
+  `386`、`amd64`、`arm`、`arm64`；Linux `386`、`amd64`、`arm`、`arm64`、
+  `loong64`、`mips`、`mipsle`、`mips64`、`mips64le`、`ppc64`、`ppc64le`、
+  `riscv64`、`s390x`。归档大小从 `15,333,621` 字节（Linux arm）到
+  `16,565,701` 字节（Android 386）。
+- `install.sh`（7,862 字节）与合并清单 `SHA256SUMS`（1,506 字节）。
+
+发布后的只读核验从公开 Release 下载了全部 36 个文件（临时目录核验后清理）：
+17 个归档通过 `sha256sum -c SHA256SUMS`；随后在下载目录逐个计算全部 36 个
+文件的 SHA-256，与 GitHub Release API 提供的 `digest` 比较为
+**36/36 一致、0 不匹配**。其中
+`SHA256SUMS = 8a261dca67074a49f862f4bc5e7cf3a46fec7174e1b27ba19a043b9d6fffbfca`，
+`install.sh = 55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`。
+公开归档未声称经过代码签名或独立审计；哈希一致只表示下载内容和发布清单
+相符，不代替独立安全评审或真实网络拟合实验。
