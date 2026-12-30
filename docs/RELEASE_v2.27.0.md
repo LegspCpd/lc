@@ -101,5 +101,39 @@ Cookie、Webhook URL/令牌或测试通知内容；测试也确认这些已知�
 
 ## 正式标签与公开产物
 
-待正式标签与发布完成后在此记录标签对象、标签指向的提交、正式 Test/Build/
-Acceptance 结果、公开资产核验和最终文档 HEAD 回归。
+`v2.27.0` 是 annotated tag，标签对象为
+`3cae08311992694eeee9526ed62cbdef8582e2c6`，指向提交
+`af96945c5e1dfd21ca55a0fb6f41201819287f24`。该提交在修正后的功能/测试提交
+`309ecab` 之后只追加版本说明、仪表盘/路线图/RBAC 文档与本发布记录，生产代码、
+浏览器测试与二进制内容与修正末提交一致。正式标签触发的托管检查全部通过：
+
+| 正式流水线 | 实际结果 |
+| --- | --- |
+| [Test 52748948552](https://github.com/LegspCpd/lc/actions/runs/52748948552) | 成功，3/3：Dashboard 类型检查与 Vite、Linux amd64 `vet`/单元与回环集成、竞态/格式/脚本/浏览器测试语法。 |
+| [Build 52748948657](https://github.com/LegspCpd/lc/actions/runs/52748948657) | 成功，18/18：嵌入 Dashboard 与所有 Linux/Android 目标构建。 |
+| [Acceptance and Release 52749274937](https://github.com/LegspCpd/lc/actions/runs/52749274937) | 成功，6/6：暂存并核对所有目标、等待同一提交的测试通过、默认与 rootless 两档真实 Chromium 验收、仅从受验暂存集发布正式资产、从公开 Release 下载后对两档安装分别做清理式安装冒烟。默认档 `4 passed (42.4s)`、rootless 档 `4 passed (41.6s)`，含新增管理员审计界面场景。 |
+
+同一提交在主分支的推送预检也通过：Test
+[52748941522](https://github.com/LegspCpd/lc/actions/runs/52748941522) 3/3、
+Build [52748941596](https://github.com/LegspCpd/lc/actions/runs/52748941596)
+18/18。非标签验收
+[52749137230](https://github.com/LegspCpd/lc/actions/runs/52749137230)
+也完成暂存核对和两档真实验收，并如预期跳过发布与公开下载冒烟。这些非标签
+运行不发布资产、不替代正式标签运行或增加其成功计数。
+
+GitHub 公开 Release
+[lc v2.27.0](https://github.com/LegspCpd/lc/releases/tag/v2.27.0) 的 API 实测
+状态为已发布且非草稿、非预发布，`published_at` 为
+`2026-12-30T12:27:16Z`；共 **36** 个资产、合计 **264,980,790** 字节，含各
+目标压缩包、对应 `.sha256`、`SHA256SUMS` 与 `install.sh`。另从该公开 Release
+真实下载 `lc-linux-amd64.tar.gz`（16,277,479 字节），本机计算的 SHA-256 为
+`3ff8f7426c287ff4314015183c6653e1b0958e2d4cacc7fca1a00461eef79c79`，同时
+匹配 GitHub 资产的 `sha256:` 摘要、同名 sidecar 和 `SHA256SUMS` 清单，两次
+清单校验均通过。两档安装冒烟任务还从已发布资产实际完成下载、安装和清理；
+其它 Linux 与 Android 目标仍是交叉构建归档，不是每一种架构或 Android 真机
+的实机验证。
+
+正式标签与已发布资产保持不动；此后只有本验证记录及文档同步进入 `main`，
+不修改实现或重建本次产物。最终文档 HEAD 的托管 Test/Build 结果由该提交之后
+的运行记录保留。这里只陈述实际核验过的流水线、安装冒烟、公开摘要和权限/
+失败边界，不扩大为第三方安全审计、防篡改存储证明或生产适用性认证。

@@ -131,7 +131,14 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
   [Acceptance and Release 52747757147](https://github.com/LegspCpd/lc/actions/runs/52747757147)
   的暂存核对、默认与 rootless 真实 Chromium 验收全部通过，两档各
   `4 passed`（`35.8s`、`35.7s`），该非标签运行按预期跳过发布与下载冒烟。
-  正式标签、公开资产及之后的最终 HEAD 回归完成后另记。
+  正式 annotated tag 对象 `3cae083` 指向 `af96945`；标签
+  [Test 52748948552](https://github.com/LegspCpd/lc/actions/runs/52748948552)
+  3/3、[Build 52748948657](https://github.com/LegspCpd/lc/actions/runs/52748948657)
+  18/18、[Acceptance and Release 52749274937](https://github.com/LegspCpd/lc/actions/runs/52749274937)
+  6/6 成功，正式两档各 `4 passed`（默认 `42.4s`、rootless `41.6s`），并完成
+  公开下载安装冒烟。公开 36 个资产、合计 264,980,790 字节及实测摘要见
+  [v2.27.0 发布说明](RELEASE_v2.27.0.md)。此增量是前端呈现与浏览器验收，
+  不改服务端审计模型，也不扩大其不可变、告警或合规边界。
 - `v2.26.0` 是可选的实验性有界管理操作元数据审计，不改客户端、线协议、传输、
   Web 界面或默认配置。修正后的功能末提交 `74c6361` 的 `main`
   [Test 52741516689](https://github.com/LegspCpd/lc/actions/runs/52741516689)
