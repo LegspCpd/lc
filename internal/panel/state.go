@@ -19,6 +19,27 @@ import (
 
 const stateVersion = 1
 
+// maxAuditEvents bounds the durable administrator-operation log. The oldest
+// records are evicted once the ring is full. Sequence numbers are never reused.
+const maxAuditEvents = 256
+
+// AuditEvent records a successful state-changing administrator request. It is
+// deliberately metadata-only: request bodies, credentials, session cookies,
+// client keys, bundle data and webhook destinations must never be included.
+// The log is bounded and persisted with panel state. It is an operational
+// trail, not a tamper-evident signature, remote log, or billing ledger.
+type AuditEvent struct {
+	Sequence  uint64    `json:"sequence"`
+	Timestamp time.Time `json:"timestamp"`
+	Actor     string    `json:"actor"`
+	Operator  string    `json:"operator,omitempty"`
+	Role      string    `json:"role"`
+	Action    string    `json:"action"`
+	Method    string    `json:"method"`
+	Path      string    `json:"path"`
+	Status    int       `json:"status"`
+}
+
 // maxClientDevices bounds the per-identity concurrent-session limit accepted
 // by the management API. Zero always means unlimited.
 const maxClientDevices = 64
@@ -95,6 +116,8 @@ type State struct {
 	Clients             map[string]*ClientRecord   `json:"clients"`
 	Operators           map[string]*OperatorRecord `json:"operators,omitempty"`
 	Notifications       NotificationSettings       `json:"notifications"`
+	Audit               []AuditEvent               `json:"audit,omitempty"`
+	AuditLastSequence   uint64                     `json:"audit_last_sequence,omitempty"`
 	CreatedAt           time.Time                  `json:"created_at"`
 }
 
@@ -137,6 +160,13 @@ func newStore(dataDir string) (*Store, error) {
 	if st.Clients == nil {
 		st.Clients = make(map[string]*ClientRecord)
 	}
+	// Older state files simply have no audit history. If a future hand-edit
+	// adds records without advancing the high-water mark, never reuse a number.
+	for _, event := range st.Audit {
+		if event.Sequence > st.AuditLastSequence {
+			st.AuditLastSequence = event.Sequence
+		}
+	}
 	s.state = st
 	return s, nil
 }
@@ -171,6 +201,41 @@ func (s *Store) setNotifications(in NotificationSettings) error {
 		return err
 	}
 	return nil
+}
+
+// appendAudit assigns the next monotonic sequence number and persists the new
+// event in the same atomic file replacement used by other panel state. A
+// failed write restores both the ring and its high-water mark. Recording is
+// intentionally separate from the business mutation's commit: see audited().
+func (s *Store) appendAudit(event AuditEvent) (AuditEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	oldAudit, oldLast := s.state.Audit, s.state.AuditLastSequence
+	event.Sequence = oldLast + 1
+	event.Timestamp = event.Timestamp.UTC()
+	events := append(oldAudit, event)
+	if len(events) > maxAuditEvents {
+		events = append([]AuditEvent(nil), events[len(events)-maxAuditEvents:]...)
+	}
+	s.state.Audit = events
+	s.state.AuditLastSequence = event.Sequence
+	if err := s.saveLocked(); err != nil {
+		s.state.Audit, s.state.AuditLastSequence = oldAudit, oldLast
+		return AuditEvent{}, err
+	}
+	return event, nil
+}
+
+// auditHistory returns newest-first records and bounded totals for the
+// administrator-only read API.
+func (s *Store) auditHistory() (events []AuditEvent, capacity int, total uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	events = make([]AuditEvent, 0, len(s.state.Audit))
+	for i := len(s.state.Audit) - 1; i >= 0; i-- {
+		events = append(events, s.state.Audit[i])
+	}
+	return events, maxAuditEvents, s.state.AuditLastSequence
 }
 
 func randomBytes(n int) ([]byte, error) {
@@ -232,6 +297,7 @@ func (s *Store) snapshot() State {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := s.state
+	out.Audit = append([]AuditEvent(nil), s.state.Audit...)
 	out.Clients = make(map[string]*ClientRecord, len(s.state.Clients))
 	for id, rec := range s.state.Clients {
 		copyRec := cloneClientRecord(*rec)
