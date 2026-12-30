@@ -74,5 +74,31 @@ lcd \
 
 ## 正式标签与公开产物
 
-待标签流水线结束后在此记录实际托管结果、公开资产数量与摘要核验；预览、
-标签运行与公开下载状态不能相互替代。
+说明提交 `ce1fb31522eb92e05876b01ebefa8fd562c7c935` 先经 `main` 的
+[Test 52680935908](https://github.com/LegspCpd/lc/actions/runs/52680935908)、
+[Build 52680935936](https://github.com/LegspCpd/lc/actions/runs/52680935936)
+和 [Acceptance 52681099549](https://github.com/LegspCpd/lc/actions/runs/52681099549)
+的测试、18 项构建与两档真实安装/Chromium 验证，再在该提交上创建注解标签
+`v2.20.0`（标签对象 `7a348e46bbaec433c16f5820146df26f28c9566f`）。正式标签的
+[Test 52681711435](https://github.com/LegspCpd/lc/actions/runs/52681711435)
+3/3、[Build 52681711444](https://github.com/LegspCpd/lc/actions/runs/52681711444)
+18/18 与
+[Acceptance and Release 52681870104](https://github.com/LegspCpd/lc/actions/runs/52681870104)
+**6/6** 全部成功：
+
+- 暂存产物校验成功；默认安装与真实 Chromium 报告 `3 passed (30.0s)`，rootless
+  普通用户安装与真实 Chromium 报告 `3 passed (26.4s)`。两档都实际运行了新增
+  mTLS 场景，而非仅跑旧的 HTTPS 回归。
+- 发布作业从已验收的暂存集校验 `SHA256SUMS` 后创建非草稿、非预发布的
+  [公开 Release `v2.20.0`](https://github.com/LegspCpd/lc/releases/tag/v2.20.0)
+  （标题 `lc v2.20.0`，发布时间 `2026-12-30T04:54:49Z`）。GitHub API 核对为
+  **36 个公开资产**：17 个 Linux/Android 归档、17 个逐归档 `.sha256`、
+  `SHA256SUMS` 和 `install.sh`。
+- 两个仅消费公开标签的运行均成功下载安装并清理：默认档
+  `163039948109` 离线核验归档摘要/固定二进制，完成 systemd 安装与健康、回环
+  认证边界、幂等重部署及公开 Release 自更新；rootless 档 `163039948137`
+  核验公开下载与摘要，在不写 `/etc/lc`、`/var/lib/lc`、`/usr/local/bin/lc`
+  的情况下启动普通用户服务，检查版本/档位健康、未登录边界、卸载与残留清理。
+
+标签运行与公开产物核验如上；本记录没有把预览运行、交叉编译或回环浏览器
+测试冒充为独立安全审计、公网 CA 验证或长期公网部署结论。

@@ -238,8 +238,9 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)；可选 HTTPS 面板的
-> 首次详细验收见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)。
+> 与限制见 [v2.20.0 发布说明](docs/RELEASE_v2.20.0.md)；可选 HTTPS 面板的
+> 基础验收见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)，维护补丁见
+> [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)。
 
 ## 自动更新（v2.7.0）
 

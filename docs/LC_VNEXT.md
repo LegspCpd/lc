@@ -112,6 +112,28 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 
 ## 4. 实际验收记录（按时间倒序）
 
+- `v2.20.0` 为默认关闭的实验性 HTTPS 客户端证书 mTLS 门禁。功能提交
+  `7db66c1f3542ef255dfb12becb3dbf6d79f9a2ba` 经
+  [Test 52679798453](https://github.com/LegspCpd/lc/actions/runs/52679798453)
+  3/3、[Build 52679798389](https://github.com/LegspCpd/lc/actions/runs/52679798389)
+  18/18 和
+  [Acceptance 52679956586](https://github.com/LegspCpd/lc/actions/runs/52679956586)
+  的暂存产物、两档真实 Chromium 验证；两档各 `3 passed`（默认 `30.5s`、
+  rootless `31.5s`）。说明提交
+  `ce1fb31522eb92e05876b01ebefa8fd562c7c935` 在 `main` 又通过
+  [Test 52680935908](https://github.com/LegspCpd/lc/actions/runs/52680935908)、
+  [Build 52680935936](https://github.com/LegspCpd/lc/actions/runs/52680935936)
+  与 [Acceptance 52681099549](https://github.com/LegspCpd/lc/actions/runs/52681099549)。
+  正式标签 `v2.20.0` 的
+  [Test 52681711435](https://github.com/LegspCpd/lc/actions/runs/52681711435)
+  3/3、[Build 52681711444](https://github.com/LegspCpd/lc/actions/runs/52681711444)
+  18/18、[Acceptance and Release 52681870104](https://github.com/LegspCpd/lc/actions/runs/52681870104)
+  6/6 全部成功。标签浏览器默认档 `3 passed (30.0s)`、rootless 档
+  `3 passed (26.4s)`，均包含 OpenSSL 临时 PKI 下的持证成功/无证拒绝及真实
+  Chromium 出示客户端证书后的首次设置与刷新；默认端口仍明文可达，中继 TLS
+  配置不受影响。这不是对自动登录、管理员身份映射/RBAC、CRL/OCSP、热重载或
+  公网 CA 的验证。发布的 36 个公开资产、两档公开下载安装冒烟与摘要校验见
+  [v2.20.0 发布说明](RELEASE_v2.20.0.md)。
 - `v2.19.1` 是取消错误分类的维护补丁。归档证据提交 `87b47ba` 的 `main`
   流水线在既有探针测试中发现 `ws-utls` 过期 socket 返回普通 timeout 而非
   context 截止错误；`9b7675a` 的窄化归一与三个确定性单测经
