@@ -107,6 +107,23 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 
 ## 4. 实际验收记录（按时间倒序）
 
+- `v2.19.0` 的可选 HTTPS 管理入口功能提交为
+  `ec5e11f1737081d8f6e9cca375c7514481e331ee`，经
+  [Test 52671203731](https://github.com/LegspCpd/lc/actions/runs/52671203731)
+  3/3、[Build 52671203698](https://github.com/LegspCpd/lc/actions/runs/52671203698)
+  18/18 与 [Acceptance 52671375521](https://github.com/LegspCpd/lc/actions/runs/52671375521)
+  的暂存和两档真实 Chromium 回归（默认 `2 passed (24.2s)`、rootless `2 passed
+  (24.7s)`）。技术文档提交 `33540239477c872ffd91866eaccc71d0af2af755` 在
+  `main` 也通过三条流水线；正式标签 `v2.19.0` 的
+  [Test 52673185478](https://github.com/LegspCpd/lc/actions/runs/52673185478)
+  3/3、[Build 52673185483](https://github.com/LegspCpd/lc/actions/runs/52673185483)
+  18/18、[Acceptance and Release 52673355812](https://github.com/LegspCpd/lc/actions/runs/52673355812)
+  6/6 全部成功。标签两档浏览器为 `2 passed (24.8s)` / `2 passed (26.1s)`，
+  每档含既有流程与临时独立 `lcd` 的 TLS 1.3 HTTPS 设置、HSTS、`Secure`
+  会话、刷新及同进程明文健康回归；测试显式接受自签证书。发布后两档公开资产
+  下载、摘要/安装冒烟成功，Release、资产 SHA-256 与边界见
+  [v2.19.0 发布说明](RELEASE_v2.19.0.md)。这项记录不把 Playwright 自签场景
+  冒充为公网可信 CA、自动续期或 mTLS 实测，也没有把长期路线图标记完成。
 - `v2.18.0` 的认证存活探测最终代码 `e9aba5c7261673b1870ee3f231bc5cba80b829fe`
   通过 [Test 52666863310](https://github.com/LegspCpd/lc/actions/runs/52666863310)
   3/3、[Build 52666863389](https://github.com/LegspCpd/lc/actions/runs/52666863389)

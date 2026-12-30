@@ -64,3 +64,63 @@ runner 上执行，开发机只做格式化、语法检查、静态检查和文�
 这些结果证明所测 Linux runner/Chromium 与回环条件中的功能路径，不是第三方
 安全审计、所有浏览器/发行版矩阵、真实公网服务等级、证书供应商集成或抗审查
 测试。全量清单中未实现项见 [LC_VNEXT.md](LC_VNEXT.md)。
+
+## 正式标签与公开产物
+
+技术文档与首轮验证记录提交为
+`33540239477c872ffd91866eaccc71d0af2af755`（`docs(lc): document opt-in HTTPS
+dashboard and verification`）。它先在 `main` 上通过：Test
+[52672546620](https://github.com/LegspCpd/lc/actions/runs/52672546620) 3/3、
+Build [52672546595](https://github.com/LegspCpd/lc/actions/runs/52672546595)
+18/18、Acceptance and Release
+[52672713196](https://github.com/LegspCpd/lc/actions/runs/52672713196) 的暂存
+与两档真实 Chromium 均成功，三个仅标签发布/公开安装作业按事件跳过。
+
+随后在该提交上创建带说明的 `v2.19.0` 标签：标签对象
+`aed242a8cbf83356f0f5df155f78b1c39ea373cf`，peeled commit
+`3354023…`；推送后正式流水线实际结果：
+
+- **Test**
+  [52673185478](https://github.com/LegspCpd/lc/actions/runs/52673185478)
+  **3/3 成功**。作业 `163009140930`（Dashboard typecheck/构建）、
+  `163009426982`（Linux amd64 测试）、`163009427066`（竞态、格式、shell 及
+  浏览器测试语法）。
+- **Build**
+  [52673185483](https://github.com/LegspCpd/lc/actions/runs/52673185483)
+  **18/18 成功**：仪表盘及 13 个 Linux、4 个 Android 目标。这里只证明交叉
+  编译通过，Android 产物没有在本轮安装到真机执行。
+- **Acceptance and Release**
+  [52673355812](https://github.com/LegspCpd/lc/actions/runs/52673355812)
+  **6/6 成功**：`163009696445` 核验测试和暂存产物；`163010203374` 默认
+  systemd 安装与真实 Chromium；`163010203376` rootless 普通用户安装与真实
+  Chromium；`163010852802` 发布资产；`163011151196` 从公开 Release 下载的
+  rootless 安装冒烟；`163011151302` 公开归档的默认 systemd 安装、幂等重部署、
+  鉴权边界与自更新冒烟。两档浏览器各实际报告 **2 passed**（默认 **24.8s**，
+  rootless **26.1s**），包含既有场景与新 HTTPS 场景。时间只是 Playwright
+  场景用时，不是吞吐或抗探测测量。
+- 发布日志核对暂存归档并上传后，于 `2026-12-30T03:47:40Z`（Asia/Shanghai
+  11:47:40）公开 [v2.19.0](https://github.com/LegspCpd/lc/releases/tag/v2.19.0)。
+  GitHub API 的 `releases/latest` 返回该正式版：Release id `503389370`，
+  `draft=false`、`prerelease=false`，36 个资产全部 `uploaded`，合计
+  **262133920 字节**：17 个 Linux/Android 归档、17 个独立 `.sha256` 文件、
+  `SHA256SUMS` 和 `install.sh`。
+
+匿名 HTTPS 下载的 `SHA256SUMS` 为 **1506 字节**，SHA-256
+`5635be48346e2c87738f04dd537d722e0231aa986088c67e9fecadae98ade331`；
+其 17 行全部与 GitHub API 的对应归档摘要一致。匿名下载的
+`lc-linux-amd64.tar.gz` 为 **16096916 字节**，SHA-256
+`2cf8e3f379e2a9d733a52df8ecef96438fe6247bb318d93a2b61aaf384aa0760`；
+`install.sh` 为 **7862 字节**，SHA-256
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`；二者均
+与独立摘要/API 及实算一致。读取归档清单见 29 个条目，包含 `lc`、`lcd`、
+`lc-user`、`README.md`、`LICENSE`、`docs/PANEL_HTTPS.md` 和本发布说明；主机只
+下载、哈希并读取归档，没有执行其中的 Linux/Android 二进制。
+
+公开安装作业的最终日志分别记录：默认档 `Verified published v2.19.0: pinned
+binaries, first install, systemd startup, loopback auth boundary, health,
+idempotent redeploy and public-release self-update.`；rootless 档
+`Verified published v2.19.0 without root: public download, checksum,
+rootless startup, profile/version health, auth boundary and cleanup.`。
+这些是对实际公开资产的安装/基础运行核验；上述安装冒烟仍以默认回环明文管理
+端口为主，HTTPS 入口的真实 Chromium 证据来自标签发布前的同一提交两档场景，
+并未冒称公网证书、真实防火墙或长期远程运行演练。
