@@ -79,5 +79,22 @@
 
 ## 正式标签与公开产物核验
 
-正式标签流水线、Release ID、发布时间、全部资产摘要及公开下载复算结果
-待发布后回填。
+annotated 标签 `v2.37.0` 指向说明提交
+`86d220b4b3ea94526c6d219454dfb087e8a68eaf`（`86d220b`，其父提交为
+修复后的实现提交 `594d06b`）。正式流水线与
+[公开 Release](https://github.com/LegspCpd/lc/releases/tag/v2.37.0)
+的实际结果如下，时间均为 UTC：
+
+| 正式流水线/产物 | 实际结果 |
+| --- | --- |
+| [标签 Test 52848578997](https://github.com/LegspCpd/lc/actions/runs/52848578997) | 成功，3/3，`2026-12-30T22:01:54Z` 更新。Dashboard typecheck/Vite 步骤 `22:00:12Z–22:00:14Z`；`go vet` `22:00:35Z–22:00:52Z`；单测与环回 `22:00:52Z–22:01:05Z`；race `22:00:37Z–22:01:28Z`；格式与基准冒烟步骤也成功。 |
+| [标签 Build 52848579139](https://github.com/LegspCpd/lc/actions/runs/52848579139) | 成功，18/18，`2026-12-30T22:01:40Z` 更新。 |
+| [正式 Acceptance 52848866493](https://github.com/LegspCpd/lc/actions/runs/52848866493) | 成功，6/6，`2026-12-30T22:05:21Z` 更新。暂存核对 `22:01:48Z–22:02:28Z`；rootless 用户安装真实 Chromium `22:02:30Z–22:03:50Z`；默认安装真实 Chromium `22:02:31Z–22:04:09Z`；发布 `22:04:14Z–22:04:57Z`；公开 Linux 默认安装冒烟 `22:04:59Z–22:05:21Z`；公开 Linux rootless 安装冒烟 `22:04:59Z–22:05:06Z`。 |
+| [Release v2.37.0](https://github.com/LegspCpd/lc/releases/tag/v2.37.0) | Release ID `504572832`；已公开发布（`draft=false`、`prerelease=false`），`created_at=2026-12-30T21:59:55Z`，`published_at=2026-12-30T22:04:54Z`。共 36 项资产，合计 `267071275` 字节：`install.sh`、17 份平台包、17 份对应 `.sha256`、`SHA256SUMS`。 |
+
+在独立临时目录经公开 GitHub 下载 URL 逐项重新下载全部 36 项资产，合计
+`267071275` 字节：每项实际大小和 SHA-256 均与 Release API 清单一致
+（36/36，0 不符）；`sha256sum -c SHA256SUMS` 的 17 份平台包全部通过，
+逐包核对 17 份旁置 `.sha256` 也全部一致。公开安装作业另外实际下载并
+安装了发布产物；这些结果只证明本次构建、浏览器回归与公开资产一致性，
+不等于公网匿名性、性能、抗丢包或抗主动探测保证。
