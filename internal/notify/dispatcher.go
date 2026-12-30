@@ -73,9 +73,21 @@ type Envelope struct {
 type delivery struct {
 	endpoint      string
 	signingSecret string
+	ctx           context.Context
 	event         Envelope
-	retired       bool
 }
+
+// DeliveryError identifies why an event was not queued. The reasons do not
+// reveal the destination or the event contents.
+type DeliveryError string
+
+const (
+	DeliveryDisabled  DeliveryError = "disabled"
+	DeliveryClosed    DeliveryError = "dispatcher_closed"
+	DeliveryQueueFull DeliveryError = "queue_full"
+)
+
+func (e DeliveryError) Error() string { return string(e) }
 
 // Dispatcher owns one bounded queue and one sequential delivery worker.
 type Dispatcher struct {
@@ -92,6 +104,7 @@ type Dispatcher struct {
 	client  *http.Client
 	backoff []time.Duration
 	now     func() time.Time
+	sleep   func(context.Context, time.Duration) bool
 }
 
 // New returns a running dispatcher with a hardened production HTTP client.
@@ -106,6 +119,7 @@ func newWithClient(client *http.Client, backoff []time.Duration) *Dispatcher {
 	d := &Dispatcher{
 		ctx: ctx, cancel: cancel, queue: make(chan delivery, queueCapacity),
 		client: &owned, backoff: append([]time.Duration(nil), backoff...), now: time.Now,
+		sleep: sleepContext,
 	}
 	d.wg.Add(1)
 	go d.run()
@@ -133,6 +147,15 @@ func (d *Dispatcher) Configure(cfg Config) {
 // Emit queues an event without waiting for DNS, TLS or the remote endpoint.
 // It returns false when notifications are disabled or the bounded queue is full.
 func (d *Dispatcher) Emit(eventType string, data map[string]string) bool {
+	_, err := d.TryEmit(eventType, data)
+	return err == nil
+}
+
+// TryEmit queues an event and distinguishes disabled delivery, a full queue
+// and shutdown. It never waits for transport work. The payload is copied under
+// the same lock as admission; a configuration change retires all queue items
+// using the old destination or key, but does not cancel a request already in flight.
+func (d *Dispatcher) TryEmit(eventType string, data map[string]string) (string, error) {
 	copied := make(map[string]string, len(data))
 	for k, v := range data {
 		copied[k] = v
@@ -140,47 +163,33 @@ func (d *Dispatcher) Emit(eventType string, data map[string]string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	cfg := d.cfg
-	if !cfg.Enabled || cfg.URL == "" || d.ctx.Err() != nil {
-		return false
+	if !cfg.Enabled || cfg.URL == "" {
+		return "", DeliveryDisabled
 	}
+	if d.ctx.Err() != nil {
+		return "", DeliveryClosed
+	}
+	id := newEventID()
 	job := delivery{
 		endpoint:      cfg.URL,
 		signingSecret: cfg.SigningSecret,
+		ctx:           d.ctx,
 		event: Envelope{
-			ID: newEventID(), Type: eventType, CreatedAt: d.now().UTC(), Data: copied,
+			ID: id, Type: eventType, CreatedAt: d.now().UTC(), Data: copied,
 		},
 	}
 	select {
 	case d.queue <- job:
 		d.status.Queued++
-		return true
+		return id, nil
 	default:
 		d.status.Dropped++
-		return false
+		return "", DeliveryQueueFull
 	}
 }
 
-// retire removes only jobs not admitted by the last configuration applied
-// under the same lock. A job which starts afterward must therefore see that
-// configuration or a newer one; it is never marked stale before it is posted.
-func (d *Dispatcher) retire(job delivery) {
-	d.mu.Lock()
-	if job.retired {
-		d.mu.Unlock()
-		return
-	}
-	cfg := d.cfg
-	if cfg.Enabled && cfg.URL != "" && cfg.URL == job.endpoint && cfg.SigningSecret == job.signingSecret {
-		d.mu.Unlock()
-		return
-	}
-	job.retired = true
-	d.status.Dropped++
-	d.mu.Unlock()
-}
-
-// settleStale runs with d.mu held. It marks only jobs which Configure has
-// already superseded. Emit publishes its complete job under the same lock.
+// settleStale runs with d.mu held. It cancels and counts only queued jobs
+// superseded by Configure; TryEmit publishes complete jobs under the same lock.
 func (d *Dispatcher) settleStale(cfg Config) {
 	for len(d.queue) > 0 {
 		job := <-d.queue
@@ -188,8 +197,17 @@ func (d *Dispatcher) settleStale(cfg Config) {
 			d.queue <- job // preserve FIFO for jobs admitted by this configuration
 			return
 		}
-		job.retired = true
+		job.ctx = context.Canceled
 		d.status.Dropped++
+	}
+}
+
+func (d *Dispatcher) contextCanceled() bool {
+	select {
+	case <-d.ctx.Done():
+		return true
+	default:
+		return false
 	}
 }
 
@@ -237,7 +255,9 @@ func (d *Dispatcher) run() {
 		case <-d.ctx.Done():
 			return
 		case job := <-d.queue:
-			d.retire(job)
+			if job.ctx.Err() != nil {
+				continue
+			}
 			d.deliver(job)
 		}
 	}
@@ -252,22 +272,24 @@ func (d *Dispatcher) deliver(job delivery) {
 		d.mu.Unlock()
 		return
 	}
+	if job.ctx.Err() != nil {
+		return
+	}
 	attempts := 1 + len(d.backoff)
-	for attempt := 0; attempt < attempts && !job.retired; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			if !sleepContext(d.ctx, d.backoff[attempt-1]) {
+			if !d.sleep(job.ctx, d.backoff[attempt-1]) {
 				return
 			}
-			d.retire(job)
 		}
-		if job.retired {
-			return
-		}
-		retry, reason := d.post(job.endpoint, job.signingSecret, payload)
-		if d.ctx.Err() != nil {
-			return
-		}
+		retry, reason := d.post(job.ctx, job.endpoint, job.signingSecret, payload)
 		now := d.now().UTC()
+		if job.ctx.Err() != nil || d.contextCanceled() {
+			// The HTTP client may have cancelled the old request already, even
+			// if post has not returned yet. Never let that cancellation race with
+			// an attempt or success belonging to the replacement destination.
+			return
+		}
 		d.mu.Lock()
 		d.status.LastAttemptAt = &now
 		if reason == "" {
@@ -289,11 +311,11 @@ func (d *Dispatcher) deliver(job delivery) {
 
 // post performs exactly one bounded request. Reasons are deliberately coarse:
 // transport errors can otherwise include the token-bearing destination URL.
-func (d *Dispatcher) post(endpoint, signingSecret string, payload []byte) (bool, string) {
+func (d *Dispatcher) post(ctx context.Context, endpoint, signingSecret string, payload []byte) (bool, string) {
 	if parsed, err := url.Parse(endpoint); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return false, "notification destination is not HTTPS"
 	}
-	req, err := http.NewRequestWithContext(d.ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return false, "notification request could not be created"
 	}
@@ -309,7 +331,7 @@ func (d *Dispatcher) post(endpoint, signingSecret string, payload []byte) (bool,
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		if d.ctx.Err() != nil {
+		if ctx.Err() != nil || d.contextCanceled() {
 			return false, ""
 		}
 		return true, "network or TLS failure"

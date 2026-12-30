@@ -391,6 +391,131 @@ func TestDispatcherStopsAfterFinalTransientFailure(t *testing.T) {
 	}
 }
 
+func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
+	entered := make(chan struct{})
+	var hits atomic.Int32
+	release := make(chan struct{})
+	canceled := make(chan struct{}, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		default:
+			if hits.Add(1) == 1 {
+				close(entered)
+				<-canceled
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	// Let the first response outlive Configure if retirement does not cancel it.
+	server.Config.WriteTimeout = 0
+	transport := server.Client().Transport.(*http.Transport)
+	transport.ResponseHeaderTimeout = 0
+	defer server.CloseClientConnections()
+	d := newWithClient(server.Client(), []time.Duration{time.Millisecond, time.Millisecond})
+	defer d.Close()
+	if _, err := d.TryEmit("client.updated", nil); err != DeliveryDisabled {
+		t.Fatalf("disabled TryEmit = %v", err)
+	}
+	d.Configure(Config{Enabled: true, URL: server.URL + "/original?token=original-secret"})
+	id, err := d.TryEmit("client.updated", map[string]string{"id": "first"})
+	if err != nil || !strings.HasPrefix(id, "evt_") {
+		t.Fatalf("first admission = %q, %v", id, err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(4 * time.Second):
+		t.Fatal("first request did not start")
+	}
+	d.Configure(Config{Enabled: true, URL: server.URL + "/replacement?token=replacement-secret"})
+	close(canceled)
+	_, _ = d.TryEmit("client.deleted", map[string]string{"id": "second"})
+	status := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered+s.Failed == 1 })
+	close(release)
+	if status.Dropped != 0 || status.Delivered == 0 || (status.Failed == 1 && status.LastError != "HTTP 503") || hits.Load() == 0 {
+		t.Fatalf("finished old request has one accounting outcome; new request may still be pending: hits=%d status=%+v", hits.Load(), status)
+	}
+	if terminal := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered+s.Failed == 2 }); terminal.Failed != 0 || terminal.LastError != "" {
+		t.Fatalf("replacement response must succeed after old request count: %+v", terminal)
+	}
+	d.Configure(Config{Enabled: false, URL: server.URL + "/replacement"})
+	// The client returns promptly even if a handler has not yet unwound.
+	if _, err := d.TryEmit("client.updated", nil); err != DeliveryDisabled {
+		t.Fatalf("disabled replacement = %v", err)
+	}
+	d.Close()
+	d.mu.Lock()
+	d.status.Enabled = true
+	d.mu.Unlock()
+	if _, err := d.TryEmit("client.updated", nil); err != DeliveryClosed {
+		t.Fatalf("shutdown TryEmit = %v", err)
+	}
+	// Admission must not block on the single worker; full queues reject both
+	// Emit and TryEmit and account for each rejected event exactly once.
+	blockerEnters := make(chan struct{}, 1)
+	blockerRelease := make(chan struct{})
+	blocker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		blockerEnters <- struct{}{}
+		<-blockerRelease
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer blocker.Close()
+	blocked := newWithClient(blocker.Client(), []time.Duration{time.Millisecond})
+	defer blocked.Close()
+	blocked.Configure(Config{Enabled: true, URL: blocker.URL})
+	if !blocked.Emit("notifications.test", nil) {
+		t.Fatal("test receiver did not admit the blocking event")
+	}
+	<-blockerEnters
+	for n := 0; n < queueCapacity; n++ {
+		if _, err := blocked.TryEmit("notifications.test", nil); err != nil {
+			t.Fatalf("queue %d: %v", n, err)
+		}
+	}
+	if _, err := blocked.TryEmit("notifications.test", nil); err != DeliveryQueueFull {
+		t.Fatalf("full queue TryEmit = %v", err)
+	}
+	close(blockerRelease)
+	if st := waitStatus(t, blocked, func(s Status) bool { return s.Delivered == 1 && s.Dropped == queueCapacity+1 }); st.Queued != 1+queueCapacity || st.Failed != 0 {
+		t.Fatalf("full queue accounting: %+v", st)
+	}
+
+	// The fake sleep exposes the configured retry boundary for a key change.
+	waiting := make(chan struct{})
+	stable := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer stable.Close()
+	wait := newWithClient(stable.Client(), []time.Duration{time.Hour})
+	defer wait.Close()
+	wait.sleep = func(ctx context.Context, _ time.Duration) bool {
+		close(waiting)
+		return sleepContext(ctx, time.Hour)
+	}
+	wait.Configure(Config{Enabled: true, URL: stable.URL + "/one", SigningSecret: strings.Repeat("A", 32)})
+	if !wait.Emit("notifications.test", map[string]string{"message": "first"}) {
+		t.Fatal("retry event not admitted")
+	}
+	select {
+	case <-waiting:
+	case <-time.After(4 * time.Second):
+		t.Fatal("retry backoff did not start")
+	}
+	// Keep unchanged policy and counters intact. A key rotation interrupts
+	// the delayed attempt and drops queued entries signed with A.
+	wait.Configure(Config{Enabled: true, URL: stable.URL + "/one", SigningSecret: strings.Repeat("A", 32)})
+	if st := wait.Status(); st.Queued != 1 || st.Failed != 0 || st.Dropped != 0 {
+		t.Fatalf("no-op retry policy change affected work: %+v", st)
+	}
+	wait.Configure(Config{Enabled: true, URL: stable.URL + "/one", SigningSecret: strings.Repeat("B", 32)})
+	wait.Configure(Config{Enabled: true, URL: stable.URL + "/two", SigningSecret: strings.Repeat("C", 32)})
+	if st := wait.Status(); st.Queued != 1 || st.Failed != 0 || st.Dropped != 1 {
+		t.Fatalf("rotation did not retire the retry: %+v", st)
+	}
+}
+
 func TestNotificationDialerRejectsSpecialPurposeAddresses(t *testing.T) {
 	for _, raw := range []string{
 		"0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.1.1",
