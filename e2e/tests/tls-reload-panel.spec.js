@@ -2,7 +2,8 @@ import { test, expect } from "@playwright/test";
 import { X509Certificate } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { connect as connectTLS, createServer } from "node:net";
+import { createServer } from "node:net";
+import { connect as connectTLS } from "node:tls";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
