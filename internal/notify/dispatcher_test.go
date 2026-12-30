@@ -448,7 +448,10 @@ func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 	blockerEnters := make(chan struct{}, 1)
 	blockerRelease := make(chan struct{})
 	blocker := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		blockerEnters <- struct{}{}
+		select {
+		case blockerEnters <- struct{}{}:
+		default:
+		}
 		<-blockerRelease
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -468,8 +471,11 @@ func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 	if _, err := blocked.TryEmit("notifications.test", nil); err != DeliveryQueueFull {
 		t.Fatalf("full queue TryEmit = %v", err)
 	}
+	if blocked.Emit("notifications.test", nil) {
+		t.Fatal("full queue Emit accepted an event")
+	}
 	close(blockerRelease)
-	if st := waitStatus(t, blocked, func(s Status) bool { return s.Delivered == 1 && s.Dropped == queueCapacity+1 }); st.Queued != 1+queueCapacity || st.Failed != 0 {
+	if st := waitStatus(t, blocked, func(s Status) bool { return s.Delivered == 1+queueCapacity && s.Dropped == 2 }); st.Queued != 1+queueCapacity || st.Failed != 0 {
 		t.Fatalf("full queue accounting: %+v", st)
 	}
 
