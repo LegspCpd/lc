@@ -55,6 +55,8 @@ func main() {
 		err = runLink(os.Args[2:])
 	case "traffic-report":
 		err = runTrafficReport(os.Args[2:])
+	case "traffic-compare":
+		err = runTrafficCompare(os.Args[2:])
 	case "subscription":
 		err = runSubscription(os.Args[2:])
 	case "import-link":
@@ -87,6 +89,7 @@ Usage:
   lc probe   -config fleet.json [-node NAME] [-timeout 5s] [-json]
                                                     (fresh relay handshakes; no payload)
   lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
+  lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]
   lc subscription export -config fleet.json -out FILE [-format base64|plain]
   lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]
   lc subscription fetch  -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080]
@@ -108,6 +111,11 @@ website, DNS, throughput, packet loss, or censorship resistance. Timeouts are
 traffic-report reads a classic pcap file offline and prints TCP/UDP packet
 length and timing distributions. It never transmits captured data and does
 not establish that traffic is indistinguishable from another application.
+traffic-compare reads two classic pcap files and reports descriptive total-
+variation distances for quantized wire length, payload length and per-flow
+inter-packet gaps. It applies no similarity threshold and proves nothing about
+detectability, censorship resistance or a particular observer. Both captures
+are untrusted offline input and are never transmitted or executed.
 
 subscription is a pack of private lc:// links for enabled fleet nodes. Both
 plain and base64 forms contain private keys, not encryption. Exports create a
@@ -470,6 +478,31 @@ func runTrafficReport(args []string) error {
 		return encoder.Encode(report)
 	}
 	return lc.WriteTrafficReport(os.Stdout, report)
+}
+
+func runTrafficCompare(args []string) error {
+	fs := flag.NewFlagSet("traffic-compare", flag.ContinueOnError)
+	baselinePath := fs.String("baseline", "", "classic pcap capture used as the descriptive baseline")
+	candidatePath := fs.String("candidate", "", "classic pcap capture to compare against the baseline")
+	asJSON := fs.Bool("json", false, "write the stable comparison as JSON")
+	packetLimit := fs.Int("max-packets", lc.DefaultTrafficPacketLimit, "reject either capture with more records than this")
+	flowLimit := fs.Int("max-flows", lc.DefaultTrafficFlowLimit, "reject either capture with more distinct unidirectional flows than this")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *baselinePath == "" || *candidatePath == "" {
+		return errors.New("usage: lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]")
+	}
+	comparison, err := lc.CompareTrafficFiles(*baselinePath, *candidatePath, lc.TrafficReportOptions{PacketLimit: *packetLimit, FlowLimit: *flowLimit})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetEscapeHTML(false)
+		return encoder.Encode(comparison)
+	}
+	return lc.WriteTrafficComparison(os.Stdout, comparison)
 }
 
 func runFleet(args []string) error {

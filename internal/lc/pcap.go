@@ -28,6 +28,10 @@ const (
 type TrafficReportOptions struct {
 	PacketLimit int
 	FlowLimit   int
+
+	// samples is set only by the offline comparison path. Ordinary reports
+	// retain the previous memory profile and never allocate these histograms.
+	samples *trafficSamples
 }
 
 // TrafficDistribution describes a sample set in bytes or nanoseconds. P50,
@@ -114,6 +118,7 @@ type trafficFlowAccumulator struct {
 	gaps           []uint64
 	lastTimestamp  uint64
 	outOfOrder     uint64
+	samples        *trafficSamples
 }
 
 // AnalyzePCAPFile reads a classic pcap file without executing or transmitting
@@ -231,7 +236,7 @@ func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, erro
 				if len(flows) >= flowLimit {
 					return TrafficReport{}, fmt.Errorf("lc traffic: flow limit %d exceeded", flowLimit)
 				}
-				accumulator = &trafficFlowAccumulator{key: packet.key}
+				accumulator = &trafficFlowAccumulator{key: packet.key, samples: options.samples}
 				flows[packet.key] = accumulator
 			}
 			accumulator.add(packet)
@@ -547,9 +552,17 @@ func (a *trafficFlowAccumulator) add(packet trafficPacket) {
 	a.payloadBytes += packet.payloadLength
 	a.wireLengths = append(a.wireLengths, packet.wireLength)
 	a.payloadLengths = append(a.payloadLengths, packet.payloadLength)
+	if a.samples != nil {
+		a.samples.wireLength.add(packet.wireLength)
+		a.samples.payloadLength.add(packet.payloadLength)
+	}
 	if a.packets > 1 {
 		if packet.timestampNS >= a.lastTimestamp {
-			a.gaps = append(a.gaps, packet.timestampNS-a.lastTimestamp)
+			gap := packet.timestampNS - a.lastTimestamp
+			a.gaps = append(a.gaps, gap)
+			if a.samples != nil {
+				a.samples.interPacketGaps.add(gap)
+			}
 		} else {
 			a.outOfOrder++
 		}

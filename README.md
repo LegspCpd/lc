@@ -207,6 +207,17 @@ UDP，不是 Hysteria/其它 QUIC 客户端兼容层，也未为本机 TUN、第
 [只读审计视图](docs/DASHBOARD.md#只读审计视图v2270实验性)和
 [v2.27.0 发布说明](docs/RELEASE_v2.27.0.md)。
 
+**`v2.28.0` 的实验增量**是离线诊断命令
+`lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]`。
+它沿用 `traffic-report` 的只读 classic pcap 解析与限额，分别统计两份捕获的
+原始线上包长、有效载荷包长与单向流内到达间隔；长度低于 2048 的样本精确
+分桶，更大的值按二次幂区间量化，再输出三个可解释的总体变差距离及两侧样本
+数。它只给出无阈值、无显著性的描述量，不做逐包配对、不生成流量、不自动
+调参，也不证明抗探测、分类不可区分或真实浏览器拟合。JSON 使用独立 schema
+`lc-traffic-compare/v1`，不改变 `traffic-report` 的 schema、LC-1、传输、
+配置或默认行为。分桶公式、缺样本语义、示例与适用范围见
+[docs/TRAFFIC_REPORT.md](docs/TRAFFIC_REPORT.md#离线比较lc-traffic-comparev2280实验性)。
+
 **`v2.21.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的**显式证书/
 客户端 CA 轮询热重载**：`-panel-tls-reload-seconds` /
 `LC_PANEL_TLS_RELOAD_SECONDS` 为 `1..86400` 时，`lcd` 按该秒数间隔重新读取

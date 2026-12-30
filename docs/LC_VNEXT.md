@@ -35,6 +35,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 空闲 CHAFF 默认增强 | 已实现（新模板） | 建议的两端均 `browser` 时 `idle_cover_ms=1800`，每次 1..3 条、载荷 16..2048 字节；旧配置仍 `legacy`，不自动发送 CHAFF。 |
 | AnyTLS 风格开头填充 | 已实现思路，不兼容 AnyTLS | 首真实帧前 1..3 条随机长度认证 CHAFF；未实现 AnyTLS 协议，也不拟合其精确长度。 |
 | 离线流量元数据报告 | 实验性诊断工具（`v2.16.0`） | `lc traffic-report -pcap FILE` 只读 classic pcap，汇总 IPv4/IPv6 TCP/UDP 单向流的原始线上字节、有效载荷、包长与到达间隔分布，支持 JSON；不做抓包、生成流量、解密或自动调参，不将观测等同于抗探测证明。pcapng、分片、截断和资源上限口径见 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
+| 离线流量分布比较 | 实验性诊断工具（`v2.28.0`） | `lc traffic-compare -baseline FILE -candidate FILE` 只读两份 classic pcap，按固定桶分别量化原始线上包长、有效载荷包长与单向流内非负间隙，报告三个总体变差距离和两侧样本数，支持 JSON；不配对逐包、不设通过阈值、不估计显著性、不生成流量、不自动调参。仅是无阈值的分布描述量，不是分类器或抗探测证明；口径与边界同在 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
 | 多节点本地入口 | 实验性基础实现（`v2.11.0`，CLI；`v2.15.0` 增加可选冷却恢复探测） | `lc fleet` 在一个 SOCKS5 端口后配置独立客户端；`priority` / `round-robin`，获取 LC 会话失败后冷却并尝试其他启用节点。可选 `recovery_probe_seconds` 默认关闭，开启后仅在 `Fleet.Serve` 活跃时重试冷却到期的启用节点；不迁移已有连接，不测网站/DNS/延迟，详见 [FLEET.md](FLEET.md)。 |
 | 节点认证存活探测 | 实验性（`v2.18.0`，仅 CLI / Go API） | `lc probe -config fleet.json` 按序对启用节点完成真实 LC-1 会话，并在中继认证准入后以新 `PING` / `PONG` 控制帧回显 16 字节随机 nonce；报告总握手延迟或归一化的超时/中断/错误，不打开目标流、不测网站或带宽、不改变运行中 fleet 的冷却/路由。要求新版中继支持第 10/11 型帧，旧中继会拒绝；详见 [PROBE.md](PROBE.md)。 |
 | 面板到期与并发会话上限 | 已实现（`v2.11.0`，`01cd363` 托管验证并随标签发布） | “客户端 → 访问设置”与 `PATCH /api/clients/{id}` 可保存可选到期时间及每客户端已认证 LC-1 会话上限（`max_devices` 为接口字段名，不是物理设备数）；到期或降低上限会主动撤销已准入会话，详见 [DASHBOARD.md](DASHBOARD.md#到期与并发会话上限)。仅 `lcd` 面板管理的接入执行，客户端 bundle/线协议不变；不等于限速、流量配额或设备指纹。 |
@@ -77,7 +78,8 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 1. **优先级 1 剩余**：设计并独立审计 LC-REALITY 或明确实验性兼容子集
    （shortId、X25519 认证、target、spiderX、证书借用、未认证透明回落），
    以及抓包驱动的流量参数评估；`v2.16.0` 只交付后者的离线统计工具基础，
-   尚未用真实浏览器/网络捕获拟合参数或作对照验证。保留 legacy 作为默认
+   `v2.28.0` 增加固定分桶的离线分布比较，仍没有真实浏览器/网络捕获拟合、
+   阈值或对照验证。保留 legacy 作为默认
    兼容档直到完成。
 2. **优先级 2**：`v2.25.0` 增加默认关闭、仅供内置 lc SOCKS5 UDP 使用的 RFC 9221
   原生 QUIC 数据报关联，但这不是 LC-UDP 套接字协议、Brutal 带宽/丢包补偿、
