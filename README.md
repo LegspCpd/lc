@@ -134,12 +134,21 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.20.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的客户端证书
+mTLS：`-panel-tls-client-ca` / `LC_PANEL_TLS_CLIENT_CA` 指向显式受控的 CA
+PEM 信任包后，HTTPS 握手必须持有由该包验证、用途为客户端认证的有效证书；
+不需要客户端私钥，也不合并系统公共根。它不保护继续运行的回环明文入口或
+LC-1 中继，不提供自动登录、管理员身份映射/RBAC、CRL/OCSP、自动轮换或热重载，
+不改变旧配置与客户端 bundle。配置、OpenSSL 测试证书示例和验证边界见
+[docs/PANEL_MTLS.md](docs/PANEL_MTLS.md)。
+
 **`v2.19.0` 的实验增量**是默认关闭、按需启用的 HTTPS 管理面板入口：
 `lcd` 可在同一进程同时保留回环明文监听并增加一个 TLS 1.3 HTTPS listener，
 共用路由、API 与管理员会话，不改 LC-1 协议或客户端 bundle。只指定监听时
 复用中继证书，也可通过独立证书/私钥配置；TLS 响应带 HSTS、会话 Cookie 为
-`Secure`，明文响应不伪装。它没有自动签发/续期证书、HTTP 跳转、mTLS 或多管理员，
-也不会自动修改防火墙。配置、启动失败条件与验证边界见
+`Secure`，明文响应不伪装。该版自身不要求客户端证书；`v2.20.0` 在其上增加
+可选的 mTLS，但仍没有自动签发/续期证书、HTTP 跳转或多管理员，也不会自动
+修改防火墙。基础配置、启动失败条件与验证边界见
 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
 
 **`v2.19.1` 的维护补丁**修正握手 socket 期限先于 Go context 定时器回调触发的
@@ -352,10 +361,13 @@ ssh -L 2095:127.0.0.1:2095 user@relay.example.com
 `-panel-tls-listen`）；仅设置它时复用中继证书，也可同时配置
 `LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY`（或对应 `-panel-tls-cert` /
 `-panel-tls-key`）指定独立证书。独立证书和私钥必须成对提供，HTTPS 监听关闭时
-不接受多余的证书选项。两种部署脚本只在新安装的环境文件里写入空默认项，
-已有安装请手工编辑；rootless 的 HTTPS 端口也必须在 `1024..65535`。默认明文
-入口仍运行，证书签发/续期、自动跳转和防火墙仍需自行处理，详见
-[docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
+不接受多余的证书选项。需要为这个 HTTPS 入口要求客户端证书时，另设
+`LC_PANEL_TLS_CLIENT_CA`（`-panel-tls-client-ca`）为显式 CA PEM 信任包；
+它不会保护同时运行的回环明文入口。两种部署脚本只在新安装的环境文件里写入
+空默认项，已有安装请手工编辑；rootless 的 HTTPS 端口也必须在 `1024..65535`。
+默认明文入口仍在，证书签发/续期、自动跳转、mTLS 撤销与热重载和防火墙仍需
+自行处理，详见 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md) 与
+[docs/PANEL_MTLS.md](docs/PANEL_MTLS.md)。
 
 首次打开设置管理员密码（10–128 个字符），之后登录。密码仅以加盐的 Argon2id
 验证器保存；从旧版本升级后会在首次成功登录时自动迁移。在“客户端”页新建身份，
@@ -389,10 +401,11 @@ lc client --config ./client.json
   也不能当持久化账单。`last_seen` 是会话事件时间，不表示持续在线探测。
   有效载荷配额计数是单独的持久化例外，但它只是可丢失未落盘尾数的软预算，
   同样不能当账单。
-- 面板不提供自动 TLS 签发/续期或热重载、HTTP 自动跳转、mTLS、多管理员/RBAC、
-  审计日志导出或持久化流量账本或完整计费审计。`v2.19.0` 的可选 HTTPS 监听
-  是直接访问基础，不会替部署者配置证书或防火墙；默认自签证书适合预览/受控
-  客户端，正式站点请使用受信证书并限制面板与中继的暴露面。
+- 面板不提供自动 TLS 签发/续期或热重载、HTTP 自动跳转、管理员身份映射/RBAC、
+  CRL/OCSP 自动撤销、审计日志导出或持久化流量账本或完整计费审计。`v2.19.0`
+  的可选 HTTPS 监听是直接访问基础，`v2.20.0` 可另设显式客户端 CA 门禁；
+  两者都不会替部署者配置证书或防火墙，也不保护默认回环明文端口。默认自签
+  证书适合预览/受控客户端，正式站点请使用受信证书并限制面板与中继的暴露面。
 - “生命周期通知”默认关闭。Webhook URL 可能内含第三方令牌，保存后只显示
   `https://主机/…`，不再返回完整路径或查询串；该 URL 随 `panel.json` 以
   `0600` 保护，但没有独立加密。通知只记录操作元数据，不保证远端收到、不重放
@@ -489,7 +502,8 @@ journalctl -u lc.service -f
 
 默认自签证书适合先跑通私有客户端；正式域名请在 `/etc/lc/lc.env` 设置
 `LC_TLS_CERT`、`LC_TLS_KEY`（需重启服务）；可选 HTTPS 面板的
-`LC_PANEL_TLS_LISTEN` 与独立证书项见 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
+`LC_PANEL_TLS_LISTEN`、独立证书项与可选客户端 CA 见
+[docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)、[docs/PANEL_MTLS.md](docs/PANEL_MTLS.md)。
 使用 QUIC 时还需在防火墙/云安全组
 同时放行 `443/tcp` 与 `443/udp`（仅用 TCP 载体可只开 TCP）。
 可用 `LC_PORT`、`LC_PANEL_PORT` 避开已占用端口，或用 `LC_VERSION` 固定版本。

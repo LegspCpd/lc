@@ -153,9 +153,11 @@ Go 二进制，`lcd` 不依赖容器引擎、外部数据库或消息队列。�
 配置的现有边界没有因部署档位而改变。`v2.19.0` 增加可选的独立 HTTPS 管理入口：
 `LC_PANEL_TLS_LISTEN` 默认空，非空时同进程启动额外 TLS 1.3 listener，可配
 `LC_PANEL_TLS_CERT`/`LC_PANEL_TLS_KEY` 或复用中继证书；rootless 档同样要求该
-端口 ≥1024，明文回环入口仍运行。两安装器只在首次生成的环境文件中加入空项，
-不覆盖旧环境、不自动改防火墙；它是直接 TLS 入口基础，没有证书自动签发/续期、
-跳转或 mTLS，见 [PANEL_HTTPS.md](PANEL_HTTPS.md)。部署档位会出现在健康/概览与 Web 运行条，见
+端口 ≥1024，明文回环入口仍运行。`v2.20.0` 可用 `LC_PANEL_TLS_CLIENT_CA`
+在该 HTTPS 入口要求可信客户端证书，这不会保护明文回环端口或中继。两安装器
+只在首次生成的环境文件中加入空项，不覆盖旧环境、不自动改防火墙；它是直接
+TLS 入口基础，没有证书自动签发/续期、跳转或客户端证书热重载，见
+[PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。部署档位会出现在健康/概览与 Web 运行条，见
 [DASHBOARD.md](DASHBOARD.md)。
 
 rootless 的安装器只引导首装需要的公网地址与两个端口、校验/安装二进制并启动；

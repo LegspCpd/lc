@@ -117,8 +117,11 @@ Playwright 1.52 的 Chromium 在 Ubuntu 24.04 上运行真实浏览器流程：
 的 `lcd` 在临时目录同时启动中继、回环明文管理面和额外的 HTTPS 管理监听，
 由真实 Chromium 打开临时自签 HTTPS 地址完成首次设置、检查 TLS/HTTP2、HSTS、
 `Secure` 会话 Cookie、刷新保留与版本/档位显示，并核对同进程明文健康接口仍
-可用且不带 HSTS。它不修改系统安装的默认回环明文端口或防火墙，也不验证公网
-证书签发/续期、mTLS 或长期公网暴露；边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md)。
+可用且不带 HSTS。`v2.20.0` 起每档还各跑一个独立临时 mTLS 场景：以 OpenSSL
+生成专用 CA 与客户端身份，验证持证请求可用、无证请求失败，以及 Chromium
+出示客户端证书后完成首次设置与刷新；同进程明文健康接口仍可用。它不修改
+系统安装的默认回环明文端口或防火墙，也不验证公网证书签发/续期或长期公网
+暴露；边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。
 
 只有 staging、`browser-e2e` 与 `rootless-e2e` 均成功，且标签匹配 `v*` 的
 `publish` 才运行：校验归档后创建/更新 GitHub Release，上传上述 35 个受校验文件

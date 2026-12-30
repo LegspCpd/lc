@@ -1,13 +1,16 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-状态基线：`v2.19.0` 已由正式标签托管测试、18 项构建、两档 Linux 真实安装/
-Chromium 验收、公开产物下载与摘要核对确认，详细证据见
-[RELEASE_v2.19.0.md](RELEASE_v2.19.0.md)。本版的实验增量是默认关闭的
-**可选 HTTPS 管理面板入口**：显式配置同进程的独立 listener 后，
-`/api/*` 与内嵌管理页可在 TLS 1.3 上直接访问，默认复用中继证书或显式配独立
-证书，TLS 响应带 HSTS、登录 Cookie 带 `Secure`；默认回环明文入口、LC-1
-数据面和客户端 bundle 不变。它没有证书自动签发/续期、热重载、自动跳转、
-mTLS、多管理员/RBAC 或自动防火墙配置，不是已交付的通用反向代理网关。
+状态基线：`v2.20.0` 的增量是在既有的默认关闭
+**可选 HTTPS 管理面板入口**上增加同样默认关闭的**客户端证书 mTLS**。
+只有显式设置 `LC_PANEL_TLS_LISTEN` 与该 HTTPS listener 专属的
+`LC_PANEL_TLS_CLIENT_CA`，直接访问该 HTTPS 端口的握手才要求由显式 CA 信任包
+验证、用途为客户端认证的有效证书；不提供客户端私钥、不合并系统公共根，
+也不把证书认证映射成某个管理员身份。默认回环明文入口、LC-1 中继和客户端
+bundle 不变，回环明文端口仍须靠主机访问控制保护。它没有证书自动签发/续期/轮换、
+CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置，不是完整远程
+访问网关。`v2.19.0` 的基础 HTTPS 入口、两档真实浏览器验收及公开产物证据见
+[RELEASE_v2.19.0.md](RELEASE_v2.19.0.md)，`v2.20.0` 的配置、OpenSSL 示例与
+验证边界见 [PANEL_MTLS.md](PANEL_MTLS.md)。
 `v2.18.0` 的实验增量是 `lc probe`：按 fleet 配置对启用节点取得真实 LC-1
 会话，以认证 `PING`/`PONG` 在准入后确认双向存活，输出人类可读或稳定 JSON；
 它不测外部网站、带宽或纯 RTT，不是完整故障转移或生产监控。`v2.17.0` 的增量
@@ -38,7 +41,7 @@ mTLS、多管理员/RBAC 或自动防火墙配置，不是已交付的通用反�
 | 分传输与分客户端流量总账 | 已实现（`v2.11.0`，`6b8cf0c` 托管验证，随标签发布） | 按有效载荷、认证记录和协议开销分列，概览显示进程累计总账，传输卡片按载体、客户端列表按身份显示各自计数；真实安装的默认与 rootless 两档均由 Chromium 验证 gRPC 回环 32 KiB。它是进程内内存统计，重启归零；开销不是算力计费，不含外层传输封装，详见 [DASHBOARD.md](DASHBOARD.md#流量与在线统计)。 |
 | 持久化有效载荷配额 | 已实现为软预算（`v2.12.0`） | 每客户端可选 `traffic_quota_bytes`，只累计已准入会话成功转发的上下行 SOCKS 有效载荷；耗尽撤销旧会话并拒绝新会话，在线或排空时不能离线重置。检查点落盘、崩溃可能遗漏尾数、并发在途块可软超限，不是硬封顶、账单或带宽限制，详见 [DASHBOARD.md](DASHBOARD.md#有效载荷配额v2120)。 |
 | 每身份有效载荷聚合限速 | 实验性可选（`v2.14.0`，`0205ab6` 托管验证） | 可选 `traffic_rate_bytes_per_sec`，默认不限；令牌桶对已准入会话的 SOCKS TCP/UDP 有效载荷上下行共享整形，支持流切片等待、整数据报信用、撤销取消和热更新。是本地发送背压和软整形，保留突发、调度延迟和超大 UDP 单包超额，不改变线协议/bundle，不是物理链路硬限速、按内容分类或账单，详见 [DASHBOARD.md](DASHBOARD.md#有效载荷聚合限速实验性) 与 [v2.14.0 发布说明](RELEASE_v2.14.0.md)。 |
-| 可选远程 HTTPS 管理面板 | 实验性基础入口（`v2.19.0`） | `-panel-tls-listen` / `LC_PANEL_TLS_LISTEN` 默认关闭；显式设置后同进程新增 TLS 1.3 HTTPS listener，复用同一管理应用与 API。证书默认复用中继，亦可由 `LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY` 成对指定独立 PEM；TLS 响应 HSTS，HTTPS 会话 Cookie `Secure`，明文回环入口不自动关闭也不伪装加密。无自动签发/续期、热重载、跳转、mTLS、多管理员或防火墙自动化；配置与边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md)。 |
+| 可选远程 HTTPS 管理面板 | 实验性基础入口（`v2.19.0`）；可选客户端 mTLS（`v2.20.0`） | `-panel-tls-listen` / `LC_PANEL_TLS_LISTEN` 默认关闭；显式设置后同进程新增 TLS 1.3 HTTPS listener，复用同一管理应用与 API。证书默认复用中继，亦可由 `LC_PANEL_TLS_CERT` / `LC_PANEL_TLS_KEY` 成对指定独立 PEM；TLS 响应 HSTS，HTTPS 会话 Cookie `Secure`。`v2.20.0` 可另设 `-panel-tls-client-ca` / `LC_PANEL_TLS_CLIENT_CA`，仅该 HTTPS listener 要求可信客户端证书；明文回环入口仍运行、LC-1 中继与客户端 bundle 不变。无自动签发/续期/轮换、CRL/OCSP、热重载、跳转、管理员身份映射/RBAC 或防火墙自动化；配置与边界见 [PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。 |
 | lc 自有 QUIC 包信封 | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选 `salamander` 名称的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，预共享密钥随受保护配置与 bundle 下发。不是原生 Salamander 或 Hysteria 的互操作实现，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
@@ -90,9 +93,11 @@ mTLS、多管理员/RBAC 或自动防火墙配置，不是已交付的通用反�
    以及 `v2.12.0` 的持久化配额软预算已有基础实现；后者不是带宽控制或精确
    账单。每身份有效载荷令牌桶是 `v2.14.0` 默认关闭的实验软整形，不是线速
    探测或带宽补偿。`v2.19.0` 新增的直接 HTTPS 管理入口是基础实现，不等于
-   完整远程访问网关；自动证书生命周期、mTLS、多管理员/RBAC、在线/第三方
-   订阅、多路径调度与端口跳跃仍未实现。不能把会话上限、字节配额、软整形或
-   基础 TLS 入口宣传为精确账单、硬限速、生产级控制面或 Brutal 带宽补偿。
+   完整远程访问网关；`v2.20.0` 的 mTLS 只在显式配置的 HTTPS listener 上
+   增加客户端证书验证，不等同于身份映射、RBAC、自动撤销或证书生命周期。
+   多管理员/RBAC、在线/第三方订阅、多路径调度与端口跳跃仍未实现。不能把
+   会话上限、字节配额、软整形或基础 TLS/mTLS 入口宣传为精确账单、硬限速、
+   生产级控制面或 Brutal 带宽补偿。
 5. **优先级 5**：后量子完整路径、ECH、CDN 友好模式、XHTTP 风格分离；
    独立威胁模型、抗探测测量工具、第三方审计。
 

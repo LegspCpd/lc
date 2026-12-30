@@ -1,4 +1,4 @@
-# 可选的 HTTPS 管理面板（`v2.19.0`）
+# 可选的 HTTPS 管理面板（`v2.19.0`；`v2.20.0` 起支持可选 mTLS）
 
 `v2.19.0` 为 `lcd` 增加一个**默认关闭**的 HTTPS 管理监听。它与原有回环明文
 管理端口、管理 API 和 LC-1 中继共用同一进程，但使用独立 listener 和 TLS
@@ -16,6 +16,7 @@
 | `-panel-tls-listen` | `LC_PANEL_TLS_LISTEN` | HTTPS 管理监听地址；空值关闭，可写 `host:port` 或 `:port` |
 | `-panel-tls-cert` | `LC_PANEL_TLS_CERT` | 独立 PEM 证书链；空值复用中继证书 |
 | `-panel-tls-key` | `LC_PANEL_TLS_KEY` | 与证书配对的 PEM 私钥；必须与上述证书成对提供 |
+| `-panel-tls-client-ca` | `LC_PANEL_TLS_CLIENT_CA` | `v2.20.0` 起可选的客户端 CA 信任包；非空时 HTTPS 握手要求可信客户端证书，见 [PANEL_MTLS.md](PANEL_MTLS.md) |
 
 只设置监听地址时，HTTPS 入口复用中继的证书与私钥，包括首次启动生成的自签
 证书。正式对外使用时建议给面板单独签发受浏览器信任的证书/密钥，减少共享
@@ -36,8 +37,9 @@ rootless 档的 HTTPS 端口必须为 `1024..65535`，由启动时的档位检�
 配置了专用证书但未设置监听、只配置证书或私钥其中之一、证书和私钥不能读取
 或配对、或端口已被占用时，启动失败而不是回退到未加密的公网入口。
 
-`deploy.sh` 与 `deploy-rootless.sh` 只为**新安装**生成的 `lc.env` 加入三个
-空默认项；升级不会覆盖已有环境文件。新增 HTTPS 监听不会自动修改防火墙。
+`deploy.sh` 与 `deploy-rootless.sh` 只为**新安装**生成的 `lc.env` 加入 HTTPS
+监听、证书、私钥及 `v2.20.0` 的客户端 CA 四个空默认项；升级不会覆盖已有
+环境文件。新增 HTTPS 监听不会自动修改防火墙。
 目标机已有的中继证书若被替换，共享它的 HTTPS 入口也随下次重启使用新证书。
 
 ## 同时运行的两个面
@@ -59,8 +61,11 @@ rootless 档的 HTTPS 端口必须为 `1024..65535`，由启动时的档位检�
 
 这是**可选的远程 HTTPS 入口基础**，不是完整远程访问网关。没有自动 ACME/
 Let's Encrypt 签发或续期、证书上传页面、热重载、自动 HTTP→HTTPS 跳转、
-客户端证书/mTLS、多管理员/RBAC、源地址允许列表或内建 WAF。证书变更需要
-手动替换文件并重启。HSTS 只作用于浏览器所见的主机，不含
+多管理员/RBAC、源地址允许列表或内建 WAF。`v2.20.0` 的显式客户端 CA 配置
+可以在这一 HTTPS listener 上要求可信客户端证书，但不保护继续运行的回环明文
+入口或 LC-1 中继，也不认证或授权到具体管理员身份；其严格启动校验、客户端
+证书要求及不支持自动撤销/热重载的边界见 [PANEL_MTLS.md](PANEL_MTLS.md)。
+证书变更需要手动替换文件并重启。HSTS 只作用于浏览器所见的主机，不含
 `includeSubDomains` 或 preload；它不能代替正确证书、最小暴露面和访问控制。
 没有 QUIC/HTTP3 管理监听，也不提供面板流量与 LC-1 数据面的性能/抗探测结论。
 
@@ -77,4 +82,6 @@ HTTP/2、TLS 响应 HSTS、明文不发送 HSTS、`Secure` 会话 Cookie 和启�
 管理员设置与刷新，检查协议、HSTS、Cookie 属性和运行条，并确认同进程的明文
 健康接口仍可用且无 HSTS。该测试显式接受临时自签证书，只验证浏览器行为和
 配置回环，不等价于公网 DNS、可信 CA、真实防火墙、长期值班或对所有浏览器
-的兼容认证。实际提交与流水线见 [RELEASE_v2.19.0.md](RELEASE_v2.19.0.md)。
+的兼容认证。基础 HTTPS 的实际提交与流水线见
+[RELEASE_v2.19.0.md](RELEASE_v2.19.0.md)；可选 mTLS 的独立回归与边界见
+[PANEL_MTLS.md](PANEL_MTLS.md)。

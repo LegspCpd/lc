@@ -30,9 +30,11 @@ management listener；空值不开启，已有安装无需迁移。它最低使�
 新增监听不会关闭明文入口，也不会改防火墙；默认明文入口应继续留在回环地址。
 HTTPS 响应带 `Strict-Transport-Security: max-age=31536000`（无
 `includeSubDomains`/preload），明文响应不带 HSTS；登录 Cookie 在 TLS 上带
-`Secure`，继续是 `HttpOnly`、`SameSite=Strict`。没有自动跳转、证书自动签发、
-续期、热重载、mTLS 或证书上传页面。配置、例子与实测边界见
-[PANEL_HTTPS.md](PANEL_HTTPS.md)。
+`Secure`，继续是 `HttpOnly`、`SameSite=Strict`。`v2.20.0` 起可用
+`LC_PANEL_TLS_CLIENT_CA` 在该 HTTPS 入口额外要求可信客户端证书；明文入口不受
+保护，也没有自动登录、身份映射/RBAC、自动跳转、证书自动签发/续期/轮换、
+热重载、CRL/OCSP 或证书上传页面。配置、例子与实测边界见
+[PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。
 
 `v2.3.0` 起公网中继默认仍是 HTTPS/HTTP2，也可由管理员在面板切换为 gRPC 风格
 分帧、WebSocket 或 HTTP Upgrade。模式、路径与客户端 TLS 指纹一起保存在
@@ -530,8 +532,9 @@ IP 封禁风险；公开标签与自动化测试通过只说明仓库内的验�
 ## 已知限制
 
 - 实验性版本：管理面和仪表盘尚未经过独立审计，也未做真实公网/跨单位部署验证。
-- 没有自动证书签发/续期或热重载、HTTP 自动跳转、mTLS、多管理员/RBAC、多实例
-  共享状态、数据库、集群、备份恢复 UI 或高可用。可选 HTTPS 入口不自动开防火墙。
+- 没有自动证书签发/续期/轮换或热重载、HTTP 自动跳转、管理员身份映射/RBAC、
+  CRL/OCSP 自动撤销、多实例共享状态、数据库、集群、备份恢复 UI 或高可用。
+  可选 HTTPS 入口（`v2.20.0` 起可另加客户端证书门禁）不自动开防火墙。
 - 在线、有效载荷、认证记录和开销的传输遥测均为单进程内存统计，不含目标级
   明细、历史曲线或持久化；重启归零，崩溃时未提交的瞬时值可能丢失，不能当
   账单或流量封顶。独立的有效载荷配额是持久化软预算：最后在途块可能使实际
