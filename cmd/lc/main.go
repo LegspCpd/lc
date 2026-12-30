@@ -89,6 +89,8 @@ Usage:
   lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
   lc subscription export -config fleet.json -out FILE [-format base64|plain]
   lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]
+  lc subscription fetch  -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080]
+                          [-ca FILE] [-bearer-file FILE] [-timeout 30s]
   lc link    -config client.json [-name NAME]       (prints a secret lc:// link)
   lc import-link -link lc://... -dir DIR [-name NAME] (writes client.json + client.key)
   lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
@@ -107,10 +109,15 @@ traffic-report reads a classic pcap file offline and prints TCP/UDP packet
 length and timing distributions. It never transmits captured data and does
 not establish that traffic is indistinguishable from another application.
 
-subscription is an offline pack of private lc:// links for enabled fleet
-nodes. Both plain and base64 forms contain private keys, not encryption.
-Exports create a new 0600 file; imports must target a new directory. Packs
-are not compatible with Clash, sing-box, or remote subscription updaters.
+subscription is a pack of private lc:// links for enabled fleet nodes. Both
+plain and base64 forms contain private keys, not encryption. Exports create a
+new 0600 file; imports must target a new directory. Packs are not compatible
+with Clash or sing-box. fetch is an explicit one-shot HTTPS GET into a new
+directory, not a scheduled updater: it rejects redirects and ambient proxies,
+optionally trusts only -ca and sends -bearer-file as a Bearer token. The URL
+may itself contain secrets; keep command lines and shell history private.
+No response body, token, or URL is printed. Certificate revocation checking
+and pinning are not performed.
 
 update checks the latest stable GitHub release, verifies the SHA-256 of the
 archive for this Linux/Android architecture, validates both new binaries, and
@@ -166,15 +173,17 @@ func runImportLink(args []string) error {
 
 func runSubscription(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lc subscription export -config fleet.json -out FILE [-format base64|plain] | lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]")
+		return errors.New("usage: lc subscription export -config fleet.json -out FILE [-format base64|plain] | lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080] | lc subscription fetch -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080] [-ca FILE] [-bearer-file FILE] [-timeout 30s]")
 	}
 	switch args[0] {
 	case "export":
 		return runSubscriptionExport(args[1:])
 	case "import":
 		return runSubscriptionImport(args[1:])
+	case "fetch":
+		return runSubscriptionFetch(args[1:])
 	default:
-		return fmt.Errorf("lc subscription: unknown action %q; use export or import", args[0])
+		return fmt.Errorf("lc subscription: unknown action %q; use export, import or fetch", args[0])
 	}
 }
 
@@ -220,6 +229,34 @@ func runSubscriptionImport(args []string) error {
 		return err
 	}
 	fmt.Printf("imported %d nodes; fleet configuration: %s\n", len(cfg.Nodes), filepath.Join(*dir, "fleet.json"))
+	return nil
+}
+
+func runSubscriptionFetch(args []string) error {
+	fs := flag.NewFlagSet("subscription fetch", flag.ContinueOnError)
+	rawURL := fs.String("url", "", "HTTPS URL of a plain or base64 lc pack (may contain secrets)")
+	dir := fs.String("dir", "", "new directory for fleet.json and imported node configs")
+	listen := fs.String("listen", "127.0.0.1:1080", "local SOCKS5 listen address for the imported fleet")
+	caFile := fs.String("ca", "", "optional PEM CA bundle replacing the system trust roots for this request")
+	bearerFile := fs.String("bearer-file", "", "optional file containing an ASCII Bearer token (never printed)")
+	timeout := fs.Duration("timeout", 30*time.Second, "total request timeout (1s..5m)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *rawURL == "" || *dir == "" || fs.NArg() != 0 {
+		return errors.New("usage: lc subscription fetch -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080] [-ca FILE] [-bearer-file FILE] [-timeout 30s]")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	data, err := lc.FetchSubscription(ctx, *rawURL, *caFile, *bearerFile, *timeout)
+	if err != nil {
+		return err
+	}
+	cfg, err := lc.ImportFleetSubscription(data, *dir, *listen)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("fetched and imported %d nodes; fleet configuration: %s\n", len(cfg.Nodes), filepath.Join(*dir, "fleet.json"))
 	return nil
 }
 
