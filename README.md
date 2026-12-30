@@ -142,7 +142,8 @@ PACK -dir NEW_DIR [-listen 127.0.0.1:1080]` 将其物化到新目录，生成可
 可选私有 CA；plain 与 base64 都不是加密或访问控制。它是离线密钥包，不是
 在线订阅 URL、自动刷新或第三方客户端表单，也不兼容 Clash、sing-box 等
 订阅格式。格式、权限、恢复边界和验证范围见
-[docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md)。
+[docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md)；正式标签验证与公开资产证据见
+[v2.17.0 发布说明](docs/RELEASE_v2.17.0.md)。
 
 **`v2.16.0` 的实验增量**是离线流量元数据报告
 `lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]`。
