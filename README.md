@@ -175,11 +175,13 @@ Argon2id 密码验证器，持久化到原 `panel.json`；修改名称、角色�
 `transport.lc_quic_datagrams: true` 在服务端与客户端同时启用后，UDP 关联用
 同一经过认证的 QUIC 连接上的 RFC 9221 不可靠数据报传输，不再作为 LC-1 记录
 经可靠流重传。可靠流继续承载 LC-1 控制、TCP 及其它流量；UDP 载荷受路径允许
-大小约束，超限或丢失只丢弃而不分片重传。未知/未启用该能力的服务端只拒绝该
-原生关联，不静默降级；默认配置与旧客户端路径保持不变。它只覆盖 lc 内置 SOCKS5
+大小约束，超限或丢失只丢弃而不分片重传。同版服务端未启用时只拒绝该原生
+关联，不静默降级；旧服务端不保证能协商这个新帧，因此请两端显式升级并开启
+或都保持关闭。默认配置与旧客户端路径保持不变。它只覆盖 lc 内置 SOCKS5
 UDP，不是 Hysteria/其它 QUIC 客户端兼容层，也未为本机 TUN、第三方客户端、
 性能或抗探测性提供新保证。字段、帧格式、计量、切换与验证边界见
-[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的原生quic数据报v2250)。
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的原生quic数据报v2250)和
+[v2.25.0 发布说明](docs/RELEASE_v2.25.0.md)。
 
 **`v2.21.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的**显式证书/
 客户端 CA 轮询热重载**：`-panel-tls-reload-seconds` /
