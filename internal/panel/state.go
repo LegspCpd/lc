@@ -139,6 +139,9 @@ func newStore(dataDir string) (*Store, error) {
 	s := &Store{path: filepath.Join(dataDir, "panel.json")}
 	raw, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		// Audit appends can persist this otherwise untouched store directly.
+		// Give that first file the same format version as initialized state.
+		s.state.Version = stateVersion
 		return s, nil
 	}
 	if err != nil {
