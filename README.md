@@ -133,7 +133,16 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
-**`v2.15.0` 的实验增量**是独立多节点入口 `lc fleet` 的可选冷却恢复探测
+**`v2.16.0` 的实验增量**是离线流量元数据报告
+`lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]`。
+它只读取 classic pcap，不联网、不执行抓包内容、不解密也不改写文件；汇总
+IPv4/IPv6 TCP、UDP 单向流的线上字节数、有效载荷字节数和包长/到达间隔
+分布，供整形实验做可重复的抓包后分析。它不产生流量、不改变任何发送参数，
+也不把分布差异归因成抗探测效果；真实浏览器拟合、LC-REALITY 和独立审计仍
+未交付。支持的链路类型、解析口径和资源上限见
+[docs/TRAFFIC_REPORT.md](docs/TRAFFIC_REPORT.md)。
+
+`v2.15.0` 的实验增量是独立多节点入口 `lc fleet` 的可选冷却恢复探测
 （`recovery_probe_seconds`，省略或 `0` 为关闭，正整数 `1..3600`）。开启后，
 只在入口实际运行时、按设定间隔主动重试已到冷却截止时间的启用节点；成功
 清除冷却与最近错误，失败重新开始完整冷却，累计失败计数保留。它复用原 LC
@@ -183,7 +192,7 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.15.0 发布说明](docs/RELEASE_v2.15.0.md)。
+> 与限制见 [v2.16.0 发布说明](docs/RELEASE_v2.16.0.md)。
 
 ## 自动更新（v2.7.0）
 

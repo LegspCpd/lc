@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -50,6 +51,8 @@ func main() {
 		err = runFleet(os.Args[2:])
 	case "link":
 		err = runLink(os.Args[2:])
+	case "traffic-report":
+		err = runTrafficReport(os.Args[2:])
 	case "import-link":
 		err = runImportLink(os.Args[2:])
 	case "update":
@@ -77,6 +80,7 @@ Usage:
   lc server  -config server.json
   lc client  -config client.json
   lc fleet   -config fleet.json                     (experimental local failover)
+  lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
   lc link    -config client.json [-name NAME]       (prints a secret lc:// link)
   lc import-link -link lc://... -dir DIR [-name NAME] (writes client.json + client.key)
   lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
@@ -86,6 +90,9 @@ The client exposes SOCKS5 with no authentication on the configured loopback
 address. Keep that listener private. Configuration files are strict JSON.
 The experimental fleet command selects independent client configs for each
 new SOCKS5 connection; it does not migrate established connections.
+traffic-report reads a classic pcap file offline and prints TCP/UDP packet
+length and timing distributions. It never transmits captured data and does
+not establish that traffic is indistinguishable from another application.
 
 update checks the latest stable GitHub release, verifies the SHA-256 of the
 archive for this Linux/Android architecture, validates both new binaries, and
@@ -325,6 +332,30 @@ func runClient(args []string) error {
 	defer stop()
 	log.Printf("SOCKS5 proxy listening on %s -> %s", cfg.Listen, cfg.ServerURL)
 	return client.ListenAndServe(ctx, cfg.Listen)
+}
+
+func runTrafficReport(args []string) error {
+	fs := flag.NewFlagSet("traffic-report", flag.ContinueOnError)
+	capturePath := fs.String("pcap", "", "classic pcap capture to inspect offline")
+	asJSON := fs.Bool("json", false, "write the stable metadata report as JSON")
+	packetLimit := fs.Int("max-packets", lc.DefaultTrafficPacketLimit, "reject captures with more records than this")
+	flowLimit := fs.Int("max-flows", lc.DefaultTrafficFlowLimit, "reject captures with more distinct unidirectional flows than this")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *capturePath == "" {
+		return errors.New("usage: lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]")
+	}
+	report, err := lc.AnalyzePCAPFile(*capturePath, lc.TrafficReportOptions{PacketLimit: *packetLimit, FlowLimit: *flowLimit})
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetEscapeHTML(false)
+		return encoder.Encode(report)
+	}
+	return lc.WriteTrafficReport(os.Stdout, report)
 }
 
 func runFleet(args []string) error {
