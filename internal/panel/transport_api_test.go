@@ -236,10 +236,31 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		t.Fatalf("native Salamander transport not persisted: %d %s", status, body)
 	}
 
+	jitterOnly := nativeSelection
+	jitterOnly.QUICDatagramJitterMS = 37
+	status, _, body = afterNative.request(http.MethodPut, "/api/transport", map[string]any{"transport": jitterOnly})
+	if status != http.StatusOK {
+		t.Fatalf("select native datagram jitter without fragmentation: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != jitterOnly {
+		t.Fatalf("standalone native datagram jitter update = %+v, want %+v", got.Transport, jitterOnly)
+	}
+	afterJitter := newTestAPI(t, dir)
+	if status, _, body = afterJitter.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after jitter restart: %d %s", status, body)
+	}
+	status, _, body = afterJitter.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != jitterOnly {
+		t.Fatalf("standalone native datagram jitter not persisted: %d %s", status, body)
+	}
+
 	paddedSelection := nativeSelection
 	paddedSelection.QUICDatagramFragmentSize = 512
 	paddedSelection.QUICDatagramFragmentRedundancy = 1
 	paddedSelection.QUICDatagramPadding = true
+	paddedSelection.QUICDatagramJitterMS = 37
 	status, _, body = afterNative.request(http.MethodPut, "/api/transport", map[string]any{"transport": paddedSelection})
 	if status != http.StatusOK {
 		t.Fatalf("select fixed-length padding: %d %s", status, body)
@@ -254,6 +275,10 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fragment_size": lc.MinQUICDatagramPaddingSize - 1, "lc_quic_datagram_padding": true}},
 		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagram_fragment_size": 512, "lc_quic_datagram_padding": true}},
 		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fragment_size": 512, "lc_quic_datagram_padding": true}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_jitter_ms": -1}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_jitter_ms": lc.MaxQUICDatagramJitterMS + 1}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagram_jitter_ms": 10}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "golang", "lc_quic_datagram_jitter_ms": 10}},
 	} {
 		if status, _, _ = afterNative.request(http.MethodPut, "/api/transport", invalid); status != http.StatusBadRequest {
 			t.Fatalf("invalid padding selection status = %d", status)

@@ -51,9 +51,12 @@ const (
 	MinIdleCoverMS   = 100
 	MaxIdleCoverMS   = 60000
 	MaxJitterMS      = 500
-	MaxChaffBurst    = 16
-	MaxOpeningPad    = 8
-	MaxCoverPayload  = 2048
+	// MaxQUICDatagramJitterMS bounds the optional, sender-local pre-send
+	// delay for each native QUIC datagram message. Zero keeps it disabled.
+	MaxQUICDatagramJitterMS = 500
+	MaxChaffBurst           = 16
+	MaxOpeningPad           = 8
+	MaxCoverPayload         = 2048
 )
 
 // Traffic profiles. "legacy" (and the empty value written by releases before
@@ -121,6 +124,11 @@ type TransportConfig struct {
 	// A receiver must enable it to accept LC1P; enabled receivers still accept
 	// plain LC1D/LC1F from senders that have not opted in.
 	QUICDatagramPadding bool `json:"lc_quic_datagram_padding,omitempty"`
+	// QUICDatagramJitterMS delays each outbound native QUIC datagram message
+	// by an independently sampled duration in [0, value] milliseconds before
+	// its first fragment or copy is sent. Zero disables this sender-local
+	// timing shaping. It is not negotiated and does not alter the wire format.
+	QUICDatagramJitterMS int `json:"lc_quic_datagram_jitter_ms,omitempty"`
 }
 
 // NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
@@ -142,6 +150,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		QUICDatagramFragmentSize:       in.QUICDatagramFragmentSize,
 		QUICDatagramFragmentRedundancy: in.QUICDatagramFragmentRedundancy,
 		QUICDatagramPadding:            in.QUICDatagramPadding,
+		QUICDatagramJitterMS:           in.QUICDatagramJitterMS,
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -216,6 +225,12 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		if out.QUICDatagramFragmentSize < MinQUICDatagramPaddingSize {
 			return TransportConfig{}, fmt.Errorf("lc: lc_quic_datagram_fragment_size must be %d-%d bytes when lc_quic_datagram_padding is enabled", MinQUICDatagramPaddingSize, MaxQUICDatagramFragmentSize)
 		}
+	}
+	if out.QUICDatagramJitterMS < 0 || out.QUICDatagramJitterMS > MaxQUICDatagramJitterMS {
+		return TransportConfig{}, fmt.Errorf("lc: lc_quic_datagram_jitter_ms must be between 0 and %d", MaxQUICDatagramJitterMS)
+	}
+	if out.QUICDatagramJitterMS != 0 && (!out.QUICDatagrams || out.Mode != TransportQUIC) {
+		return TransportConfig{}, errors.New("lc: lc_quic_datagram_jitter_ms requires lc_quic_datagrams on the QUIC carrier")
 	}
 	if out.Path == "" {
 		out.Path = legacyPath

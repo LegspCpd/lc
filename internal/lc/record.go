@@ -82,6 +82,12 @@ type Conn struct {
 	// LC1P envelope of nativeFragmentSize bytes. Inbound LC1P is accepted
 	// only when this is enabled; ordinary LC1D/LC1F remain accepted.
 	nativeDatagramPadding bool
+	// nativeDatagramJitter is the optional inclusive upper bound for a
+	// per-message pre-send delay. The two hooks are nil in production and
+	// let unit tests observe sampling and waiting without wall-clock sleeps.
+	nativeDatagramJitter       time.Duration
+	nativeDatagramJitterSample func(time.Duration) time.Duration
+	nativeDatagramJitterWait   func(time.Duration) error
 	// fragmentSeq assigns distinct message ids within this authenticated conn.
 	fragmentSeq atomic.Uint64
 	// clientID is set by the server after the inner handshake proves the

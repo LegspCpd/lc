@@ -453,6 +453,7 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 			conn.nativeFragmentSize = transport.QUICDatagramFragmentSize
 			conn.nativeFragmentRedundancy = transport.QUICDatagramFragmentRedundancy
 			conn.nativeDatagramPadding = transport.QUICDatagramPadding
+			conn.nativeDatagramJitter = time.Duration(transport.QUICDatagramJitterMS) * time.Millisecond
 		}
 	}
 	// Count and publish a session only after the inner key exchange has named

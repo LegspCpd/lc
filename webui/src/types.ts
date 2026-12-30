@@ -25,6 +25,7 @@ export interface TransportConfig {
   lc_quic_datagram_fragment_size?: number;
   lc_quic_datagram_fragment_redundancy?: number;
   lc_quic_datagram_padding?: boolean;
+  lc_quic_datagram_jitter_ms?: number;
 }
 
 export interface TransportUsage {

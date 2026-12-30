@@ -413,6 +413,7 @@ func (c *Client) dialSession(ctx context.Context) (*Session, error) {
 		conn.nativeFragmentSize = c.transportCfg.QUICDatagramFragmentSize
 		conn.nativeFragmentRedundancy = c.transportCfg.QUICDatagramFragmentRedundancy
 		conn.nativeDatagramPadding = c.transportCfg.QUICDatagramPadding
+		conn.nativeDatagramJitter = time.Duration(c.transportCfg.QUICDatagramJitterMS) * time.Millisecond
 	}
 	sess := newSession(conn, true, sessionHooks{})
 	sess.start()

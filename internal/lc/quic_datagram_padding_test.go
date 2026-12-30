@@ -252,7 +252,7 @@ func TestNativeDatagramPaddingReceiveGate(t *testing.T) {
 
 func TestSOCKS5PaddedNativeQUICDatagramsEndToEnd(t *testing.T) {
 	proxyAddr, relay, client := startTransportIntegrationWithClient(t, TransportQUIC, FingerprintGo, TransportConfig{
-		QUICDatagrams: true, QUICDatagramFragmentSize: 512, QUICDatagramFragmentRedundancy: 1, QUICDatagramPadding: true,
+		QUICDatagrams: true, QUICDatagramFragmentSize: 512, QUICDatagramFragmentRedundancy: 1, QUICDatagramPadding: true, QUICDatagramJitterMS: 5,
 	})
 	echo := startUDPEcho(t)
 	control, err := dialSOCKSGreeting(proxyAddr, 10*time.Second)
@@ -308,8 +308,8 @@ func TestSOCKS5PaddedNativeQUICDatagramsEndToEnd(t *testing.T) {
 		}
 	}
 	sess, ok := client.currentSession()
-	if !ok || sess.conn.native == nil || sess.conn.nativeFragmentSize != 512 || sess.conn.nativeFragmentRedundancy != 1 || !sess.conn.nativeDatagramPadding || sess.nativeFragments == nil {
-		t.Fatal("client did not enable padded redundant native QUIC datagram fragmentation")
+	if !ok || sess.conn.native == nil || sess.conn.nativeFragmentSize != 512 || sess.conn.nativeFragmentRedundancy != 1 || !sess.conn.nativeDatagramPadding || sess.conn.nativeDatagramJitter != 5*time.Millisecond || sess.nativeFragments == nil {
+		t.Fatal("client did not enable jittered, padded, redundant native QUIC datagram fragmentation")
 	}
 	var usage TransportUsage
 	for _, candidate := range relay.TransportUsage() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"time"
 
 	quic "github.com/quic-go/quic-go"
 )
@@ -45,6 +46,36 @@ func decodeNativeDatagram(raw []byte) (uint64, []byte, error) {
 	return id, raw[nativeDatagramHeaderSize:], nil
 }
 
+// waitNativeDatagramJitter delays one outbound native message before any of
+// its fragments or copies reach the carrier. The CSPRNG sample is inclusive
+// of the configured maximum at nanosecond granularity, independent per call.
+func (c *Conn) waitNativeDatagramJitter() error {
+	maximum := c.nativeDatagramJitter
+	if maximum <= 0 {
+		return nil
+	}
+	sample := c.nativeDatagramJitterSample
+	if sample == nil {
+		sample = randomDurationBelow
+	}
+	delay := sample(maximum + time.Nanosecond)
+	if delay <= 0 {
+		return nil
+	}
+	wait := c.nativeDatagramJitterWait
+	if wait != nil {
+		return wait(delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-c.done:
+		return errConnClosed
+	}
+}
+
 // Conn.writeNativeDatagram returns sent=false, err=nil for a payload that
 // cannot fit in the current QUIC packet. Like a congested UDP socket, that is
 // a dropped datagram, not a reason to terminate its association.
@@ -74,6 +105,9 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 	if c.nativeFragmentSize > 0 && len(raw) > innerLimit {
 		fragments, err := fragmentNativeDatagram(raw, innerLimit, c.fragmentSeq.Add(1))
 		if err != nil {
+			return false, err
+		}
+		if err := c.waitNativeDatagramJitter(); err != nil {
 			return false, err
 		}
 		for _, fragment := range fragments {
@@ -108,6 +142,9 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+	}
+	if err := c.waitNativeDatagramJitter(); err != nil {
+		return false, err
 	}
 	err := c.native.SendDatagram(raw)
 	if err != nil {

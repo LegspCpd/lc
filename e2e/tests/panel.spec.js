@@ -462,6 +462,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   const fragmentSize = persistedNative.locator("input.quic-datagram-fragment");
   const redundancy = persistedNative.locator("select.quic-datagram-redundancy");
   const datagramPadding = persistedNative.locator("input.quic-datagram-padding-toggle");
+  const datagramJitter = persistedNative.locator("input.quic-datagram-jitter");
   await expect(nativeDatagrams).not.toBeChecked();
   await expect(fragmentSize).toBeDisabled();
   await expect(fragmentSize).toHaveValue("0");
@@ -469,10 +470,17 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(redundancy).toHaveValue("0");
   await expect(datagramPadding).not.toBeChecked();
   await expect(datagramPadding).toBeDisabled();
+  await expect(datagramJitter).toBeDisabled();
+  await expect(datagramJitter).toHaveValue("0");
   await nativeDatagrams.check();
+  await expect(datagramJitter).toBeEnabled();
   await expect(fragmentSize).toBeEnabled();
   await expect(redundancy).toBeDisabled();
   await expect(datagramPadding).toBeDisabled();
+  await datagramJitter.fill("501");
+  await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persistedNative.getByRole("alert")).toContainText("0 (off) or a whole number from 1–500 ms");
+  await datagramJitter.fill("45");
   await fragmentSize.fill("64");
   await expect(redundancy).toBeEnabled();
   await expect(datagramPadding).toBeDisabled();
@@ -519,6 +527,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persistedFragments.locator("select.quic-datagram-redundancy")).toBeEnabled();
   await expect(persistedFragments.locator("input.quic-datagram-padding-toggle")).toBeChecked();
   await expect(persistedFragments.locator("input.quic-datagram-padding-toggle")).toBeEnabled();
+  await expect(persistedFragments.locator("input.quic-datagram-jitter")).toHaveValue("45");
+  await expect(persistedFragments.locator("input.quic-datagram-jitter")).toBeEnabled();
   await expect(persistedFragments.locator(".transport-dirty")).toHaveCount(0);
   // A non-QUIC carrier clears all native-datagram options. Returning to QUIC
   // before saving must not restore padding or fragmentation from the draft.
@@ -527,6 +537,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(transport.locator("input.quic-datagram-toggle")).not.toBeChecked();
   await expect(transport.locator("input.quic-datagram-padding-toggle")).not.toBeChecked();
   await expect(transport.locator("input.quic-datagram-padding-toggle")).toBeDisabled();
+  await expect(transport.locator("input.quic-datagram-jitter")).toHaveValue("0");
+  await expect(transport.locator("input.quic-datagram-jitter")).toBeDisabled();
   // Return to gRPC for the measured installed-client echo below.
   await transport.getByRole("radio", { name: /gRPC/ }).click();
   const pathInput = transport.locator("input.mono-value").nth(0);
