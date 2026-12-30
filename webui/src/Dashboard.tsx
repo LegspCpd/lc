@@ -5,16 +5,17 @@ import { ApiError, api } from "./api";
 import { formatBytes, formatClock, formatDuration, formatNumber, middleTruncate } from "./format";
 import { LanguageButton } from "./Auth";
 import {
-  IconArrow, IconBook, IconCheck, IconCopy, IconDownload, IconGlobe, IconLogout, IconOverview, IconPulse,
+  IconArrow, IconBook, IconCheck, IconCopy, IconDownload, IconGlobe, IconHistory, IconLogout, IconOverview, IconPulse,
   IconRefresh, IconServer, IconShield, IconUpload, IconUsers, LogoMark
 } from "./icons";
 import { ClientsPage } from "./Clients";
+import { AuditPage } from "./Audit";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { OperatorsPage } from "./Operators";
 import { MODE_LABELS, TransportPanel } from "./TransportPanel";
 
 export type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
-type View = "overview" | "clients" | "operators" | "guide";
+type View = "overview" | "clients" | "operators" | "audit" | "guide";
 
 interface ShellProps {
   locale: Locale;
@@ -48,7 +49,10 @@ export function Dashboard({ locale, t, principal, onToggleLocale, onLogout }: Sh
   const nav: { id: View; label: MessageKey; icon: typeof IconOverview }[] = [
     { id: "overview", label: "navOverview", icon: IconOverview },
     { id: "clients", label: "navClients", icon: IconUsers },
-    ...(canAdmin ? [{ id: "operators" as View, label: "navOperators" as MessageKey, icon: IconShield }] : []),
+    ...(canAdmin ? [
+      { id: "operators" as View, label: "navOperators" as MessageKey, icon: IconShield },
+      { id: "audit" as View, label: "navAudit" as MessageKey, icon: IconHistory }
+    ] : []),
     { id: "guide", label: "navGuide", icon: IconBook }
   ];
   function go(next: View) { setView(next); setNavOpen(false); }
@@ -85,7 +89,7 @@ export function Dashboard({ locale, t, principal, onToggleLocale, onLogout }: Sh
           <button type="button" className="icon-btn menu-btn" aria-label="Open menu" onClick={() => setNavOpen(true)}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
           </button>
-          <div className="top-crumb"><span className="top-root">LC RELAY</span><span>/</span><span>{t(view === "overview" ? "navOverview" : view === "clients" ? "navClients" : view === "operators" ? "navOperators" : "navGuide")}</span></div>
+          <div className="top-crumb"><span className="top-root">LC RELAY</span><span>/</span><span>{t(view === "overview" ? "navOverview" : view === "clients" ? "navClients" : view === "operators" ? "navOperators" : view === "audit" ? "navAudit" : "navGuide")}</span></div>
           <div className="top-actions">
             <span className="live-tag"><span className="pulse-dot" />{t("live")}</span>
             <LanguageButton locale={locale} onClick={onToggleLocale} />
@@ -95,6 +99,7 @@ export function Dashboard({ locale, t, principal, onToggleLocale, onLogout }: Sh
           {view === "overview" && <Overview locale={locale} t={t} readOnly={!canAdmin} onUnauthorized={expire} onManage={() => go("clients")} />}
           {view === "clients" && <ClientsPage locale={locale} t={t} readOnly={!canAdmin} onUnauthorized={expire} />}
           {view === "operators" && canAdmin && <OperatorsPage locale={locale} t={t} principalName={principal.name} onUnauthorized={expire} />}
+          {view === "audit" && canAdmin && <AuditPage locale={locale} t={t} onUnauthorized={expire} />}
           {view === "guide" && <Guide t={t} onBack={() => go("overview")} />}
           <footer className="page-foot"><span>{t("footNote")}</span><span>LC-1 / {new Date().getFullYear()}</span></footer>
         </div>

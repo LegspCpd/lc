@@ -52,3 +52,4 @@ export const IconServer = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" hei
 export const IconChevron = (p: P) => <Svg {...p}><path d="m9 5 7 7-7 7" /></Svg>;
 export const IconBell = (p: P) => <Svg {...p}><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></Svg>;
 export const IconTune = (p: P) => <Svg {...p}><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></Svg>;
+export const IconHistory = (p: P) => <Svg {...p}><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3 3.5v4h4" /><path d="M12 7.5V12l3 2" /></Svg>;

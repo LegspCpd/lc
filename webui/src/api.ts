@@ -1,4 +1,4 @@
-import type { AuthStatus, Operator, OperatorCreate, OperatorUpdate } from "./types";
+import type { AuditHistory, AuthStatus, Operator, OperatorCreate, OperatorUpdate } from "./types";
 
 const MARKER = "dashboard";
 
@@ -75,6 +75,7 @@ export const api = {
     method: "POST", body: "{}"
   }),
   operators: async () => (await request<{ operators: Operator[] }>("/api/operators")).operators,
+  audit: () => request<AuditHistory>("/api/audit"),
   createOperator: async (input: OperatorCreate) =>
     (await request<{ operator: Operator }>("/api/operators", {
       method: "POST", body: JSON.stringify(input)

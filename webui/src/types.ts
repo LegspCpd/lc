@@ -159,4 +159,24 @@ export interface OperatorUpdate {
   enabled?: boolean;
 }
 
+/** Metadata-only record of a successful administrator mutation. */
+export interface AuditEvent {
+  sequence: number;
+  timestamp: string;
+  actor: string;
+  operator?: string;
+  role: OperatorRole;
+  action: string;
+  method: string;
+  path: string;
+  status: number;
+}
+
+/** Newest-first bounded history. total_recorded is the last assigned sequence. */
+export interface AuditHistory {
+  events: AuditEvent[];
+  capacity: number;
+  total_recorded: number;
+}
+
 export type Locale = "en" | "zh";

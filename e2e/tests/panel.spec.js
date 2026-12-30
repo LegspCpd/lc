@@ -781,6 +781,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(page.locator(".notifications-card")).toHaveCount(0);
   await expect(page.locator(".quick-card")).toHaveCount(0);
   await expect(primaryNav.getByRole("button", { name: "Operators", exact: true })).toHaveCount(0);
+  await expect(primaryNav.getByRole("button", { name: "Audit trail", exact: true })).toHaveCount(0);
   await primaryNav.getByRole("button", { name: "Clients", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Client identities" })).toBeVisible();
   const readOnlyLaptop = page.getByRole("row", { name: /E2E laptop/ });
@@ -808,6 +809,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
         overview: overview.status, clients: clients.status,
         notifications: (await call("/api/notifications")).status,
         operators: (await call("/api/operators")).status,
+        audit: (await call("/api/audit")).status,
         bundle: (await call("/api/clients/not-issued/bundle")).status,
         transport: (await call("/api/transport", "PUT", { transport: { mode: "grpc" } })).status,
         createClient: (await call("/api/clients", "POST", { name: "Viewer must not issue this" })).status,
@@ -816,7 +818,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     };
   });
   expect(viewerAccess.statuses).toEqual({
-    overview: 200, clients: 200, notifications: 403, operators: 403, bundle: 403,
+    overview: 200, clients: 200, notifications: 403, operators: 403, audit: 403, bundle: 403,
     transport: 403, createClient: 403, createOperator: 403
   });
   for (const field of ["host", "listen", "stream_path", "server_public_key", "certificate_fingerprint"]) {
@@ -849,6 +851,11 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(selfRow.getByRole("button", { name: "Delete operator — E2E Admin" })).toBeDisabled();
   await expect(selfRow.getByRole("button", { name: "Edit operator — E2E Admin" })).toBeEnabled();
   await expect(page.getByRole("row", { name: /E2E Reader/ })).toBeVisible();
+  await primaryNav.getByRole("button", { name: "Audit trail", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Audit trail", exact: true })).toBeVisible();
+  await expect(page.locator(".audit-table tbody tr").first()).toBeVisible();
+  await expect(page.locator(".audit-page")).not.toContainText(viewerPassword);
+  await expect(page.locator(".audit-page")).not.toContainText(adminPassword);
 
   // Signing out a named administrator does not affect the primary account.
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -858,6 +865,69 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await page.getByRole("button", { name: "Unlock dashboard" }).click();
   await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
   await expect(page.locator(".admin-chip small")).toHaveText("root@lc-relay");
+
+  // The primary administrator can read the same bounded record as the API,
+  // newest first. Sign-ins and the viewer's forbidden mutations are absent.
+  await primaryNav.getByRole("button", { name: "Audit trail", exact: true }).click();
+  const auditPage = page.locator(".audit-page");
+  await expect(page.getByRole("heading", { name: "Audit trail", exact: true })).toBeVisible();
+  await expect(auditPage.locator(".audit-guide")).toBeVisible();
+  await expect(auditPage.locator(".audit-summary")).toBeVisible();
+  await expect(auditPage.getByRole("alert")).toHaveCount(0);
+  const auditResponse = await page.evaluate(async () => {
+    const response = await fetch("/api/audit", { credentials: "same-origin", cache: "no-store", headers: { "X-LC-Request": "dashboard" } });
+    return { status: response.status, body: await response.json() };
+  });
+  expect(auditResponse.status).toBe(200);
+  const trail = auditResponse.body;
+  expect(trail.capacity).toBe(256);
+  expect(trail.events.length).toBeGreaterThan(0);
+  expect(trail.events.length).toBeLessThanOrEqual(trail.capacity);
+  expect(trail.total_recorded).toBeGreaterThanOrEqual(trail.events.length);
+  for (let i = 1; i < trail.events.length; i++) {
+    expect(trail.events[i - 1].sequence).toBeGreaterThan(trail.events[i].sequence);
+  }
+  for (const event of trail.events) {
+    expect(event.actor).toBe("Primary administrator");
+    expect(event.role).toBe("admin");
+    expect(event.status).toBe(200);
+    expect(event.operator).toBeUndefined();
+    expect(Object.keys(event).sort()).toEqual(["action", "actor", "method", "path", "role", "sequence", "status", "timestamp"]);
+  }
+  const actions = trail.events.map(event => event.action);
+  for (const action of ["client.create", "transport.update", "operator.create", "operator.update"]) {
+    expect(actions, `audited ${action}`).toContain(action);
+  }
+  expect(actions).not.toContain("operator.delete");
+  const nf = new Intl.NumberFormat("en-US");
+  const auditRows = auditPage.locator(".audit-table tbody tr");
+  await expect(auditPage.locator('[data-audit-stat="total"] strong')).toHaveText(nf.format(trail.total_recorded));
+  await expect(auditPage.locator('[data-audit-stat="retained"] strong')).toHaveText(nf.format(trail.events.length));
+  await expect(auditPage.locator('[data-audit-stat="capacity"] strong')).toHaveText("256");
+  await expect(auditRows).toHaveCount(trail.events.length);
+  const newest = trail.events[0];
+  const newestRow = auditRows.first();
+  await expect(newestRow).toHaveAttribute("data-audit-sequence", String(newest.sequence));
+  await expect(newestRow.locator(".audit-sequence")).toHaveText(`#${nf.format(newest.sequence)}`);
+  await expect(newestRow.locator(".audit-time")).toHaveAttribute("datetime", newest.timestamp);
+  await expect(newestRow.locator(".audit-time")).not.toHaveText("—");
+  await expect(newestRow.locator(".audit-actor strong")).toHaveText("Primary administrator");
+  await expect(newestRow.locator(".audit-actor .identity-text span")).toHaveText("Built-in account");
+  await expect(newestRow.locator(".operator-role.admin")).toHaveText("Administrator");
+  expect(newest.action).toBe("operator.update");
+  expect(newest.method).toBe("PATCH");
+  await expect(newestRow.locator(".audit-action strong")).toHaveText("Update operator");
+  await expect(newestRow.locator(".audit-method")).toHaveAttribute("data-method", newest.method);
+  await expect(newestRow.locator(".audit-method")).toHaveText(newest.method);
+  await expect(newestRow.locator(".audit-status")).toHaveText(String(newest.status));
+  await expect(newestRow.locator(".audit-action code")).toHaveText(newest.action);
+  await expect(newestRow.locator(".audit-path")).toHaveText(newest.path);
+  const readOnlyControls = auditPage.locator("button, input, select, textarea, a[href]");
+  await expect(readOnlyControls).toHaveCount(1);
+  await expect(readOnlyControls.first()).toHaveAttribute("aria-label", "Refresh");
+  await expect(auditPage).not.toContainText(webhookToken);
+  await expect(auditPage).not.toContainText(viewerPassword);
+  await expect(auditPage).not.toContainText(adminPassword);
 
   expect(jsErrors, `uncaught browser errors: ${jsErrors.join(" | ")}`).toEqual([]);
   expect(serverErrors, `unexpected 5xx responses: ${serverErrors.join(" | ")}`).toEqual([]);
