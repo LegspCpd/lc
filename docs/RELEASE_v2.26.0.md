@@ -144,5 +144,37 @@ Go 实现、测试与文档。最终功能提交的 `main` 运行：
 
 ## 正式标签与公开产物
 
-待正式 annotated tag 与 `Acceptance and Release` 完成后回填实际运行链接、
-计数、公开资产摘要；非标签 `main` 运行不发布资产。
+`v2.26.0` 是 annotated tag，标签对象为
+`51b2e72d16796f5a9b4272f40d24d0aa8c06cb8e`，指向提交
+`ebca1813d2ac5cf045261e512a8bc6d973f2e5c5`。该提交与修正末提交 `74c6361`
+拥有相同的 Go 代码、测试、前端嵌入产物与功能文档，只追加了上述实际打标前
+CI 记录。正式标签触发的托管检查全部通过：
+
+| 正式流水线 | 实际结果 |
+| --- | --- |
+| [Test 52742118940](https://github.com/LegspCpd/lc/actions/runs/52742118940) | 成功，3/3：Dashboard、Linux amd64 `vet`/单元与集成、竞态/格式/脚本/语法检查。 |
+| [Build 52742118927](https://github.com/LegspCpd/lc/actions/runs/52742118927) | 成功，18/18：嵌入 Dashboard 与所有 Linux/Android 目标构建。 |
+| [Acceptance and Release 52742426909](https://github.com/LegspCpd/lc/actions/runs/52742426909) | 成功，6/6：暂存且核对全部目标、等待同一提交的测试通过、默认安装与 rootless 安装两档真实 Chromium 验收、仅从受验暂存集发布正式资产、从公开 Release 下载后对两档安装分别做清理式冒烟测试。 |
+
+同一提交的 `main` 分支推送预检也已通过：Test
+[52742032644](https://github.com/LegspCpd/lc/actions/runs/52742032644) 3/3、
+Build [52742032847](https://github.com/LegspCpd/lc/actions/runs/52742032847)
+18/18。这些非标签运行不发布资产，不替代上表正式标签运行或增加其成功计数。
+既有浏览器验收不覆盖本次新增的审计 API 操作细节；增量后端行为由托管 Go
+单元/竞态测试验证，见前述实现范围。
+
+GitHub 公开 Release
+[lc v2.26.0](https://github.com/LegspCpd/lc/releases/tag/v2.26.0) 的 API 实测
+状态为已发布且非草稿、非预发布，`published_at` 为
+`2026-12-30T11:43:47Z`；共 36 个资产、合计 264,799,580 字节，含各目标
+压缩包、对应 `.sha256`、`SHA256SUMS` 与 `install.sh`。另从该公开 Release
+真实下载 `lc-linux-amd64.tar.gz`（16,268,827 字节），本机计算的 SHA-256 为
+`8a7088cddf4ca7d83f9e35121d153ff18e0a94f2f96cc0704236aec0ce19c7ca`，同时
+匹配 GitHub 资产的 `sha256:` 摘要、同名 sidecar 和 `SHA256SUMS` 清单，两次
+清单校验均通过。两档安装冒烟任务还从已发布资产实际完成下载、安装和清理；
+Android 与其它架构仍是交叉构建归档，不是真机或每一种 Linux 运行时的实机验证。
+
+正式标签与资产保持不动；此后只有验证记录及文档同步进入 `main`，不修改本次
+实现或重建产物，最终文档 HEAD 的托管 Test/Build 结果由该提交之后的运行记录
+保留。这里只陈述实际核验过的流水线、安装冒烟、公开摘要和权限/失败边界，不把
+它们扩大为第三方安全审计、防篡改存储证明或生产适用性认证。

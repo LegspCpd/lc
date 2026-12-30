@@ -119,6 +119,18 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
 
 ## 4. 实际验收记录（按时间倒序）
 
+- `v2.26.0` 是可选的实验性有界管理操作元数据审计，不改客户端、线协议、传输、
+  Web 界面或默认配置。修正后的功能末提交 `74c6361` 的 `main`
+  [Test 52741516689](https://github.com/LegspCpd/lc/actions/runs/52741516689)
+  3/3、[Build 52741516620](https://github.com/LegspCpd/lc/actions/runs/52741516620)
+  18/18；正式 annotated tag 指向 `ebca181`，标签
+  [Test 52742118940](https://github.com/LegspCpd/lc/actions/runs/52742118940)
+  3/3、[Build 52742118927](https://github.com/LegspCpd/lc/actions/runs/52742118927)
+  18/18、[Acceptance and Release 52742426909](https://github.com/LegspCpd/lc/actions/runs/52742426909)
+  6/6 成功（两档既有真实 Chromium 验收、公开资产发布及公开下载安装冒烟）。
+  新增后端范围由 Linux Go 单元/竞态测试覆盖；不是浏览器端审计界面、防篡改、
+  事务回滚或登录审计的验证。公开 36 个资产及摘要证据见
+  [v2.26.0 发布说明](RELEASE_v2.26.0.md)。
 - `v2.20.0` 为默认关闭的实验性 HTTPS 客户端证书 mTLS 门禁。功能提交
   `7db66c1f3542ef255dfb12becb3dbf6d79f9a2ba` 经
   [Test 52679798453](https://github.com/LegspCpd/lc/actions/runs/52679798453)
