@@ -134,12 +134,26 @@ LC-1 `lc`/`lcd`，管理面均默认明文回环 HTTP，rootless 不是匿名或
 实时计数。语义、接口与限制见
 [docs/DASHBOARD.md](docs/DASHBOARD.md#有效载荷配额v2120)。
 
+**`v2.21.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的**显式证书/
+客户端 CA 轮询热重载**：`-panel-tls-reload-seconds` /
+`LC_PANEL_TLS_RELOAD_SECONDS` 为 `1..86400` 时，`lcd` 按该秒数间隔重新读取
+显式配置的独立面板证书/私钥和/或显式客户端 CA。默认 `0` 不轮询。启用轮询至少
+要有其中一项显式材料；只复用中继证书时不会轮换中继证书，显式 CA 单独存在时
+只重载该 CA。每轮先读取和校验本轮启用的全部材料，成功才用一个不可变候选配置
+替换后续新握手所用快照；任一项读取或校验失败都保留旧快照、记录错误并重试。
+它不是文件系统事务：新证书和旧 CA 若各自仍合法，轮询可能短暂接受这种跨代
+组合，随后再收敛。已有 TLS 连接不会被强制关闭，撤销 CA 只影响之后的握手；
+不提供签发/续期、CRL/OCSP、按叶子实时撤销、管理页或 ACK 确认。配置、状态边界
+与真实验收见 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md) 和
+[v2.21.0 发布说明](docs/RELEASE_v2.21.0.md)。
+
 **`v2.20.0` 的实验增量**是在可选 HTTPS 管理入口上增加默认关闭的客户端证书
 mTLS：`-panel-tls-client-ca` / `LC_PANEL_TLS_CLIENT_CA` 指向显式受控的 CA
 PEM 信任包后，HTTPS 握手必须持有由该包验证、用途为客户端认证的有效证书；
 不需要客户端私钥，也不合并系统公共根。它不保护继续运行的回环明文入口或
-LC-1 中继，不提供自动登录、管理员身份映射/RBAC、CRL/OCSP、自动轮换或热重载，
-不改变旧配置与客户端 bundle。配置、OpenSSL 测试证书示例和验证边界见
+LC-1 中继，不提供自动登录、管理员身份映射/RBAC、CRL/OCSP 或自动轮换，也不
+改变旧配置与客户端 bundle；该版证书/CA 只在启动时读取，`v2.21.0` 可在显式
+配置上按秒轮询，其他边界不变。配置、OpenSSL 测试证书示例和验证边界见
 [docs/PANEL_MTLS.md](docs/PANEL_MTLS.md)。
 
 **`v2.19.0` 的实验增量**是默认关闭、按需启用的 HTTPS 管理面板入口：
@@ -147,7 +161,8 @@ LC-1 中继，不提供自动登录、管理员身份映射/RBAC、CRL/OCSP、�
 共用路由、API 与管理员会话，不改 LC-1 协议或客户端 bundle。只指定监听时
 复用中继证书，也可通过独立证书/私钥配置；TLS 响应带 HSTS、会话 Cookie 为
 `Secure`，明文响应不伪装。该版自身不要求客户端证书；`v2.20.0` 在其上增加
-可选的 mTLS，但仍没有自动签发/续期证书、HTTP 跳转或多管理员，也不会自动
+可选的 mTLS，`v2.21.0` 可进一步轮询显式管理证书/CA，但仍没有自动签发/续期
+证书、HTTP 跳转或多管理员，也不会自动
 修改防火墙。基础配置、启动失败条件与验证边界见
 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md)。
 
@@ -238,7 +253,8 @@ LC-1 双向身份仍是安全边界。该层**不是 Hysteria/sing-box 的 Salam
 > 端到端吞吐或抗封锁有效性证明。发布状态和测试结果以
 > [GitHub Actions](https://github.com/LegspCpd/lc/actions) 和
 > [Releases](https://github.com/LegspCpd/lc/releases) 为准。本版变更、验证范围
-> 与限制见 [v2.20.0 发布说明](docs/RELEASE_v2.20.0.md)；可选 HTTPS 面板的
+> 与限制见 [v2.21.0 发布说明](docs/RELEASE_v2.21.0.md)；前一发布见
+> [v2.20.0 发布说明](docs/RELEASE_v2.20.0.md)，可选 HTTPS 面板的
 > 基础验收见 [v2.19.0 发布说明](docs/RELEASE_v2.19.0.md)，维护补丁见
 > [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)。
 
@@ -366,8 +382,10 @@ ssh -L 2095:127.0.0.1:2095 user@relay.example.com
 `LC_PANEL_TLS_CLIENT_CA`（`-panel-tls-client-ca`）为显式 CA PEM 信任包；
 它不会保护同时运行的回环明文入口。两种部署脚本只在新安装的环境文件里写入
 空默认项，已有安装请手工编辑；rootless 的 HTTPS 端口也必须在 `1024..65535`。
-默认明文入口仍在，证书签发/续期、自动跳转、mTLS 撤销与热重载和防火墙仍需
-自行处理，详见 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md) 与
+`v2.21.0` 可选 `LC_PANEL_TLS_RELOAD_SECONDS`（`1..86400`）轮询显式独立面板
+证书/私钥和/或显式客户端 CA，默认关闭；复用中继证书不会让它被轮询更新，
+已有 TLS 连接也不会被关闭。默认明文入口仍在，证书签发/续期、自动跳转、
+CRL/OCSP 与防火墙仍需自行处理，详见 [docs/PANEL_HTTPS.md](docs/PANEL_HTTPS.md) 与
 [docs/PANEL_MTLS.md](docs/PANEL_MTLS.md)。
 
 首次打开设置管理员密码（10–128 个字符），之后登录。密码仅以加盐的 Argon2id
@@ -402,10 +420,13 @@ lc client --config ./client.json
   也不能当持久化账单。`last_seen` 是会话事件时间，不表示持续在线探测。
   有效载荷配额计数是单独的持久化例外，但它只是可丢失未落盘尾数的软预算，
   同样不能当账单。
-- 面板不提供自动 TLS 签发/续期或热重载、HTTP 自动跳转、管理员身份映射/RBAC、
+- 面板不提供自动 TLS 签发/续期或通用证书生命周期管理、HTTP 自动跳转、
+  管理员身份映射/RBAC、
   CRL/OCSP 自动撤销、审计日志导出或持久化流量账本或完整计费审计。`v2.19.0`
   的可选 HTTPS 监听是直接访问基础，`v2.20.0` 可另设显式客户端 CA 门禁；
-  两者都不会替部署者配置证书或防火墙，也不保护默认回环明文端口。默认自签
+  `v2.21.0` 可轮询显式管理证书/CA，不懂中继证书和复用模式，也不处理跨文件
+  代际配对或已建立连接；这些版本都不会替部署者配置证书或防火墙，也不保护
+  默认回环明文端口。默认自签
   证书适合预览/受控客户端，正式站点请使用受信证书并限制面板与中继的暴露面。
 - “生命周期通知”默认关闭。Webhook URL 可能内含第三方令牌，保存后只显示
   `https://主机/…`，不再返回完整路径或查询串；该 URL 随 `panel.json` 以
