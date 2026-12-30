@@ -410,6 +410,7 @@ func (c *Client) dialSession(ctx context.Context) (*Session, error) {
 		// The outer QUIC connection is now also authenticated by the pinned
 		// LC-1 server handshake. Attach its RFC 9221 queue only to this conn.
 		conn.native = carrier
+		conn.nativeFragmentSize = c.transportCfg.QUICDatagramFragmentSize
 	}
 	sess := newSession(conn, true, sessionHooks{})
 	sess.start()

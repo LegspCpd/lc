@@ -455,6 +455,28 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persistedNative.locator("select.quic-packet-select")).toHaveValue("salamander-native");
   await expect(persistedNative.locator("input.quic-packet-password")).toHaveValue("k3y!");
   await expect(persistedNative.locator(".transport-dirty")).toHaveCount(0);
+  // Native datagrams and the optional LC1F fragment threshold round-trip
+  // through the real form. The invalid threshold is rejected client-side;
+  // saving a valid one must not silently drop it on the next apply/reload.
+  const nativeDatagrams = persistedNative.locator("input.quic-datagram-toggle");
+  const fragmentSize = persistedNative.locator("input.quic-datagram-fragment");
+  await expect(nativeDatagrams).not.toBeChecked();
+  await expect(fragmentSize).toBeDisabled();
+  await expect(fragmentSize).toHaveValue("0");
+  await nativeDatagrams.check();
+  await expect(fragmentSize).toBeEnabled();
+  await fragmentSize.fill("64");
+  await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persistedNative.getByRole("alert")).toContainText("0 (off) or 128–1200 bytes");
+  await fragmentSize.fill("512");
+  await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persistedNative.getByRole("status")).toContainText("Enabling, disabling or changing the QUIC packet envelope closes old QUIC sessions");
+  await expect(persistedNative.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  const persistedFragments = page.locator("form.transport-form");
+  await expect(persistedFragments.locator("input.quic-datagram-toggle")).toBeChecked();
+  await expect(persistedFragments.locator("input.quic-datagram-fragment")).toHaveValue("512");
+  await expect(persistedFragments.locator(".transport-dirty")).toHaveCount(0);
   // Return to gRPC for the measured installed-client echo below. Selecting a
   // non-QUIC carrier clears the packet envelope and secret in the draft.
   await transport.getByRole("radio", { name: /gRPC/ }).click();

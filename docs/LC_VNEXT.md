@@ -1,6 +1,12 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-最新实验增量是 `v2.29.0`：在默认关闭的可选 QUIC 包信封中保留 `v2.13.0` 的
+最新实验增量是 `v2.30.0`：在默认关闭的原生 QUIC 数据报中增加同样默认关闭、
+由 `lc_quic_datagram_fragment_size` 控制的应用层 `LC1F` 分片/有界重组，
+让较大的 SOCKS5 UDP 业务报文可经多个独立 RFC 9221 数据报发送。它仍是不可靠
+投递、无重传或拥塞算法，分片格式为 lc 自有，不是 Gecko 互操作、Brutal 或
+完整 LC-UDP 套件；默认线上不变。
+
+此前实验增量 `v2.29.0`：在默认关闭的可选 QUIC 包信封中保留 `v2.13.0` 的
 lc 自有 AEAD `salamander` 档，并增加采用上游 Salamander 盐值 XOR 数据报格式的
 `salamander-native` 档（8 字节随机盐、BLAKE2b-256(PSK || salt) 循环掩码、无标签
 或填充）。它是外层包格式增量，不是完整 Hysteria2 协议、原生对端端到端互通、
@@ -53,6 +59,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 面板管理操作审计 | 实验性（`v2.26.0`；`v2.27.0` 增加只读管理员视图） | 成功的客户端、传输、通知与命名账户操作以固定动作名持久化元数据，与业务分别原子保存；容量 256、序号单调、重载保留、无清空接口。仅管理员可读且 viewer 拒绝；不记请求体/秘密/登录，非不可变、事务或集中日志。审计写失败可返回 500 而业务已生效。`v2.27.0` 仅在仪表盘展示已有事件、累计/保留/容量，支持手动及可见时每 15 秒刷新，不新增后端范围或日志操作；详见 [DASHBOARD.md](DASHBOARD.md#管理操作审计v2260实验性) 与 [只读审计视图](DASHBOARD.md#只读审计视图v2270实验性)。 |
 | lc 自有 QUIC 包信封（legacy AEAD） | 实验性可选（`v2.13.0`） | 仅 `quic` 模式的 UDP 外层；默认 `none`，可选历史名 `salamander` 的 lc 自有 ChaCha20-Poly1305 数据报封装、29–32 字节开销，16–128 字节预共享密码随受保护配置与 bundle 下发。这个保留档不是原生 Salamander 或 Hysteria 互操作，无独立防重放、GSO/ECN/PMTU 或抗分类实证，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | 原生 Salamander 同格式包层 | 实验性可选（`v2.29.0`） | 仅 `quic` 模式的外层数据报；`salamander-native` 使用随机 8 字节盐 + `BLAKE2b-256(PSK \|\| salt)` 循环 XOR 掩码，4–1024 字节 PSK，开销固定 8 字节，无标签/填充/独立认证。数据报构造对照 apernet/hysteria 上游源码并用独立金标准向量核验；未做原生对端端到端互通。不是完整 Hysteria2 协议、独立安全层或抗分类实证；详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
+| 原生 QUIC 数据报应用层分片 | 实验性可选（`v2.30.0`） | `lc_quic_datagram_fragment_size: 0` 默认关闭；两端启用 `lc_quic_datagrams` 后可设 `128..1200`，将大 `LC1D` 拆成 16 字节头的不可靠 `LC1F` 分片，并在原生通道上按会话有界乱序重组。无重传/确认、非拥塞算法、非 Gecko 线兼容；仅 lc 内置 SOCKS5 UDP 原生路径，客户端与服务端均需更新并配置，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性原生-quic-数据报分片v2300)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
 | X25519MLKEM768 / ML-DSA-65 | 未实现 | 当前外层 TLS 1.3 由标准库/uTLS 配置；内层仍 X25519+Ed25519，尚无新混合 key share/签名选项的验收。 |
 | LC-REALITY 证书借用、透明回落、spiderX | 未实现 | 当前是普通真实证书 TLS + 可选 cover upstream；不能把名称或本增量当作 REALITY 已交付。 |
@@ -89,7 +96,8 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
    阈值或对照验证。保留 legacy 作为默认
    兼容档直到完成。
 2. **优先级 2**：`v2.25.0` 增加默认关闭、仅供内置 lc SOCKS5 UDP 使用的 RFC 9221
-  原生 QUIC 数据报关联；`v2.29.0` 在可选的 QUIC 包信封内增加上游 Salamander
+  原生 QUIC 数据报关联；`v2.30.0` 在此路径上增加可选的 `LC1F` 分片/重组，
+  仍是无确认/重传的不可靠试验；`v2.29.0` 在可选的 QUIC 包信封内增加上游 Salamander
   同格式的盐值 XOR 掩码，已有独立向量和环回测试，但尚未运行原生对端的端到端
   互通实验。`v2.13.0` 的 legacy `salamander` 仍是 lc 自有 AEAD，不能把两档
   混称。完整 Hysteria2 协议互操作、LC-UDP 套接字套件、Brutal 带宽/丢包补偿、

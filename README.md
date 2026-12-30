@@ -222,6 +222,20 @@ lc 自己的协议，**不是完整 Hysteria2 兼容实现，也未做原生对�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性可选的-quic-包信封v2130) 与
 [v2.29.0 发布说明](docs/RELEASE_v2.29.0.md)。
 
+**`v2.30.0` 的实验增量**是原生 QUIC 数据报之上的可选应用层分片与重组：
+`transport.lc_quic_datagram_fragment_size` 默认 `0`（关闭）；设置为
+`128..1200` 字节且两端均启用 `lc_quic_datagrams: true` 后，超过该线上限的
+`LC1D` 数据报在发送端拆为 `LC1F` 分片，每片仍是独立的 RFC 9221 不可靠
+数据报，带 16 字节头（magic、消息号、索引、分片数），在接收端按会话有界
+重组后再走原有 `LC1D` 解复用。它旨在为受限 QUIC 数据报额度的路径试验较大的
+UDP 业务报文，不重传、不确认、不保证整条消息到达，也没有跨消息调度、拥塞
+算法或抗探测证明；任一分片丢失即无法完成整条消息。该分帧是 lc 自有格式，
+不是 Gecko 线兼容，不将原生 QUIC 数据报称为已实现完整 LC-UDP/Hysteria2 或
+Brutal。默认配置、未启用时的线上字节、可靠 UDP、其它载体、TCP 和 LC-1
+记录保持不变。字段、面板行为、计量与边界见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
+[v2.30.0 发布说明](docs/RELEASE_v2.30.0.md)。
+
 **`v2.28.0` 的实验增量**是离线诊断命令
 `lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]`。
 它沿用 `traffic-report` 的只读 classic pcap 解析与限额，分别统计两份捕获的

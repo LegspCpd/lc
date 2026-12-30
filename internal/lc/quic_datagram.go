@@ -55,7 +55,26 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 	if len(payload) > maxFramePayload {
 		return false, errors.New("lc: native datagram payload is too large")
 	}
-	err := c.native.SendDatagram(encodeNativeDatagram(id, payload))
+	raw := encodeNativeDatagram(id, payload)
+	if c.nativeFragmentSize > 0 && len(raw) > c.nativeFragmentSize {
+		fragments, err := fragmentNativeDatagram(raw, c.nativeFragmentSize, c.fragmentSeq.Add(1))
+		if err != nil {
+			return false, err
+		}
+		for _, fragment := range fragments {
+			if err := c.native.SendDatagram(fragment); err != nil {
+				var tooLarge *quic.DatagramTooLargeError
+				if errors.As(err, &tooLarge) {
+					// Some fragments may already be queued. The peer cannot
+					// complete the message and will expire its partial entry.
+					return false, nil
+				}
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	err := c.native.SendDatagram(raw)
 	if err != nil {
 		var tooLarge *quic.DatagramTooLargeError
 		if errors.As(err, &tooLarge) {

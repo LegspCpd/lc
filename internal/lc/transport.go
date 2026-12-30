@@ -105,24 +105,30 @@ type TransportConfig struct {
 	// datagrams. Both peers must enable it; default false preserves the
 	// reliable LC-1 UDP stream. It is available only on the QUIC carrier.
 	QUICDatagrams bool `json:"lc_quic_datagrams,omitempty"`
+	// QUICDatagramFragmentSize opt-ins application-layer fragmentation of
+	// native QUIC UDP datagrams larger than this many bytes. Zero keeps the
+	// default unfragmented RFC 9221 behaviour. Both peers must enable it, and
+	// it requires QUICDatagrams on the QUIC carrier.
+	QUICDatagramFragmentSize int `json:"lc_quic_datagram_fragment_size,omitempty"`
 }
 
 // NormalizeTransport canonicalizes aliases and fills defaults. legacyPath is
 // the existing stream_path (or URL path) used when Path is omitted.
 func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig, error) {
 	out := TransportConfig{
-		Mode:                  strings.ToLower(strings.TrimSpace(in.Mode)),
-		Path:                  strings.TrimSpace(in.Path),
-		Fingerprint:           strings.ToLower(strings.TrimSpace(in.Fingerprint)),
-		TrafficProfile:        strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
-		PaddingBlocks:         in.PaddingBlocks,
-		IdleCoverMS:           in.IdleCoverMS,
-		JitterMS:              in.JitterMS,
-		ChaffBurst:            in.ChaffBurst,
-		OpeningPadCount:       in.OpeningPadCount,
-		QUICPacketObfuscation: strings.ToLower(strings.TrimSpace(in.QUICPacketObfuscation)),
-		QUICPacketPassword:    strings.TrimSpace(in.QUICPacketPassword),
-		QUICDatagrams:         in.QUICDatagrams,
+		Mode:                     strings.ToLower(strings.TrimSpace(in.Mode)),
+		Path:                     strings.TrimSpace(in.Path),
+		Fingerprint:              strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+		TrafficProfile:           strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
+		PaddingBlocks:            in.PaddingBlocks,
+		IdleCoverMS:              in.IdleCoverMS,
+		JitterMS:                 in.JitterMS,
+		ChaffBurst:               in.ChaffBurst,
+		OpeningPadCount:          in.OpeningPadCount,
+		QUICPacketObfuscation:    strings.ToLower(strings.TrimSpace(in.QUICPacketObfuscation)),
+		QUICPacketPassword:       strings.TrimSpace(in.QUICPacketPassword),
+		QUICDatagrams:            in.QUICDatagrams,
+		QUICDatagramFragmentSize: in.QUICDatagramFragmentSize,
 	}
 	switch out.Mode {
 	case "", "https", "h2", "http2":
@@ -173,6 +179,14 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	}
 	if out.QUICDatagrams && out.Mode != TransportQUIC {
 		return TransportConfig{}, errors.New("lc: lc_quic_datagrams requires the QUIC carrier")
+	}
+	if out.QUICDatagramFragmentSize != 0 {
+		if !out.QUICDatagrams || out.Mode != TransportQUIC {
+			return TransportConfig{}, errors.New("lc: lc_quic_datagram_fragment_size requires lc_quic_datagrams on the QUIC carrier")
+		}
+		if out.QUICDatagramFragmentSize < MinQUICDatagramFragmentSize || out.QUICDatagramFragmentSize > MaxQUICDatagramFragmentSize {
+			return TransportConfig{}, fmt.Errorf("lc: lc_quic_datagram_fragment_size must be %d-%d bytes", MinQUICDatagramFragmentSize, MaxQUICDatagramFragmentSize)
+		}
 	}
 	if out.Path == "" {
 		out.Path = legacyPath

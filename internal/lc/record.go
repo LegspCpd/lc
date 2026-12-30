@@ -72,6 +72,11 @@ type Conn struct {
 	// native is non-nil only when both the outer carrier and local policy
 	// enable native QUIC datagrams on this authenticated connection.
 	native nativeDatagramTransport
+	// nativeFragmentSize is an opt-in maximum LC1F wire size; zero preserves
+	// unfragmented LC1D datagrams.
+	nativeFragmentSize int
+	// fragmentSeq assigns distinct message ids within this authenticated conn.
+	fragmentSeq atomic.Uint64
 	// clientID is set by the server after the inner handshake proves the
 	// client's key. It is never taken from an unauthenticated outer request.
 	clientID  string

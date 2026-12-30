@@ -22,6 +22,7 @@ export interface TransportConfig {
   lc_quic_packet_obfuscation?: QUICPacketObfuscation;
   lc_quic_packet_password?: string;
   lc_quic_datagrams?: boolean;
+  lc_quic_datagram_fragment_size?: number;
 }
 
 export interface TransportUsage {

@@ -52,15 +52,17 @@ type Session struct {
 	// immutable afterwards. Client sessions and direct library users leave
 	// it nil; stream relaying then takes the original uncounted path.
 	telemetry *transportSession
-	mu        sync.Mutex
-	streams   map[uint64]*Stream
-	nextID    uint64
-	closed    bool
-	closeErr  error
-	closedCh  chan struct{}
-	pong      chan []byte // buffered liveness replies for the owning probe
-	closeOnce sync.Once
-	wg        sync.WaitGroup // record reader and server-side stream handlers
+	// nativeFragments is touched only by nativeReadLoop after start.
+	nativeFragments *nativeDatagramReassembler
+	mu              sync.Mutex
+	streams         map[uint64]*Stream
+	nextID          uint64
+	closed          bool
+	closeErr        error
+	closedCh        chan struct{}
+	pong            chan []byte // buffered liveness replies for the owning probe
+	closeOnce       sync.Once
+	wg              sync.WaitGroup // record reader and server-side stream handlers
 }
 
 func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {
@@ -77,6 +79,9 @@ func newSession(conn *Conn, isClient bool, hooks sessionHooks) *Session {
 
 func (s *Session) start() {
 	if s.conn.native != nil {
+		if s.conn.nativeFragmentSize != 0 {
+			s.nativeFragments = newNativeDatagramReassembler()
+		}
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
@@ -98,6 +103,15 @@ func (s *Session) nativeReadLoop() {
 		raw, err := s.conn.native.ReceiveDatagram(context.Background())
 		if err != nil {
 			return
+		}
+		if len(raw) >= 4 && binary.BigEndian.Uint32(raw[:4]) == nativeDatagramFragmentMagic {
+			if s.nativeFragments == nil {
+				continue
+			}
+			raw = s.nativeFragments.add(raw, time.Now())
+			if raw == nil {
+				continue
+			}
 		}
 		id, payload, decodeErr := decodeNativeDatagram(raw)
 		if decodeErr != nil {

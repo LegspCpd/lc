@@ -449,6 +449,7 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 	if mode == TransportQUIC && s.transportSnapshot().QUICDatagrams {
 		if endpoint, ok := records.ReadWriteCloser.(nativeDatagramTransport); ok {
 			conn.native = &countedNativeDatagrams{endpoint: endpoint, records: records}
+			conn.nativeFragmentSize = s.transportSnapshot().QUICDatagramFragmentSize
 		}
 	}
 	// Count and publish a session only after the inner key exchange has named
