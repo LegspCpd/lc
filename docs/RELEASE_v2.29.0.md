@@ -77,5 +77,77 @@ PSK 去除首尾空白后须为 4–1024 个 UTF-8 字节；4 字节下限与上
 `hashlib.blake2b(digest_size=32)` 独立计算后写入测试。真实编译、单元、竞态、
 回环集成、Dashboard 类型检查、跨平台构建和浏览器验收由 GitHub Actions 执行。
 
-验证状态：待提交并观察托管流水线；正式标签、公开资产和最终 `main` 记录在
-实际完成后补入。
+### 候选与正式标签
+
+实现提交 `c75972adc65abe9ee7a1074a3164b61a1835feea`（短 `c75972a`）先以
+普通 `main` 推送验证，随后为同一提交创建 annotated tag `v2.29.0`（标签对象
+`f61da8b6a37ef993722dcbe53c180e7b4cd503c9`）。[Release v2.29.0](https://github.com/LegspCpd/lc/releases/tag/v2.29.0)
+于 `2026-12-30T14:45:09Z` 正式发布，非草稿、非预发布。
+
+| 流水线 | 实际结果 |
+| --- | --- |
+| [候选 main Test 52768025133](https://github.com/LegspCpd/lc/actions/runs/52768025133) | 成功，3/3；Dashboard 类型检查与 Vite、Linux amd64 Vet/单测/回环集成、竞态/格式/脚本与浏览器测试语法/基准全部通过。 |
+| [候选 main Build 52768024971](https://github.com/LegspCpd/lc/actions/runs/52768024971) | 成功，18/18；Dashboard 与 Linux/Android 目标产物全部构建成功。 |
+| [候选非标签 Acceptance 52768271397](https://github.com/LegspCpd/lc/actions/runs/52768271397) | 成功；暂存产物核对、默认安装真实 Chromium、rootless 用户安装真实 Chromium 三项通过，按非标签预期跳过三个发布/公开下载作业。 |
+| [tag Test 52768925148](https://github.com/LegspCpd/lc/actions/runs/52768925148) | 成功，3/3，`2026-12-30T14:23:29Z` 更新。运行 `Test` 的实际结论由 Actions API 核验；本地 `gh run watch` 包装命令遇到一次 TLS 握手超时，不代表工作流失败。 |
+| [tag Build 52768925025](https://github.com/LegspCpd/lc/actions/runs/52768925025) | 成功，18/18，`2026-12-30T14:23:21Z` 更新。 |
+| [正式 Acceptance and Release 52769230314](https://github.com/LegspCpd/lc/actions/runs/52769230314) | 第 2 次运行成功，6/6，`2026-12-30T14:45:37Z` 更新；正式标签发布、公开下载和两档安装验收见下。 |
+
+18 个构建目标为 Dashboard，加上 Linux `386`、`amd64`、`arm`、`arm64`、
+`loong64`、`mips`、`mipsle`、`mips64`、`mips64le`、`ppc64`、`ppc64le`、
+`riscv64`、`s390x` 与 Android `386`、`amd64`、`arm`、`arm64`。构建成功
+表示对应 Go 目标的产物生成成功，不等于每种 CPU/移动设备都做了真机运行。
+
+### 正式安装验收及环境性重试
+
+正式运行第一次尝试（run attempt 1）的
+`Verify tests and stage artifacts`（`14:23:28Z–14:24:01Z`）成功；
+`Rootless user install + real Chromium acceptance`
+（`14:24:04Z–14:41:01Z`）成功。默认 root 安装的浏览器作业在
+`14:25:16Z` 失败：托管运行器上的既有 `outbound-proxy` 进程占用
+`127.0.0.2:443`，`lcd` 启动默认 `:443` 时反复报
+`listen tcp :443: bind: address already in use`。这是运行器端口冲突，
+不是本轮 Salamander 包层、配置或浏览器断言失败。该次尝试因此跳过发布及
+两个公开下载冒烟，不能算作最终成功证据。
+
+未改产品代码、测试或工作流，对同一提交和同一标签运行执行
+`gh run rerun --failed`（attempt 2，`14:42:51Z` 开始）后六项全部成功：
+
+| 正式运行作业 | 实际完成区间（UTC）与结果 |
+| --- | --- |
+| Verify tests and stage artifacts | `14:23:28Z–14:24:01Z`，成功；保留自第一次尝试。 |
+| Rootless user install + real Chromium acceptance | `14:24:04Z–14:41:01Z`，成功；保留自第一次尝试。 |
+| Default install + real Chromium acceptance | `14:42:54Z–14:44:21Z`，重试后成功。 |
+| Publish tagged release assets | `14:44:27Z–14:45:11Z`，成功。 |
+| Download published Linux release and smoke-test rootless install | `14:45:14Z–14:45:22Z`，成功。 |
+| Download published Linux release and smoke-test install | `14:45:14Z–14:45:36Z`，成功。 |
+
+因此实际默认安装及 rootless 用户安装都走过真实 Chromium 面板验收；发布后
+两种 Linux 安装路径也都从公开 Release 下载了该标签的精确版本并冒烟验证。
+rootless 作业在此次运行器上耗时较长，只记录实际观测，不将它当作性能数据。
+
+### 公开产物及独立下载核验
+
+Release API（release id `504070242`）列出 **36 个公开资产**，全部状态为
+`uploaded`，合计 `265,522,669` 字节：
+
+- 17 个 `.tar.gz` 平台归档及对应的 17 个 `.sha256` 文件：Android
+  `386`、`amd64`、`arm`、`arm64`；Linux `386`、`amd64`、`arm`、`arm64`、
+  `loong64`、`mips`、`mipsle`、`mips64`、`mips64le`、`ppc64`、`ppc64le`、
+  `riscv64`、`s390x`。归档大小为 `14,723,129` 字节
+  （`lc-linux-mips64le.tar.gz`）至 `16,570,071` 字节
+  （`lc-android-386.tar.gz`）。
+- `install.sh`（7,862 字节）与合并清单 `SHA256SUMS`（1,506 字节）。
+
+发布后，使用公开 `browser_download_url` 实际下载全部 36 个文件至临时目录，
+独立计算每个文件的 SHA-256，与 Release API 每个资产的 `digest` 比较：
+**36/36 一致、0 不匹配**。同一临时目录的 `sha256sum -c SHA256SUMS` 还逐一
+核对了全部 17 个归档，**17/17 一致、0 不匹配**；核验后已清理临时下载。
+其中下载文件的摘要为
+`SHA256SUMS = 1ba7ad73864583b961e168beb7f2c41d2847bd4c55c4164af503442b1fc5c702`、
+`install.sh = 55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`。
+这些哈希只证明下载内容与 GitHub 列出的资产及合并清单相符，不是代码签名、
+独立安全审计或防篡改存储证明，也不扩大上面的协议边界。
+
+正式标签及其资产保持不动；以下收尾只增加验证记录，不修改实现、不重建产物，
+也不以候选 `main` 或标签前浏览器运行替代正式标签验收。
