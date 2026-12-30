@@ -33,4 +33,62 @@
 ## 回归与托管证据
 
 本机只作 `gofmt` 和 `git diff --check` 静态检查。测试和交叉构建由 GitHub
-Actions 执行；验证结果、正式标签及资产摘要待本次运行完成并核对后回填。
+Actions 执行；编译成功不代表每种平台或移动设备都做过真机运行。
+
+[Release v2.34.0](https://github.com/LegspCpd/lc/releases/tag/v2.34.0) 于
+`2026-12-30T19:18:23Z` 发布（发布元数据 `id=504405731`），非草稿、非预发布。
+annotated tag `v2.34.0` 的对象为 `64ff726ba4d8168e279f652cf149014e5480bdb0`，
+指向最终实现提交 `db0b77bca71d887495b09a515fb0fc20c937f907`（`db0b77b`）。
+该提交修正了首次托管失败暴露的队列满测试同步问题；失败的旧测试预期不计入
+本版发布证据，最终实现、标签与公开资产均以 `db0b77b` 为准。
+
+| 流水线 | GitHub Actions API 实际结果 |
+| --- | --- |
+| [候选 main Test 52820223103](https://github.com/LegspCpd/lc/actions/runs/52820223103) | 成功，3/3，`19:10:44Z` 更新。 |
+| [候选 main Build 52820223230](https://github.com/LegspCpd/lc/actions/runs/52820223230) | 成功，18/18，`19:09:59Z` 更新。 |
+| [候选非标签 Acceptance 52820417245](https://github.com/LegspCpd/lc/actions/runs/52820417245) | 成功；暂存核对 `19:10:10Z–19:11:30Z`，默认安装真实 Chromium `19:11:32Z–19:12:52Z`，rootless 用户安装真实 Chromium `19:11:32Z–19:13:13Z`；三项发布/公开下载作业按非标签预期跳过，整段 `19:13:14Z` 更新。 |
+| [正式 tag Test 52820751280](https://github.com/LegspCpd/lc/actions/runs/52820751280) | 成功，3/3，`19:14:33Z` 更新。 |
+| [正式 tag Build 52820751462](https://github.com/LegspCpd/lc/actions/runs/52820751462) | 成功，18/18，`19:13:09Z` 更新。 |
+| [正式 Acceptance and Release 52820965746](https://github.com/LegspCpd/lc/actions/runs/52820965746) | 成功，6/6，`19:18:56Z` 更新。 |
+
+18 个构建目标为 Dashboard、13 个 Linux 和 4 个 Android Go 目标。托管 Test
+检查 Webhook 取消与轮换回归、既有通知/探针/环回测试、race、格式化、shell
+和浏览器测试语法。两档真实 Chromium 验收继续验证既有面板与安装路径；
+本版不新增浏览器交互步骤。
+
+| 正式运行作业 | 完成区间（UTC）与结果 |
+| --- | --- |
+| Verify tests and stage artifacts | `19:13:19Z–19:15:13Z`，成功。 |
+| Default install + real Chromium acceptance | `19:15:15Z–19:16:40Z`，成功。 |
+| Rootless user install + real Chromium acceptance | `19:15:15Z–19:17:38Z`，成功。 |
+| Publish tagged release assets | `19:17:44Z–19:18:25Z`，成功。 |
+| Download published Linux release and smoke-test rootless install | `19:18:27Z–19:18:39Z`，成功。 |
+| Download published Linux release and smoke-test install | `19:18:27Z–19:18:55Z`，成功。 |
+
+发布后的两个 Linux 冒烟分别从公开 Release 下载并验证默认与 rootless 路径。
+这里的 rootless 是普通用户安装验证，不是提权或权限绕过。
+
+### 公开资产核验
+
+[Release API](https://api.github.com/repos/LegspCpd/lc/releases/tags/v2.34.0)
+列出 **36 个资产**，均 `uploaded`，合计 **266,433,756 字节**：17 个
+Linux/Android `.tar.gz` 及 17 个对应的独立 `.sha256`，加 `install.sh`
+`7,862` 字节和 `SHA256SUMS` `1,506` 字节。归档最小为
+`lc-linux-mips64le.tar.gz`（`14,777,532` 字节），最大为
+`lc-android-386.tar.gz`（`16,629,247` 字节）。
+
+另行实际下载全部 36 个公开文件到仓库外临时目录，按各自下载的字节复算
+SHA-256 并逐文件对照 API 的 `digest`、复核大小；再按下载的 `SHA256SUMS`
+核对 17 个归档，并逐个执行 17 个独立 `.sha256` 文件。结果为 API **36/36
+一致**、合并清单 **17/17 一致**、独立校验文件 **17/17 一致**，文件总字节数
+也与 API 相符。
+
+- `SHA256SUMS`：
+  `ad8633cca082e976582a066cd648eeb544a1f18856d90df47e968cf2d9f1e490`
+- `install.sh`：
+  `55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`
+- `lc-linux-amd64.tar.gz`：
+  `381e305f597a024315745692101044448e4545c92d9a9a94967346db46942eaa`
+
+本次是下载摘要与大小复核，非安装脚本的独立本机执行、第三方安全审计或
+长期防篡改存储证明。临时下载目录与其中 36 个文件已清理，标签和发布资产未改。
