@@ -207,6 +207,17 @@ UDP，不是 Hysteria/其它 QUIC 客户端兼容层，也未为本机 TUN、第
 [只读审计视图](docs/DASHBOARD.md#只读审计视图v2270实验性)和
 [v2.27.0 发布说明](docs/RELEASE_v2.27.0.md)。
 
+**`v2.32.0` 的实验增量**是给 `lc probe` 增加可选的认证控制面延迟采样。
+`-samples N` 默认 `1`、允许 `1..10`；多轮时在同一条新取得且已准入的临时
+LC-1 会话上顺序发新的随机 `PING`，逐轮等待并核对加密 `PONG`，另报向上取整
+的每轮 `rtt_ms` 及最小、中位、最大毫秒数。`latency_ms` 仍是外层建立、双向
+认证到首个回复的总耗时，不是纯网络 RTT；多轮也不重复握手、不测量吞吐、丢包
+或数据面健康，不自动改动 fleet 冷却、优先级或路由。默认单轮报告保持原形状，
+多轮只在 `lc.probe.v1` 追加可选字段，协议和服务端应答不变；失败节点不输出
+部分样本。计时口径、统计规则、兼容性与回环验证见
+[docs/PROBE.md](docs/PROBE.md)，发布证据见
+[v2.32.0 发布说明](docs/RELEASE_v2.32.0.md)。
+
 **`v2.29.0` 的实验增量**是在既有可选 QUIC 包信封中增加
 `lc_quic_packet_obfuscation: "salamander-native"`。它不新增传输、端口或
 ALPN，只对 `quic` 外层交给 UDP 套接字的整份数据报做上游 Salamander 同格式的

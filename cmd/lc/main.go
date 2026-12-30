@@ -86,8 +86,8 @@ Usage:
   lc server  -config server.json
   lc client  -config client.json
   lc fleet   -config fleet.json                     (experimental local failover)
-  lc probe   -config fleet.json [-node NAME] [-timeout 5s] [-json]
-                                                    (fresh relay handshakes; no payload)
+  lc probe   -config fleet.json [-node NAME] [-timeout 5s] [-samples N] [-json]
+                                                    (fresh authenticated control probe; no payload)
   lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
   lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]
   lc subscription export -config fleet.json -out FILE [-format base64|plain]

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -197,6 +198,60 @@ func TestProbeHandshakeAcrossCarriers(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		})
+	}
+}
+
+func TestProbeControlSamplesAcrossCarriers(t *testing.T) {
+	cases := []struct {
+		mode        string
+		fingerprint string
+	}{
+		{TransportHTTPS, FingerprintGo},
+		{TransportGRPC, FingerprintChrome},
+		{TransportWS, FingerprintFirefox},
+		{TransportHTTPUpgrade, FingerprintGo},
+		{TransportQUIC, FingerprintGo},
+	}
+	for _, tc := range cases {
+		t.Run(tc.mode+"/"+tc.fingerprint, func(t *testing.T) {
+			_, _, client := startTransportIntegrationWithClient(t, tc.mode, tc.fingerprint)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			result, err := client.ProbeControl(ctx, MaxProbeSamples)
+			if err != nil {
+				t.Fatalf("ProbeControl: %v", err)
+			}
+			if result.FirstReply <= 0 || result.FirstReply > 10*time.Second {
+				t.Fatalf("first reply duration = %s", result.FirstReply)
+			}
+			if len(result.RTT) != MaxProbeSamples {
+				t.Fatalf("RTT sample count = %d, want %d", len(result.RTT), MaxProbeSamples)
+			}
+			for i, rtt := range result.RTT {
+				if rtt <= 0 || rtt > 10*time.Second {
+					t.Fatalf("RTT sample %d = %s", i, rtt)
+				}
+			}
+			client.mu.Lock()
+			reused := client.sess != nil
+			client.mu.Unlock()
+			if reused {
+				t.Fatal("multi-sample probe installed its temporary session as the shared proxy session")
+			}
+		})
+	}
+}
+
+func TestProbeControlRejectsInvalidSampleCounts(t *testing.T) {
+	var client Client
+	for _, samples := range []int{-1, 0, MaxProbeSamples + 1} {
+		result, err := client.ProbeControl(context.Background(), samples)
+		if err == nil || !strings.Contains(err.Error(), "probe samples") {
+			t.Errorf("ProbeControl(%d) error = %v", samples, err)
+		}
+		if result.FirstReply != 0 || len(result.RTT) != 0 {
+			t.Errorf("ProbeControl(%d) returned measurements for invalid input: %+v", samples, result)
+		}
 	}
 }
 
