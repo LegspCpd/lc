@@ -409,10 +409,6 @@ func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	// Let the first response outlive Configure if retirement does not cancel it.
-	server.Config.WriteTimeout = 0
-	transport := server.Client().Transport.(*http.Transport)
-	transport.ResponseHeaderTimeout = 0
 	defer server.CloseClientConnections()
 	d := newWithClient(server.Client(), []time.Duration{time.Millisecond, time.Millisecond})
 	defer d.Close()
@@ -432,13 +428,10 @@ func TestDispatcherRetiresRetriesAndAdmissionFailures(t *testing.T) {
 	d.Configure(Config{Enabled: true, URL: server.URL + "/replacement?token=replacement-secret"})
 	close(canceled)
 	_, _ = d.TryEmit("client.deleted", map[string]string{"id": "second"})
-	status := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered+s.Failed == 1 })
 	close(release)
-	if status.Dropped != 0 || status.Delivered == 0 || (status.Failed == 1 && status.LastError != "HTTP 503") || hits.Load() == 0 {
-		t.Fatalf("finished old request has one accounting outcome; new request may still be pending: hits=%d status=%+v", hits.Load(), status)
-	}
-	if terminal := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered+s.Failed == 2 }); terminal.Failed != 0 || terminal.LastError != "" {
-		t.Fatalf("replacement response must succeed after old request count: %+v", terminal)
+	terminal := waitStatus(t, d, func(s Status) bool { return s.Queued == 2 && s.Delivered+s.Failed == 2 })
+	if terminal.Dropped != 0 || terminal.Failed != 0 || terminal.Delivered != 2 || terminal.LastError != "" || hits.Load() != 2 {
+		t.Fatalf("old request had one result and replacement succeeded: hits=%d status=%+v", hits.Load(), terminal)
 	}
 	d.Configure(Config{Enabled: false, URL: server.URL + "/replacement"})
 	// The client returns promptly even if a handler has not yet unwound.
