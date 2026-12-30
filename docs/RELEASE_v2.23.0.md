@@ -88,3 +88,48 @@ CONNECT 错误凭据及旧式无认证被拒、Unicode 口令成功回显；认�
 ASSOCIATE 真实回显；真实 fleet round-robin 下未认证/错误口令不推进选择、
 成功连接才推进一次、顶层口令生效且子口令被忽略；无顶层口令时子口令不强制
 共享入口认证。测试不构成对所有客户端实现、恶意本机程序或侧信道的验证。
+
+## 包含说明的托管基线与正式发布
+
+包含上述功能说明与验证记录的文档提交
+`07d50dd78564bb68886cf30fca2edcd0e093653c` 自己通过了 `main` 的托管验证：
+[Test 52704515573](https://github.com/LegspCpd/lc/actions/runs/52704515573)
+3/3 成功、[Build 52704515749](https://github.com/LegspCpd/lc/actions/runs/52704515749)
+18/18 成功、[Acceptance and Release 52704683757](https://github.com/LegspCpd/lc/actions/runs/52704683757)
+安装两档均成功（默认 `4 passed (31.8s)`，rootless `4 passed (35.1s)`）；该非标签
+运行按设计只跳过发布和公开下载。随后才在该文档提交上创建带说明的标签对象
+`57f5e34db7ad7f3108dde88f5492dc5c0c6a108c` 并推送 `v2.23.0`，没有用较早
+功能提交的结果代替标签自己的验证。
+
+标签触发的独立工作流全部成功：[Test 52705358906](https://github.com/LegspCpd/lc/actions/runs/52705358906)
+3/3、[Build 52705358917](https://github.com/LegspCpd/lc/actions/runs/52705358917)
+18/18；[Acceptance and Release 52705563884](https://github.com/LegspCpd/lc/actions/runs/52705563884)
+6/6：
+
+| 标签作业 | 实际结果 |
+| --- | --- |
+| Verify tests and stage artifacts | 成功，核对对应托管测试和构建结果并暂存发布集。 |
+| Default install + real Chromium acceptance | 成功，默认路径和端口的真实安装及清理，`4 passed (29.5s)`。 |
+| Rootless user install + real Chromium acceptance | 成功，普通用户真实安装、两档平面回归及卸载，`4 passed (34.1s)`。 |
+| Publish tagged release assets | 成功，从已验收暂存集发布正式资产。 |
+| Download published Linux release and smoke-test install | 成功，从公开 Release 下载、核验并以 root 配置安装、启动、健康检查、重部署、更新与清理。 |
+| Download published Linux release and smoke-test rootless install | 成功，从公开 Release 下载、核验、无 sudo 安装、启动、健康检查与卸载。 |
+
+公开 [v2.23.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.23.0)
+于 2026-12-30 07:48:18 UTC 发布，`isDraft=false`、`isPrerelease=false`。共
+36 个资产：17 个 Linux/Android 目标归档、每个归档独立 `.sha256`、汇总
+`SHA256SUMS` 和 `install.sh`。可用 `gh release download v2.23.0 -R LegspCpd/lc`
+获取。本机只读下载公开的 `lc-linux-amd64.tar.gz`、其独立 `.sha256` 和
+`SHA256SUMS`，实际 SHA-256 与两份清单一致：
+
+```text
+6165fd9ebaa5cc871fac1fac76f52695d8f5ce94f8bb0b139e27b8338e5423b5
+```
+
+公开归档内实际自报 `lc v2.23.0 (07d50dd78564bb68886cf30fca2edcd0e093653c,
+built 2026-12-30T07:44:08Z, go1.24.13)`；`lcd` 的版本自报为
+`lcd v2.23.0 (commit 07d50dd78564bb68886cf30fca2edcd0e093653c,
+built 2026-12-30T07:44:08Z)`。标签默认与 rootless 安装日志的版本/健康检查
+同样匹配。托管公开下载冒烟分别输出了 root 安装和普通用户安装的验证成功，
+其中包含入口回环认证边界检查；这不是对新增 RFC 1929 功能在公网或 Android
+真机上的新增证明，新增协议行为仍由前节所述的托管回环集成测试支持。
