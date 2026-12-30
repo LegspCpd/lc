@@ -114,7 +114,15 @@ WS/httpupgrade/QUIC 的 `browser` 档端到端回显。未运行到这些测试�
   3/3、[Build 52675807353](https://github.com/LegspCpd/lc/actions/runs/52675807353)
   18/18 和 [Acceptance 52675971543](https://github.com/LegspCpd/lc/actions/runs/52675971543)
   的两档真实 Chromium、产物核验均通过。没有改线协议或放宽断言，仍为实验性
-  回环/托管验证；原因、测试、正式标签与公开产物见
+  回环/托管验证。补丁说明提交 `1a93f31` 在 `main` 的
+  [Test 52676614342](https://github.com/LegspCpd/lc/actions/runs/52676614342)
+  3/3、[Build 52676614414](https://github.com/LegspCpd/lc/actions/runs/52676614414)
+  18/18 与两档安装验收也成功。正式标签 `v2.19.1` 的
+  [Test 52677184382](https://github.com/LegspCpd/lc/actions/runs/52677184382)
+  3/3、[Build 52677184474](https://github.com/LegspCpd/lc/actions/runs/52677184474)
+  18/18、[Acceptance and Release 52677347244](https://github.com/LegspCpd/lc/actions/runs/52677347244)
+  6/6 全部成功，两档浏览器实际报告 `2 passed (25.8s)` / `2 passed (29.7s)`。
+  发布的 36 个公开资产、两档下载安装冒烟、17/17 摘要核对与边界见
   [v2.19.1 发布说明](RELEASE_v2.19.1.md)。
 - `v2.19.0` 的可选 HTTPS 管理入口功能提交为
   `ec5e11f1737081d8f6e9cca375c7514481e331ee`，经

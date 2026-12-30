@@ -58,3 +58,60 @@ errors`）在 `internal/lc/client.go` 的 `dialContextError` 中增加窄化处�
 永不重现的证明。实际验证仍限于 Linux 托管回环、Chromium 与 Android 静态交叉
 编译，不含真实公网吞吐、可信证书签发/续期、Android 真机或第三方安全审计；
 长期路线图的未实现项仍以 [LC_VNEXT.md](LC_VNEXT.md) 为准。
+
+## 正式标签与公开产物
+
+补丁说明提交 `1a93f315726e3526975b7d9037cfbe34c607d736`（`docs(lc): document
+v2.19.1 cancellation error classification fix`）在 `main` 上也通过：
+[Test 52676614342](https://github.com/LegspCpd/lc/actions/runs/52676614342) 3/3、
+[Build 52676614414](https://github.com/LegspCpd/lc/actions/runs/52676614414)
+18/18、[Acceptance 52676846815](https://github.com/LegspCpd/lc/actions/runs/52676846815)
+的产物核验和默认/rootless 真实 Chromium 两档均成功，三个仅标签发布作业按
+事件跳过。随后在该提交上创建并推送带说明的 `v2.19.1` 标签：标签对象
+`54719f4abf2c6d128f16e4e12fc551d95da75367`，peeled commit `1a93f31…`。
+
+正式标签与补丁代码上实际通过的托管流水线：
+
+- **Test**
+  [52677184382](https://github.com/LegspCpd/lc/actions/runs/52677184382)
+  **3/3 成功**：`163022255488` Dashboard typecheck/Vite、`163022363548`
+  Linux amd64 单元与环回测试、`163022363607` Race detector、格式、shell 和
+  浏览器测试语法检查。
+- **Build**
+  [52677184474](https://github.com/LegspCpd/lc/actions/runs/52677184474)
+  **18/18 成功**：仪表盘、13 个 Linux 构建及 4 个静态 Android ABI 交叉编译，
+  无跳过。Android 产物没有在本轮安装到真机。
+- **Acceptance and Release**
+  [52677347244](https://github.com/LegspCpd/lc/actions/runs/52677347244)
+  **6/6 全部成功**：`163022797295` 测试/暂存产物核验；
+  `163023328798` rootless 普通用户安装与真实 Chromium；`163023328903` 默认
+  systemd 安装与真实 Chromium；`163023854077` 发布正式资产；
+  `163024157609` 从公开 GitHub Release 下载并验证默认 systemd 安装；
+  `163024157645` 从同一公开 Release 下载并验证 rootless 安装。两档浏览器各
+  实际报告 `2 passed`（默认 **25.8s**，rootless **29.7s**），三个 Playwright
+  场景用时不是吞吐或抗探测指标。
+- 发布与下载作业的最终日志分别记录 `Verified published v2.19.1: pinned
+  binaries, first install, systemd startup, loopback auth boundary, health,
+  idempotent redeploy and public-release self-update.` 和 `Verified published
+  v2.19.1 without root: public download, checksum, rootless startup,
+  profile/version health, auth boundary and cleanup.`。
+
+GitHub API 的 `releases/latest` 确认
+[v2.19.1](https://github.com/LegspCpd/lc/releases/tag/v2.19.1) 为当前最新正式版：
+Release id `503413891`，`draft=false`、`prerelease=false`，发布时间
+`2026-12-30T04:17:47Z`（Asia/Shanghai 12:17:47），**36** 个资产合计
+**262191776 字节**：17 个 Linux/Android 归档、17 个独立 `.sha256`、校验清单和
+安装脚本。匿名 HTTPS 下载到隔离目录后核对：
+
+| 公开文件 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `SHA256SUMS` | 1506 | `1ef4a8b08d32f8c8a681b161a054939f00c9bf23384903e4e1062af21f5f8ac3` |
+| `lc-linux-amd64.tar.gz` | 16103833 | `5418cfa095fea27f450f3fa91e6658330a88076e8c7ec7b7973f43ed8fbd2a71` |
+| `install.sh` | 7862 | `55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332` |
+
+三者的尺寸和摘要均与 GitHub API 的资产元数据一致；`SHA256SUMS` 的 17 行逐项
+与 API 摘要比对为 17/17 匹配，独立运行 `sha256sum -c` 验证下载的 amd64 归档为
+`OK`。归档目录列表为 30 个条目，含 `docs/PANEL_HTTPS.md`、
+`docs/RELEASE_v2.19.1.md` 与 `docs/RELEASE_v2.19.0.md`，即补丁归档包含本说明
+的标签前部分和功能基线说明。主机只下载、哈希并列出归档，没有在本机执行其中
+的 Linux/Android 二进制；实际执行证据均来自上述托管 runner。
