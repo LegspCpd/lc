@@ -197,10 +197,21 @@ func (d *Dispatcher) settleStale(cfg Config) {
 			d.queue <- job // preserve FIFO for jobs admitted by this configuration
 			return
 		}
-		job.ctx = context.Canceled
+		job.ctx = canceledContext{}
 		d.status.Dropped++
 	}
 }
+
+type canceledContext struct{}
+
+func (canceledContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (canceledContext) Done() <-chan struct{} {
+	closed := make(chan struct{})
+	close(closed)
+	return closed
+}
+func (canceledContext) Err() error        { return context.Canceled }
+func (canceledContext) Value(key any) any { return nil }
 
 func (d *Dispatcher) contextCanceled() bool {
 	select {
