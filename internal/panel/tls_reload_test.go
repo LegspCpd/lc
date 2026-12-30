@@ -180,8 +180,7 @@ func TestPanelTLSReloadRejectsAmbiguousOrInvalidConfiguration(t *testing.T) {
 			o.PanelTLSListen, o.PanelTLSCertFile, o.PanelTLSKeyFile, o.PanelTLSReloadSeconds = "127.0.0.1:0", certPath, keyPath, 86401
 		}, want: "between 1 and 86400 seconds"},
 		{name: "listener required", edit: func(o *Options) {
-			o.Host, o.RelayListen = "dashboard.example.test", ":8443"
-			o.PanelTLSCertFile, o.PanelTLSKeyFile, o.PanelTLSReloadSeconds = certPath, keyPath, 5
+			o.PanelTLSReloadSeconds = 5
 		}, want: "reload requires the dashboard TLS listener"},
 		{name: "relay credential alone is not reloadable", edit: func(o *Options) {
 			o.PanelTLSListen, o.PanelTLSReloadSeconds = "127.0.0.1:0", 5
