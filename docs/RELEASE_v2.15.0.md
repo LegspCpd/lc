@@ -61,6 +61,27 @@
   下载冒烟按设计跳过；正式标签结果随后归档在
   [DEPLOYMENT_SMOKE.md](DEPLOYMENT_SMOKE.md#v2150)。
 
+文档与基线提交 `74b79f1622c37e054bd649bfe28c398dbf7c8a78` 在 `main` 上
+也首轮通过：[Test 52646491833](https://github.com/LegspCpd/lc/actions/runs/52646491833)
+3/3、[Build 52646491969](https://github.com/LegspCpd/lc/actions/runs/52646491969)
+18/18、[Acceptance 52646671453](https://github.com/LegspCpd/lc/actions/runs/52646671453)
+含两档真实 Chromium 验收通过（默认 26.3 秒，无 root 24.5 秒）。
+
+首次给该提交打标签时，更重负载下的
+[Test 52647212200](https://github.com/LegspCpd/lc/actions/runs/52647212200)
+竞态作业报告 `TestFleetServeActivelyRecoversCoolingNode` 失败：该计时用例把
+`Cooling=false` 误当作主动恢复已发生的证据，但测试设置的 10 毫秒冷却在
+调度到达前已经自然到期，原子探测计数仍为初始失败的 1 次。它不表示数据竞态
+或产品限流/冷却实现失效。该标签试验没有发布资产，已撤下。修复提交
+`7517f2ea5d0bfef58b9fcd2c36ad182f023eb0dd` 只调整测试，要求实际成功探测计数
+达到 2 且恢复状态已清空后才通过；产品代码不变。修复后的
+[Test 52647873407](https://github.com/LegspCpd/lc/actions/runs/52647873407)
+3/3（包含竞态检测）、[Build 52647873433](https://github.com/LegspCpd/lc/actions/runs/52647873433)
+18/18、
+[Acceptance 52648061111](https://github.com/LegspCpd/lc/actions/runs/52648061111)
+两档真实 Chromium 验收（默认 22.7 秒，无 root 28.9 秒）均在 attempt 1 成功。
+正式发布以修复后并重新验证的标签为准。
+
 新增 Go 测试覆盖配置默认值、显式正整数的归一化、负数与超上限拒绝；用可注入
 时钟验证冷却未到期不重试、到期成功恢复、只处理冷却节点、失败重新起完整
 冷却、按需选择抢先恢复时不重复后台探测，以及累计失败计数语义。另有通过
