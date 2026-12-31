@@ -179,7 +179,8 @@ func (r *nativeDatagramReassembler) addParity(raw []byte, now time.Time) []byte 
 
 // maybeComplete attempts one-erasure recovery when exactly one data frame is
 // missing, then returns the original LC1D bytes only when every LC1F position
-// is present. The recovered frame uses the same header format as the sender.
+// is present. Like stored data fragments, a recovered position contains only
+// its payload; LC1D is the concatenation of all positions, without LC1F headers.
 func (r *nativeDatagramReassembler) maybeComplete(entry *pendingNativeDatagram, messageID uint64, now time.Time) []byte {
 	count := len(entry.parts)
 	if entry.received == count-1 && entry.parity != nil {
