@@ -94,23 +94,20 @@ func parseNativeDatagramParity(raw []byte) (messageID uint64, count, lastLength 
 	return messageID, count, lastLength, parity, true
 }
 
-// recoverNativeDatagramParity reconstructs parts[missing] in place. Existing
-// data frames must fit within the parity payload's chunk size; the missing
-// frame is rebuilt with its LC1F header and exact original payload length.
+// recoverNativeDatagramParity reconstructs parts[missing] in place. Like the
+// reassembler, parts holds LC1F payloads without their sixteen-byte headers.
+// Existing payloads must fit the parity chunk; the missing payload is rebuilt
+// and returned with a fresh LC1F header and exact original payload length.
 func recoverNativeDatagramParity(parts [][]byte, messageID uint64, count int, parity []byte, lastLength, missing int) bool {
 	if messageID == 0 || count != len(parts) || missing < 0 || missing >= count || parts[missing] != nil || len(parity) == 0 {
 		return false
 	}
 	recovered := append([]byte(nil), parity...)
-	for index, frame := range parts {
-		if index == missing || frame == nil {
+	for index, payload := range parts {
+		if index == missing || payload == nil {
 			continue
 		}
-		if len(frame) <= nativeDatagramFragmentHeaderSize {
-			return false
-		}
-		payload := frame[nativeDatagramFragmentHeaderSize:]
-		if len(payload) > len(recovered) {
+		if len(payload) == 0 || len(payload) > len(recovered) {
 			return false
 		}
 		for offset, value := range payload {
