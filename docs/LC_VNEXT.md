@@ -1,6 +1,23 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-最新实验增量是 `v2.43.0`：在 `transport` 增加默认关闭的独立布尔字段
+最新实验增量是 `v2.44.0`：为 `v2.43.0` 的可选内层混合握手增加默认关闭的
+独立 ML-DSA-65 双向身份认证。服务端以 `lc_mldsa_identity_file` 指定自己的
+ML-DSA-65 seed，以 `lc_mldsa_clients` 把每个已允许的 Ed25519 客户端 ID
+固定到独立公钥；客户端以 `lc_mldsa_private_key_file` 与
+`lc_server_mldsa_public_key` 成对配置。双方仍须显式开启
+`transport.lc_inner_hybrid_pq`；至少一端开启身份材料或只配一半均拒绝启动。
+配置齐全后，新会话走自有 `LCMH` v3/套件 3 握手，在临时 X25519 与
+ML-KEM-768 密钥封装之外，双方既验证原 Ed25519，也验证独立 ML-DSA-65 签名。
+没有标准握手试跑或自动降级。`lc mldsa-keygen -out NEW_FILE` 仅生成独占
+`0600` seed 文件并打印公钥，不自动改配置；面板不管理这些密钥，现有客户端
+bundle 也不下发它们。ML-DSA-65 是为身份签名新增的实验性后量子算法，但
+整个协议仍是自有混合格式，未做正式证明、独立互操作或密码学审计；后量子
+证书、对全部字段的完整后量子保证等仍未实现。详见
+[TRANSPORTS.md](TRANSPORTS.md#23-独立-ml-dsa-65-内层身份v2440实验性)、
+[PROTOCOL.md](PROTOCOL.md#34-可选独立-ml-dsa-65-身份认证v2440实验性) 与
+[RELEASE_v2.44.0.md](RELEASE_v2.44.0.md)。
+
+此前实验增量是 `v2.43.0`：在 `transport` 增加默认关闭的独立布尔字段
 `lc_inner_hybrid_pq`。客户端与服务端都显式启用时，新 LC-1 会话用固定长度
 `LCQH` 握手，把临时 X25519 共享秘密与临时 ML-KEM-768 封装的共享秘密共同
 作为 HKDF 输入，记录仍用双方派生的 AES-256-GCM 密钥。长期身份仍为 Ed25519，
@@ -194,7 +211,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 原生 Salamander 同格式包层 | 实验性可选（`v2.29.0`） | 仅 `quic` 模式的外层数据报；`salamander-native` 使用随机 8 字节盐 + `BLAKE2b-256(PSK \|\| salt)` 循环 XOR 掩码，4–1024 字节 PSK，开销固定 8 字节，无标签/填充/独立认证。数据报构造对照 apernet/hysteria 上游源码并用独立金标准向量核验；未做原生对端端到端互通。不是完整 Hysteria2 协议、独立安全层或抗分类实证；详见 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。 |
 | 原生 QUIC 数据报应用层分片 | 实验性可选（`v2.30.0`；`v2.35.0` 可选发送冗余；`v2.36.0` 可选固定长度填充；`v2.37.0` 可选发送前延迟） | `lc_quic_datagram_fragment_size: 0` 默认关闭；两端启用 `lc_quic_datagrams` 后可设 `128..1200`，将大 `LC1D` 拆成 16 字节头的不可靠 `LC1F` 分片，并在原生通道上按会话有界乱序重组。`v2.35.0` 可另设 `lc_quic_datagram_fragment_redundancy: 0..2` 控制每片额外副本，接收端以五秒/256 个消息号完成窗口抑制乱序重复，非永久恰好一次。`v2.36.0` 的 `lc_quic_datagram_padding: true` 须同时启用原生数据报与 `134..1200` 字节分片上限，以六字节 `LC1P` 包裹每个出站 `LC1D`/`LC1F` 并零填充到该上限；未分片阈值为 `F-6`，冗余副本也逐份填充；启用端接受 `LC1P` 与普通帧，禁用端丢弃 `LC1P`。`v2.37.0` 的 `lc_quic_datagram_jitter_ms: 0..500` 默认 `0`，非零须启用原生数据报但不依赖分片、冗余或填充；每条出站原生消息用系统 CSPRNG 抽取一次 `[0, 上限]` 纳秒级延迟，在首片/首副本前等待，所有分片与副本共享，后续消息独立；仅发送端本地，不改线格式、不要求接收端同值，可能增加延迟，不调度外层 QUIC 或可靠流。仅上述自有实验增量，不加密、不隐藏外层流量或时序，无重传/确认、非拥塞算法、非 Gecko 线兼容；仅 lc 内置 SOCKS5 UDP 原生路径，客户端与服务端均需按需更新并配置，详见 [TRANSPORTS.md](TRANSPORTS.md#实验性原生-quic-数据报分片v2300)。 |
 | XHTTP 上下行分离 | 未实现 | 当前每种载体仍是对称双向流。 |
-| 外层与内层混合 KEX；后量子签名 | 两层混合 KEX 均为实验性可选（外层 `v2.42.0`，内层 `v2.43.0`）；ML-DSA-65 与后量子证书认证未实现 | 外层 `transport.lc_tls_hybrid_pq: true` 仅在 `golang` 指纹下可用，强制标准 Go TLS 1.3 新握手只允许 `X25519MLKEM768` 并禁会话票据，覆盖五种载体（QUIC 仍用自身 ALPN）；不自动回退，Go 默认可能使旧端意外互通。内层 `lc_inner_hybrid_pq: true` 须两端显式启用，对任意载体/指纹用固定长度 `LCQH` 握手把临时 X25519 与 ML-KEM-768 的共同共享秘密作为 IKM，保留 Ed25519 身份认证与 AES-256-GCM 记录；错配拒绝、无降级、不主动断旧会话。两个开关互相独立，签名仍是经典算法，不是经审计的完整后量子路径；详见 [TRANSPORTS.md](TRANSPORTS.md#22-lc-1-内层混合后量子握手v2430实验性) 与 [PROTOCOL.md](PROTOCOL.md#33-可选内层混合后量子握手v2430实验性)。 |
+| 外层与内层混合 KEX；后量子签名 | 两层混合 KEX 与内层 ML-DSA-65 身份均为实验性可选（外层 KEX `v2.42.0`，内层 KEX `v2.43.0`，内层 ML-DSA-65 `v2.44.0`）；后量子证书认证未实现 | 外层 `transport.lc_tls_hybrid_pq: true` 仅在 `golang` 指纹下可用，强制标准 Go TLS 1.3 新握手只允许 `X25519MLKEM768` 并禁会话票据，覆盖五种载体（QUIC 仍用自身 ALPN）；不自动回退，Go 默认可能使旧端意外互通。内层 `lc_inner_hybrid_pq: true` 须两端显式启用，对任意载体/指纹用固定长度 `LCQH` 握手把临时 X25519 与 ML-KEM-768 的共同共享秘密作为 IKM，保留 Ed25519 身份认证与 AES-256-GCM 记录；错配拒绝、无降级、不主动断旧会话。`v2.44.0` 可在该内层开关上手工另配独立 ML-DSA-65 密钥与对端 pin，新会话改走 `LCMH` v3/`LCMF`，同时验证 Ed25519 与 ML-DSA-65；`lc mldsa-keygen` 只造种子，不自动写配置、不管理证书，也不经面板或 bundle 下发。两个 KEX 开关互相独立；ML-DSA 依赖内层混合开关且不替代经典 Ed25519，详见 [TRANSPORTS.md](TRANSPORTS.md#22-lc-1-内层混合后量子握手v2430实验性)、[独立 ML-DSA-65 身份档](TRANSPORTS.md#23-独立-ml-dsa-65-内层身份v2440实验性) 与 [PROTOCOL.md](PROTOCOL.md#34-可选独立-ml-dsa-65-身份认证v2440实验性)。 |
 | LC-REALITY 证书借用、透明回落、spiderX | 未实现 | 当前是普通真实证书 TLS + 可选 cover upstream；不能把名称或本增量当作 REALITY 已交付。 |
 
 ### 兼容矩阵
@@ -274,8 +291,9 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 5. **优先级 5**：后量子完整路径、ECH、CDN 友好模式、XHTTP 风格分离；
    独立威胁模型、抗探测测量工具、第三方审计。`v2.42.0` 仅为标准 Go TLS
    外层新握手交付默认关闭的混合 KEX 限制，`v2.43.0` 另为内层新握手提供
-   独立的 X25519+ML-KEM-768 实验开关；证书与身份签名仍是 Ed25519 等经典
-   算法，ML-DSA、后量子 CA/证书验证、ECH 及完整后量子路径仍未完成。
+   独立的 X25519+ML-KEM-768 实验开关，`v2.44.0` 为该内层新握手增加可选的
+   独立 ML-DSA-65 身份签名，且仍要求原 Ed25519；证书与 TLS 身份认证仍是
+   经典算法，后量子 CA/证书验证、ECH、完整后量子路径与独立审计仍未完成。
 
 ## 3. 验证原则
 

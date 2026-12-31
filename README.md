@@ -126,6 +126,23 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.44.0` 在 `v2.43.0` 内层混合握手之上增加默认关闭的实验性
+**独立 ML-DSA-65 身份认证**。服务端手工配置 `lc_mldsa_identity_file` 和
+`lc_mldsa_clients`，客户端成对配置 `lc_mldsa_private_key_file` 与
+`lc_server_mldsa_public_key`，并且双方仍须显式开启
+`transport.lc_inner_hybrid_pq`。配置齐全时，新会话使用自有 `LCMH` v3/套件 3
+握手：保留 Ed25519，同时以独立的 ML-DSA-65 私钥签名并验证对端固定公钥；
+`LCMF` Finished 区分确认角色后再进入原 AES-256-GCM 记录层。新身份不由
+Ed25519 密钥派生，`lc mldsa-keygen -out NEW_FILE` 仅在独占新建的 `0600`
+文件中写入随机 seed，并在标准输出打印公钥。它是手工配置的实验增量，
+管理面板不生成或轮换这些密钥，下载的 bundle 也不包含它们；已有面板
+客户端、自动轮换、旧端严格配置与默认经典/`LCQH` 路径不因此改变。这是
+自定义握手的工程实现，不是标准化协议、完整后量子迁移、独立审计或
+抗探测证明，详见
+[docs/PROTOCOL.md](docs/PROTOCOL.md#34-可选独立-ml-dsa-65-身份认证v2440实验性)、
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#23-独立-ml-dsa-65-内层身份v2440实验性)
+与 [v2.44.0 发布说明](docs/RELEASE_v2.44.0.md)。
+
 `v2.43.0` 为内层 LC-1 握手增加默认关闭的实验性布尔字段
 `lc_inner_hybrid_pq`。两端都设为 `true` 时，新会话使用临时的
 X25519 与 ML-KEM-768 混合密钥封装，保留 Ed25519 双向身份认证，并从
