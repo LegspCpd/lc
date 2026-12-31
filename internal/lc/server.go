@@ -73,6 +73,7 @@ type Server struct {
 	identity       ed25519.PrivateKey
 	allowed        map[string]ed25519.PublicKey // client id (hex) -> public key, for outer tickets
 	allowedKeys    map[string]ed25519.PublicKey // raw public key -> public key, for the inner handshake
+	innerMLDSA     *innerMLDSAServerKeys        // immutable opt-in additional authentication material
 	streamPath     string
 	transport      TransportConfig
 	quicServer     *QUICServer
@@ -158,6 +159,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		return nil, err
 	}
 	s.allowed, s.allowedKeys = allowed, allowedKeys
+	innerMLDSA, err := loadServerInnerMLDSA(cfg, tc, allowed)
+	if err != nil {
+		return nil, err
+	}
+	s.innerMLDSA = innerMLDSA
 	s.dialTimeout = 10 * time.Second
 	if cfg.DialTimeoutSec > 0 {
 		s.dialTimeout = time.Duration(cfg.DialTimeoutSec) * time.Second
@@ -208,6 +214,16 @@ func (s *Server) ReloadClients(clients map[string]string) error {
 	allowed, allowedKeys, err := validateClients(clients)
 	if err != nil {
 		return err
+	}
+	if s.innerMLDSA != nil {
+		// ML-DSA-65 public keys are pinned by id in the immutable startup
+		// material. A live client change must not silently drop this stronger
+		// authentication or pair an existing id with an unpinned key.
+		for id, pub := range allowed {
+			if _, ok := s.innerMLDSA.allowed[string(pub)]; !ok {
+				return fmt.Errorf("lc: client %s has no pinned ML-DSA-65 identity; update keys and restart", id)
+			}
+		}
 	}
 	s.mu.Lock()
 	s.cfg.Clients = clients
@@ -436,6 +452,7 @@ func (s *Server) serveCarrier(carrier io.ReadWriteCloser, mode string) {
 func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode string) {
 	s.mu.RLock()
 	allowedKeys := s.allowedKeys
+	innerMLDSA := s.innerMLDSA
 	s.mu.RUnlock()
 	transport := s.transportSnapshot()
 	conn, err := serverHandshake(records, ServerHandshakeConfig{
@@ -444,6 +461,7 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 		AllowedClients: allowedKeys,
 		Shaping:        transport,
 		InnerHybridPQ:  transport.InnerHybridPQ,
+		InnerMLDSA:     innerMLDSA,
 	})
 	if err != nil {
 		return

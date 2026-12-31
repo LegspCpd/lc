@@ -23,31 +23,40 @@ const (
 
 // ServerConfig is the on-disk configuration of an lc relay.
 type ServerConfig struct {
-	Listen         string            `json:"listen"`
-	ServerName     string            `json:"server_name"`
-	StreamPath     string            `json:"stream_path,omitempty"`
-	Transport      TransportConfig   `json:"transport,omitempty"`
-	TLSCertFile    string            `json:"tls_cert_file"`
-	TLSKeyFile     string            `json:"tls_key_file"`
-	IdentityFile   string            `json:"identity_file"`
-	Clients        map[string]string `json:"clients"`
-	CoverUpstream  string            `json:"cover_upstream,omitempty"`
-	DialTimeoutSec int               `json:"dial_timeout_seconds,omitempty"`
+	Listen       string            `json:"listen"`
+	ServerName   string            `json:"server_name"`
+	StreamPath   string            `json:"stream_path,omitempty"`
+	Transport    TransportConfig   `json:"transport,omitempty"`
+	TLSCertFile  string            `json:"tls_cert_file"`
+	TLSKeyFile   string            `json:"tls_key_file"`
+	IdentityFile string            `json:"identity_file"`
+	Clients      map[string]string `json:"clients"`
+	// MLDSAIdentityFile and MLDSAClients enable the experimental inner
+	// ML-DSA-65 handshake, but only together with transport.lc_inner_hybrid_pq.
+	// Empty fields leave the existing Ed25519-only handshake unchanged.
+	MLDSAIdentityFile string            `json:"lc_mldsa_identity_file,omitempty"`
+	MLDSAClients      map[string]string `json:"lc_mldsa_clients,omitempty"`
+	CoverUpstream     string            `json:"cover_upstream,omitempty"`
+	DialTimeoutSec    int               `json:"dial_timeout_seconds,omitempty"`
 }
 
 // ClientConfig is the on-disk configuration of an lc client.
 type ClientConfig struct {
-	Listen               string          `json:"listen"`
-	Name                 string          `json:"lc_name,omitempty"`
-	SocksUsername        string          `json:"lc_socks_username,omitempty"`
-	SocksPassword        string          `json:"lc_socks_password,omitempty"`
-	DirectTargets        []string        `json:"lc_direct_targets,omitempty"`
-	DirectUDPTargets     []string        `json:"lc_direct_udp_targets,omitempty"`
-	ServerURL            string          `json:"server_url"`
-	ServerName           string          `json:"server_name"`
-	ServerPublicKey      string          `json:"server_public_key"`
-	ClientID             string          `json:"client_id"`
-	ClientPrivateKeyFile string          `json:"client_private_key_file"`
+	Listen               string   `json:"listen"`
+	Name                 string   `json:"lc_name,omitempty"`
+	SocksUsername        string   `json:"lc_socks_username,omitempty"`
+	SocksPassword        string   `json:"lc_socks_password,omitempty"`
+	DirectTargets        []string `json:"lc_direct_targets,omitempty"`
+	DirectUDPTargets     []string `json:"lc_direct_udp_targets,omitempty"`
+	ServerURL            string   `json:"server_url"`
+	ServerName           string   `json:"server_name"`
+	ServerPublicKey      string   `json:"server_public_key"`
+	ClientID             string   `json:"client_id"`
+	ClientPrivateKeyFile string   `json:"client_private_key_file"`
+	// MLDSAPrivateKeyFile and ServerMLDSAPublicKey are independent ML-DSA-65
+	// authentication material, not derived from the Ed25519 identity.
+	MLDSAPrivateKeyFile  string          `json:"lc_mldsa_private_key_file,omitempty"`
+	ServerMLDSAPublicKey string          `json:"lc_server_mldsa_public_key,omitempty"`
 	CAFile               string          `json:"ca_file,omitempty"`
 	Transport            TransportConfig `json:"transport,omitempty"`
 }
@@ -196,6 +205,7 @@ func LoadServerConfig(path string) (ServerConfig, error) {
 	cfg.TLSCertFile = resolvePath(base, cfg.TLSCertFile)
 	cfg.TLSKeyFile = resolvePath(base, cfg.TLSKeyFile)
 	cfg.IdentityFile = resolvePath(base, cfg.IdentityFile)
+	cfg.MLDSAIdentityFile = resolvePath(base, cfg.MLDSAIdentityFile)
 	return cfg, nil
 }
 
@@ -211,6 +221,7 @@ func LoadClientConfig(path string) (ClientConfig, error) {
 	}
 	base := filepath.Dir(path)
 	cfg.ClientPrivateKeyFile = resolvePath(base, cfg.ClientPrivateKeyFile)
+	cfg.MLDSAPrivateKeyFile = resolvePath(base, cfg.MLDSAPrivateKeyFile)
 	cfg.CAFile = resolvePath(base, cfg.CAFile)
 	return cfg, nil
 }

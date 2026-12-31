@@ -63,6 +63,8 @@ func main() {
 		err = runTrafficReport(os.Args[2:])
 	case "traffic-compare":
 		err = runTrafficCompare(os.Args[2:])
+	case "mldsa-keygen":
+		err = runMLDSAKeygen(os.Args[2:])
 	case "subscription":
 		err = runSubscription(os.Args[2:])
 	case "import-link":
@@ -96,6 +98,7 @@ Usage:
                                                     (fresh authenticated control probe; no payload)
   lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]
   lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]
+  lc mldsa-keygen -out FILE                       (new independent ML-DSA-65 seed; prints public key)
   lc subscription export -config fleet.json -out FILE [-format base64|plain]
   lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]
   lc subscription fetch  -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080]
@@ -125,6 +128,11 @@ variation distances for quantized wire length, payload length and per-flow
 inter-packet gaps. It applies no similarity threshold and proves nothing about
 detectability, censorship resistance or a particular observer. Both captures
 are untrusted offline input and are never transmitted or executed.
+
+mldsa-keygen creates a new experimental ML-DSA-65 seed file with exclusive
+0600 permissions and prints only its base64 public key. It does not alter an
+existing file or configure a relay or client. Rollout is manual: configure
+separate pins at both ends, enable transport.lc_inner_hybrid_pq, and restart.
 
 subscription is a pack of private lc:// links for enabled fleet nodes. Both
 plain and base64 forms contain private keys, not encryption. Exports create a
@@ -579,6 +587,23 @@ func runTrafficCompare(args []string) error {
 		return encoder.Encode(comparison)
 	}
 	return lc.WriteTrafficComparison(os.Stdout, comparison)
+}
+
+func runMLDSAKeygen(args []string) error {
+	fs := flag.NewFlagSet("mldsa-keygen", flag.ContinueOnError)
+	outputPath := fs.String("out", "", "new private seed file (must not exist)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || strings.TrimSpace(*outputPath) == "" {
+		return errors.New("usage: lc mldsa-keygen -out NEW_FILE")
+	}
+	publicKey, err := lc.WriteMLDSA65KeyFile(*outputPath)
+	if err != nil {
+		return err
+	}
+	fmt.Println(publicKey)
+	return nil
 }
 
 func runFleet(args []string) error {

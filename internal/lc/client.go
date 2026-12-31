@@ -28,6 +28,7 @@ type Client struct {
 	tlsConfig      *tls.Config
 	serverPub      ed25519.PublicKey
 	clientPriv     ed25519.PrivateKey
+	innerMLDSA     *innerMLDSAClientKeys
 	socksAuth      *socks5Auth
 	directRules    []directTargetRule
 	directUDPRules []directTargetRule
@@ -95,6 +96,10 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.ClientID == "" || cfg.ClientID != derivedID {
 		return nil, errors.New("lc: client_id does not match the client private key")
 	}
+	innerMLDSA, err := loadClientInnerMLDSA(cfg, tc)
+	if err != nil {
+		return nil, err
+	}
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		ServerName: cfg.ServerName,
@@ -124,6 +129,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		tlsConfig:      tlsCfg,
 		serverPub:      serverPub,
 		clientPriv:     clientPriv,
+		innerMLDSA:     innerMLDSA,
 		socksAuth:      socksAuth,
 		directRules:    directRules,
 		directUDPRules: directUDPRules,
@@ -411,6 +417,7 @@ func (c *Client) dialSession(ctx context.Context) (*Session, error) {
 		ClientPrivate: c.clientPriv,
 		Shaping:       c.transportCfg,
 		InnerHybridPQ: c.transportCfg.InnerHybridPQ,
+		InnerMLDSA:    c.innerMLDSA,
 	})
 	if !stopWatcher() {
 		_ = raw.Close()

@@ -39,6 +39,9 @@ type ClientHandshakeConfig struct {
 	// InnerHybridPQ replaces classic LC-1 with the opt-in hybrid X25519 +
 	// ML-KEM-768 handshake. It is deliberately not negotiated or downgraded.
 	InnerHybridPQ bool
+	// InnerMLDSA selects the experimental hybrid KEX handshake with an
+	// additional independent ML-DSA-65 identity signature from each peer.
+	InnerMLDSA *innerMLDSAClientKeys
 }
 
 type ServerHandshakeConfig struct {
@@ -50,6 +53,8 @@ type ServerHandshakeConfig struct {
 	// InnerHybridPQ requires the hybrid inner handshake and rejects classic
 	// ClientHello messages without falling back.
 	InnerHybridPQ bool
+	// InnerMLDSA requires both Ed25519 and pinned ML-DSA-65 identities.
+	InnerMLDSA *innerMLDSAServerKeys
 }
 
 type trafficKeys struct {
@@ -156,6 +161,9 @@ func finishedMessage(kind byte, tag []byte) []byte {
 // outer stream (HTTPS/HTTP2). Signatures bind both roles, both identities, the
 // pinned server name, and both ephemeral public keys.
 func clientHandshake(rw io.ReadWriteCloser, cfg ClientHandshakeConfig) (*Conn, error) {
+	if cfg.InnerMLDSA != nil {
+		return clientInnerMLDSAHandshake(rw, cfg)
+	}
 	if cfg.InnerHybridPQ {
 		return clientInnerPQHandshake(rw, cfg)
 	}
@@ -235,6 +243,9 @@ func clientHandshake(rw io.ReadWriteCloser, cfg ClientHandshakeConfig) (*Conn, e
 // serverHandshake performs the server half of LC-1. Invalid, replayed, or
 // unexpected handshakes only terminate this already-authenticated h2 stream.
 func serverHandshake(rw io.ReadWriteCloser, cfg ServerHandshakeConfig) (*Conn, error) {
+	if cfg.InnerMLDSA != nil {
+		return serverInnerMLDSAHandshake(rw, cfg)
+	}
 	if cfg.InnerHybridPQ {
 		return serverInnerPQHandshake(rw, cfg)
 	}
