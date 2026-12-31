@@ -76,5 +76,38 @@ API 实际终态：
 
 ## 正式标签与公开产物核验
 
-正式标签流水线、Release ID、发布时间、全部资产摘要及公开下载复算结果
-待发布后回填。
+annotated 标签 `v2.38.0` 指向说明提交
+`082958e70ed4253b80a89d03b5adeab40bec063d`（`082958e`，其父提交为
+修复测试夹具后的实现提交 `465cb23`；Git 标签对象为
+`079178f11a923f0cfcf196f2fca7f273af94f1de`）。正式流水线与
+[公开 Release](https://github.com/LegspCpd/lc/releases/tag/v2.38.0)
+的实际结果如下，时间均为 UTC：
+
+| 正式流水线/产物 | 实际结果 |
+| --- | --- |
+| [标签 Test 52881328096](https://github.com/LegspCpd/lc/actions/runs/52881328096) | 成功，3/3，`2026-12-31T01:49:57Z` 更新。Dashboard typecheck/Vite `01:47:49Z–01:48:01Z`；`go vet` `01:48:48Z–01:49:02Z`；单测与环回 `01:49:02Z–01:49:16Z`；race 步骤 `01:49:05Z–01:49:40Z`；Go 格式、shell/浏览器验收脚本语法检查与层基准冒烟也成功。 |
+| [标签 Build 52881328235](https://github.com/LegspCpd/lc/actions/runs/52881328235) | 成功，18/18，`2026-12-31T01:49:50Z` 更新。 |
+| [正式 Acceptance 52881599704](https://github.com/LegspCpd/lc/actions/runs/52881599704) | 成功，6/6，`2026-12-31T01:53:26Z` 更新。暂存核对 `01:49:59Z–01:50:40Z`；rootless 用户安装真实 Chromium `01:50:42Z–01:52:04Z`；默认安装真实 Chromium `01:50:42Z–01:52:16Z`；发布 `01:52:33Z–01:53:04Z`；公开 Linux 默认安装冒烟 `01:53:06Z–01:53:25Z`；公开 Linux rootless 安装冒烟 `01:53:06Z–01:53:14Z`。 |
+| [Release v2.38.0](https://github.com/LegspCpd/lc/releases/tag/v2.38.0) | Release ID `504781596`；已公开发布（`draft=false`、`prerelease=false`），`created_at=2026-12-31T01:47:35Z`，`published_at=2026-12-31T01:53:03Z`。共 36 项资产，合计 `267323733` 字节：`install.sh`、17 份平台包、17 份对应 `.sha256`、`SHA256SUMS`。 |
+
+在独立临时目录经公开 GitHub 下载 URL 逐项重新下载全部 36 项资产，合计
+`267323733` 字节：每项实际大小和 SHA-256 均与 Release API 清单一致
+（36/36，0 不符）；`SHA256SUMS` 列出的 17 份平台包逐一复算全部通过，
+逐包核对 17 份旁置 `.sha256` 也全部一致。公开安装作业另外实际下载并
+安装了发布产物；这些结果只证明本次构建、浏览器回归与公开资产一致性，
+不等于公网匿名性、性能、抗丢包或抗主动探测保证。
+
+最终标签提交 `082958e` 的 `main` 推送另有
+[Test 52881322434](https://github.com/LegspCpd/lc/actions/runs/52881322434)
+与 [Build 52881322388](https://github.com/LegspCpd/lc/actions/runs/52881322388)：
+Build 首轮 18/18 成功，`01:49:58Z` 更新。Test 首轮中 Dashboard 与
+Race 等作业成功，但既有环回 QUIC 数据报测试在绑定临时 UDP 端口时
+报 `bind: address already in use`；未改代码，仅对同一提交重跑失败
+作业。第二次尝试整体成功，`02:02:02Z` 更新：`go vet`
+`02:01:24Z–02:01:43Z`，单测与环回 `02:01:43Z–02:01:58Z`；Dashboard
+`01:47:45Z–01:47:58Z` 与 race 步骤 `01:48:19Z–01:49:02Z` 均成功。
+同提交的[非标签 Acceptance 52881614455](https://github.com/LegspCpd/lc/actions/runs/52881614455)
+也成功（默认安装真实 Chromium `01:50:49Z–01:52:26Z`，rootless 用户
+安装真实 Chromium `01:50:49Z–01:52:19Z`；三个发布/公开下载作业按
+非标签条件跳过）。同一提交的正式标签 Test 则首次即全绿；上述重跑
+记录保留，不把首次环境性失败写成通过。
