@@ -1,6 +1,18 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-最新实验增量是 `v2.47.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
+最新实验增量是 `v2.48.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
+的文件输入增加实验性单层 gzip 透明读取。文件头两字节为 `1f 8b` 时流式解压，
+再交给 `v2.47.0` 的 classic pcap/pcapng 解析器，按内容而非扩展名识别；gzip
+头部元数据忽略，串联 member 视为同一条解压字节流，名为 `.gz` 的未压缩文件
+仍按原格式读取。解压字节预算固定为 4 GiB（恰好用完且校验有效允许，再多一个
+字节即报错）；无效 gzip 头、损坏校验、截断、尾随垃圾、空载荷或解压后不是受
+支持捕获均非零报错且不输出部分报告。两个命令的每侧可独立混用 raw/gzip；
+不新增抓包、解密、联网、配置或线协议行为，JSON schema、统计口径与记录/流
+限额不变，也不提供通用沙箱、加密或抗探测保证。详见
+[TRAFFIC_REPORT.md](TRAFFIC_REPORT.md#gzip-压缩输入v2480实验性) 与
+[RELEASE_v2.48.0.md](RELEASE_v2.48.0.md)。
+
+此前实验增量是 `v2.47.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
 增加实验性的 pcapng 只读输入支持。解析器按文件起始 magic 识别格式，保留
 classic pcap 路径、两个 JSON schema 与统计口径；支持 Section Header、
 Interface Description、Enhanced Packet 与旧 Packet Block，按 section 字节序、
@@ -11,7 +23,7 @@ Interface Description、Enhanced Packet 与旧 Packet Block，按 section 字节
 详见 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md#pcapng-输入v2470实验性) 与
 [RELEASE_v2.47.0.md](RELEASE_v2.47.0.md)。
 
-此前实验增量是 `v2.46.0`：把 `v2.45.0` 的单擦除异或校验
+更早的 `v2.46.0`：把 `v2.45.0` 的单擦除异或校验
 `transport.lc_quic_datagram_fec` 接入 Web 控制台与客户端 bundle。
 “外层传输与 TLS 指纹”卡在固定长度填充复选框之后新增默认未勾选的
 “单擦除异或校验帧 · 实验性”复选框，仅在 `quic` 载体、原生数据报启用且
@@ -215,7 +227,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 它不测外部网站、带宽或纯 RTT，不是完整故障转移或生产监控。`v2.17.0` 的增量
 为仅面向 lc 的离线多节点密钥包，不表示在线订阅、第三方协议兼容或完成优先级 3；
 `v2.16.0` 是只读 classic pcap 的离线流量元数据报告（`v2.47.0` 起两种离线诊断
-也接受 pcapng），`v2.15.0` 是 fleet 冷却
+也接受 pcapng，`v2.48.0` 起文件还可为 gzip 压缩），`v2.15.0` 是 fleet 冷却
 恢复探测；清单标注“已实现”的基础增量已随相应标签交付，未实现项仍须保持
 “未实现”状态。这里没有第三方安全审计、真实伊朗/俄罗斯网络测量或浏览器抓包
 拟合结论。项目继续按**实验性软件**处理；旧文件格式和旧线上会话不会自动迁移。
@@ -235,8 +247,8 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 时序抖动 | 已实现为有界发送延迟 | 每个真实帧独立抽 `[0, lc_jitter_ms]`，`browser` 默认 4 ms；会降低大流量吞吐，不等于真实网站交互节奏；`legacy` 为 0。 |
 | 空闲 CHAFF 默认增强 | 已实现（新模板） | 建议的两端均 `browser` 时 `idle_cover_ms=1800`，每次 1..3 条、载荷 16..2048 字节；旧配置仍 `legacy`，不自动发送 CHAFF。 |
 | AnyTLS 风格开头填充 | 已实现思路，不兼容 AnyTLS | 首真实帧前 1..3 条随机长度认证 CHAFF；未实现 AnyTLS 协议，也不拟合其精确长度。 |
-| 离线流量元数据报告 | 实验性诊断工具（`v2.16.0`；`v2.47.0` 起支持 pcapng 只读输入） | `lc traffic-report -pcap FILE` 只读 classic pcap 或 pcapng，汇总 IPv4/IPv6 TCP/UDP 单向流的原始线上字节、有效载荷、包长与到达间隔分布，支持 JSON；不做抓包、生成流量、解密或自动调参，不将观测等同于抗探测证明。两种格式的块/选项/时间戳解析、分片、截断和资源上限口径见 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
-| 离线流量分布比较 | 实验性诊断工具（`v2.28.0`；`v2.47.0` 起支持 pcapng 只读输入） | `lc traffic-compare -baseline FILE -candidate FILE` 只读两份 classic pcap 或 pcapng（可混用），按固定桶分别量化原始线上包长、有效载荷包长与单向流内非负间隙，报告三个总体变差距离和两侧样本数，支持 JSON；不配对逐包、不设通过阈值、不估计显著性、不生成流量、不自动调参。仅是无阈值的分布描述量，不是分类器或抗探测证明；口径与边界同在 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
+| 离线流量元数据报告 | 实验性诊断工具（`v2.16.0`；`v2.47.0` 起支持 pcapng 只读输入，`v2.48.0` 起文件可选 gzip 压缩） | `lc traffic-report -pcap FILE` 只读 classic pcap、pcapng 或单层 gzip 压缩的同类文件，汇总 IPv4/IPv6 TCP/UDP 单向流的原始线上字节、有效载荷、包长与到达间隔分布，支持 JSON；不做抓包、生成流量、解密或自动调参，不将观测等同于抗探测证明。两种格式的块/选项/时间戳解析、gzip 解压预算、分片、截断和资源上限口径见 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
+| 离线流量分布比较 | 实验性诊断工具（`v2.28.0`；`v2.47.0` 起支持 pcapng 只读输入，`v2.48.0` 起文件可选 gzip 压缩） | `lc traffic-compare -baseline FILE -candidate FILE` 只读两份 classic pcap、pcapng 或单层 gzip 压缩的同类文件（raw/gzip 可混用），按固定桶分别量化原始线上包长、有效载荷包长与单向流内非负间隙，报告三个总体变差距离和两侧样本数，支持 JSON；不配对逐包、不设通过阈值、不估计显著性、不生成流量、不自动调参。仅是无阈值的分布描述量，不是分类器或抗探测证明；口径与边界同在 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
 | 多节点本地入口 | 实验性基础实现（`v2.11.0`，CLI；`v2.15.0` 增加可选冷却恢复探测） | `lc fleet` 在一个 SOCKS5 端口后配置独立客户端；`priority` / `round-robin`，获取 LC 会话失败后冷却并尝试其他启用节点。可选 `recovery_probe_seconds` 默认关闭，开启后仅在 `Fleet.Serve` 活跃时重试冷却到期的启用节点；不迁移已有连接，不测网站/DNS/延迟，详见 [FLEET.md](FLEET.md)。 |
 | 本地 SOCKS5 UDP 直连允许表 | 实验性可选（`v2.41.0`，独立客户端配置；fleet 边界见文档） | `lc_direct_udp_targets` 与 TCP 表独立、默认空，共用 64 条及每条至多 512 字节限制与规则语法。UDP 关联先应答本地入口，再由首个合法来源钉住关联并按每条数据报目标决定路径；每关联最多 64 个已建立直连目标，仅收已连接目标回包，失败丢包不回退。未命中惰性取得原中继流并可混用；中继流失效结束整份关联；命中不经 LC 会话、原生 QUIC 分片/填充/抖动、包信封、中继加密、配额、限速或统计，暴露本机出口与本地 DNS。fleet 在顶层认证/选路后才委派，不保证完全省去 fleet 会话；非可靠 UDP、TUN/全局分流、完整 LC-UDP 或抗探测证明，详见 [DIRECT_RULES.md](DIRECT_RULES.md#socks5-udp-配置与规则v2410)。 |
 | 本地 TCP 直连允许表 | 实验性可选（`v2.40.0`，独立客户端配置；fleet 语义见文档） | `lc_direct_targets` 默认空，最多 64 条、每条至多 512 字节；只对显式精确 ASCII 域名、严格 `*.` 子域、字面 IP/CIDR 与端口匹配的 SOCKS5 CONNECT 直接拨号。匹配不解析 DNS、UDP 不变、失败不回退；独立客户端命中不建立 LC 会话，直连不计量/限额/审计，暴露本机出口和本地 DNS。fleet 已在选节点阶段获取/复用会话，故不因此绕过认证、选择或离线限制。非 TUN/全局规则，不提供直连加密或抗探测；详见 [DIRECT_RULES.md](DIRECT_RULES.md)。 |
@@ -360,8 +372,12 @@ section 字节序切换、多接口与跨 section 不同 link type 的逐包解�
 `if_tsresol` 十进制/二进制分辨率与
 `if_tsoffset`、未知块跳过、Simple Packet Block 拒绝、各类格式/限额错误，
 并核对混合流 pcapng 与 classic 报告完全一致、classic 与 pcapng 比较的三项
-样本数一致且距离为零。未运行到这些测试的真实结果前，
-本文件只声明设计意图和已落盘代码，不声明已发布或全绿。
+样本数一致且距离为零。`v2.48.0` 同样不改 Go 线协议、配置或面板，新增 Linux
+单测覆盖 gzip 包装的 classic pcap 与 pcapng 报告一致性、头元数据忽略、多
+member、raw/gzip 与 classic/pcapng 比较混用、无效/损坏/截断/尾随垃圾、解压
+字节恰好等于上限与超一字节的拒绝，以及 `CompareTrafficFiles` 的错误归属。
+未运行到 `v2.48.0` 测试的真实结果前，本文件只声明设计意图和已落盘代码，
+不声明 `v2.48.0` 已发布或全绿。
 
 ## 4. 实际验收记录（按时间倒序）
 

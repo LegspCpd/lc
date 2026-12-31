@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/bits"
 	"net/netip"
-	"os"
 	"sort"
 )
 
@@ -145,7 +144,7 @@ func AnalyzePCAPFile(path string, options TrafficReportOptions) (TrafficReport, 
 	if path == "" {
 		return TrafficReport{}, errors.New("lc traffic: a pcap file is required")
 	}
-	file, err := os.Open(path)
+	file, err := openTrafficCaptureFile(path)
 	if err != nil {
 		return TrafficReport{}, fmt.Errorf("lc traffic: open capture: %w", err)
 	}
@@ -155,7 +154,9 @@ func AnalyzePCAPFile(path string, options TrafficReportOptions) (TrafficReport, 
 
 // AnalyzePCAP streams classic pcap or pcapng records from r. It never follows
 // pointers or paths from the capture format and never retains packet payloads.
-// The caller remains responsible for closing r.
+// r must supply the already uncompressed capture bytes; AnalyzePCAPFile adds
+// optional gzip decoding at the file boundary. The caller remains responsible
+// for closing r.
 func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, error) {
 	if r == nil {
 		return TrafficReport{}, errors.New("lc traffic: nil capture reader")

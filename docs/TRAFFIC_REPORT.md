@@ -1,6 +1,7 @@
-# 离线流量元数据报告与比较（v2.16.0 / v2.28.0 / v2.47.0，实验性诊断）
+# 离线流量元数据报告与比较（v2.16.0 / v2.28.0 / v2.47.0 / v2.48.0，实验性诊断）
 
-`lc traffic-report` 读取已经捕获的 **classic pcap 或 pcapng** 文件，输出
+`lc traffic-report` 读取已经捕获的 **classic pcap 或 pcapng** 文件（`v2.48.0`
+起文件也可为 gzip 压缩，见下文），输出
 TCP/UDP 单向流的长度和到达间隔描述统计。它是整形实验的离线分析工具，不是
 抓包器、流量生成器、浏览器仿真器或抗探测证明；不读取业务内容，不执行其中
 数据，也不建立网络连接。没有真实浏览器捕获拟合或独立审计结论。
@@ -10,6 +11,8 @@ TCP/UDP 单向流的长度和到达间隔描述统计。它是整形实验的离
 ```sh
 lc traffic-report -pcap capture.pcapng
 lc traffic-report -pcap capture.pcap
+lc traffic-report -pcap capture.pcapng.gz
+lc traffic-report -pcap capture.pcap.gz -json > report.json
 lc traffic-report -pcap capture.pcap -json > report.json
 lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
 ```
@@ -18,13 +21,15 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
 `-pcap` 必填，不接受额外位置参数。命令只读输入，不写抓包或报告文件，标准
 输出由调用者自行重定向。工具不要求 root；在隔离实验环境中抓包后，可以把
 文件交给 `lc`。Linux/Android 的 `lc` 二进制包含此离线命令，不依赖 libpcap。
-两种输入格式都由内置只读解析器处理，按文件起始 magic 识别，不以扩展名判断。
+两种捕获格式都由内置只读解析器处理，在需要时先完成有界 gzip 解压，再按解压
+后的起始 magic 识别，不以扩展名判断。
 
 ## 输入与资源边界
 
 - 输入可以是 classic pcap（微秒/纳秒、大端/小端），也可以是 `v2.47.0` 起的
   pcapng（见下文子节）；两者都不是抓包、解密或内容还原。classic pcap 的
-  magic、全局头与记录校验、统计口径保持原样。
+  magic、全局头与记录校验、统计口径保持原样。`v2.48.0` 起文件还可为单层
+  gzip 压缩的 classic pcap 或 pcapng（见下文 gzip 子节）。
 - 支持链路封装：Ethernet（含最多两层常见 802.1Q/QinQ 标签）、Linux cooked
   SLL/SLL2、BSD null/loopback（IPv4/IPv6 地址族）和 raw IP（link type
   12/101/228/229）。其他链路类型在读取记录前拒绝。未知以太类型、ARP 和非
@@ -42,6 +47,36 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
   到达任一限制立即报错，不输出部分报告。内存与保留的样本数随记录数线性
   增长；这个诊断工具面向隔离实验的有限捕获，不承诺处理任意大文件或实时
   线速。它不写 pcap，因此没有防火墙绕过、协议欺骗或流量识别能力。
+
+### gzip 压缩文件输入（`v2.48.0`，实验性）
+
+- `traffic-report -pcap FILE` 与 `traffic-compare -baseline FILE -candidate FILE`
+  从 `v2.48.0` 起，文件开头两字节为 gzip magic `1f 8b` 时先做 gzip 解压，再把
+  解压字节交给 `v2.47.0` 的 classic pcap/pcapng 解析器。是否压缩只按文件内容
+  判断，不看 `.gz` 等扩展名；普通 classic pcap/pcapng 文件不经过 gzip 路径，
+  名为 `.gz` 的未压缩捕获仍按原格式读取。只支持单层 gzip（gzip 内再套 gzip
+  会在捕获 magic 处报格式错误）；不支持 zip、xz、bzip2、zstd，也不自动调用
+  外部解压工具。
+- 解压是流式的，不在内存中保留完整捕获。gzip member 头中的 Name、Comment、
+  Extra、ModTime、OS 等元数据只由标准库解析后忽略，不进入 JSON、文本输出或
+  诊断定位；多个串联 gzip member 按 RFC 1952 视为同一条连续解压字节流，只有
+  其整体构成一条有效捕获时才是有效输入。
+- gzip 校验和与长度 trailer 在读至流末尾时验证。无效 gzip 头、损坏的校验和
+  或长度、截断 member、有效 member 后的尾随非 gzip 垃圾、空解压载荷，以及
+  解压后不是受支持捕获的内容均返回非零错误，不输出部分报告，不静默截断、
+  补零或跳过损坏段。`traffic-compare` 对两侧分别判断 raw/gzip，可任意混用；
+  错误仍保留 `baseline` / `candidate` 归属。
+- gzip 解压字节预算固定为 4 GiB（`4,294,967,296` 字节）：恰好在预算处结束且
+  校验有效的捕获仍可分析，再多 1 个解压字节即报解压上限错误，不会把超限当作
+  正常 EOF。该预算独立于 `-max-packets` / `-max-flows`，也不同于单包 1 MiB
+  与 pcapng 块 16 MiB 的限制；调高记录或流限额不会放宽它。未压缩输入不经过
+  该解压预算。预算约束的是交给解析器的解压字节量，不承诺解压 4 GiB 一定很快，
+  也不是通用沙箱、CPU 配额或内存隔离。
+- 两个命令的输出、JSON schema 与统计口径不因压缩而改变，也不回显输入是否
+  为 gzip。解压既不是加密也不是脱敏，不会让上游敏感元数据变得不敏感；gzip
+  只是一层压缩，不是混淆、加密或抗探测。自动化验收只使用合成的小型 gzip
+  夹具验证头元数据忽略、多 member、raw/gzip 混用与拒绝边界，不代表真实抓包、
+  抗解压炸弹压测或第三方抓包工具兼容性认证。
 
 ### pcapng 输入（`v2.47.0`，实验性）
 
@@ -148,8 +183,8 @@ JSON 字段示例（数值仅示意）：
 
 报告不含载荷内容或 MAC 地址，但源/目的 IP、端口、包长和时间戳是元数据，
 可能仍能识别设备、实验时间和网络路径。JSON/文本报告应按受保护诊断数据处理；
-本工具不匿名化、不提供保留期限、访问控制或加密。上游 pcap/pcapng 仍是更
-敏感的原始材料。命令是纯本地读取器，没有在线遥测、自动上传或对现有配置/
+本工具不匿名化、不提供保留期限、访问控制或加密。上游 pcap/pcapng 或承载它们
+的 gzip 文件仍是更敏感的原始材料。命令是纯本地读取器，没有在线遥测、自动上传或对现有配置/
 传输的修改。
 
 此增量只提供可重复的观测口径，不改变 LC-1 线协议、握手、加密、填充、抖动、
@@ -157,7 +192,8 @@ QUIC 信封、fleet、配额或面板；`lc://`/`lc1://` 格式不变。它不�
 分布来自同一应用，也不能证明抗封锁、抗分类、性能提升或“强随机”。真实
 pcap/pcapng 驱动的参数评估、对照组设计、LC-REALITY 兼容子集和独立审计均
 未由本工具交付。自动化验收仅用合成的 pcap/pcapng 夹具验证字节序、链路封装、
-过滤、统计、pcapng 块/选项/时间戳解析、与 classic 报告的一致性及拒绝边界；
+过滤、统计、pcapng 块/选项/时间戳解析、与 classic 报告的一致性、gzip 输入与
+解压上限及拒绝边界；
 未声称在真实浏览器或真实受限网络抓包拟合。
 
 ## 离线比较：`lc traffic-compare`（v2.28.0，实验性）
@@ -165,7 +201,8 @@ pcap/pcapng 驱动的参数评估、对照组设计、LC-REALITY 兼容子集和
 `v2.16.0` 的 `traffic-report` 面向单个捕获给出每流明细。`v2.28.0` 在同一
 只读解析器上增加第二个离线诊断命令：比较两份捕获的包长与单向流内到达间隔
 的**量化分布**，用总体变差距离（total variation distance，TV）给出一个
-无阈值描述量；`v2.47.0` 起该解析器同时接受 classic pcap 与 pcapng，两条
+无阈值描述量；`v2.47.0` 起该解析器同时接受 classic pcap 与 pcapng，`v2.48.0`
+起文件还可为 gzip 压缩，两条
 命令共享同一支持范围。它不是流量分类器、统计假设检验、自动调参器或
 “看起来像目标应用”的结论；执行比较不发送、生成、修改或执行任何抓包。
 
@@ -177,7 +214,7 @@ lc traffic-compare -baseline baseline.pcap -candidate candidate.pcap -max-packet
 
 `-baseline` 与 `-candidate` 都必填，不接受额外位置参数。`-json` 使用独立
 schema `lc-traffic-compare/v1`；省略时输出文本。与 `traffic-report` 一样，
-两份输入各自可以是 classic pcap 或 pcapng（可混用），共享前述字节序、时间戳
+两份输入各自可以是 classic pcap、pcapng 或它们的单层 gzip 文件（可混用），共享前述字节序、时间戳
 分辨率/偏移、链路封装、接口表、未知块跳过、IP/TCP/UDP 过滤、截断与分片口径，
 不依赖 libpcap。两侧各自按自己的捕获格式与接口声明换算时间戳与链路类型；
 `baseline` / `candidate` 回显各自首个 IDB 或 classic 全局头的 `link_type`，
@@ -250,5 +287,6 @@ TV = (1 / (2 * A * B)) * sum_i |a_i * B - b_i * A|
 回流到任何发送参数；不能据此宣称“强随机”、拟合完成、抗分类或抗封锁。
 后续仍需独立设计对照组、真实捕获拟合和审计，尤其需要把采样/捕获点偏差
 与实现差异分开。基于合成夹具的自动化只证明列出的分桶、算术、输出、限额与
-错误传播边界。`v2.47.0` 的 pcapng 读取扩展只改变离线输入格式支持，不改变
-上述分桶、TV、限额或结论边界。
+错误传播边界。`v2.47.0` 的 pcapng 读取扩展与 `v2.48.0` 的 gzip 文件读取扩展
+只改变离线输入格式支持，不改变上述分桶、TV、限额或结论边界；gzip 解压预算
+只约束文件入口的解压字节量，不改变捕获口径、统计结果或抗探测结论边界。

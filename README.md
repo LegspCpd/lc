@@ -126,7 +126,19 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
-`v2.47.0` 为离线诊断 `lc traffic-report` 与 `lc traffic-compare` 增加实验性
+`v2.48.0` 让离线诊断 `lc traffic-report` 与 `lc traffic-compare` 的文件输入
+透明读取 gzip 压缩的 classic pcap 或 pcapng（例如 `.pcap.gz`、`.pcapng.gz`），
+不依赖扩展名：文件开头为 gzip magic `1f 8b` 时先流式解压，再交给原有格式
+解析器；非压缩文件保持原路径。gzip 头部元数据不进入输出，串联 member 视为
+同一条解压字节流；校验损坏、截断、尾随垃圾、空或非捕获载荷、解压字节超过
+4 GiB 固定安全预算均非零报错，不输出部分报告。两个命令的每一侧可独立为
+raw 或 gzip，`lc-traffic-report/v1` / `lc-traffic-compare/v1` schema、统计
+口径、记录/流限额与全部协议、配置、面板、bundle 默认值不变；仍只读、不
+联网，不新增抓包或抗探测证明。用法与边界见
+[docs/TRAFFIC_REPORT.md](docs/TRAFFIC_REPORT.md#gzip-压缩输入v2480实验性) 与
+[v2.48.0 发布说明](docs/RELEASE_v2.48.0.md)。
+
+此前的 `v2.47.0` 为离线诊断 `lc traffic-report` 与 `lc traffic-compare` 增加实验性
 pcapng 只读输入支持，同时保留原 classic pcap 路径、JSON schema
 （`lc-traffic-report/v1`、`lc-traffic-compare/v1`）与统计口径。解析器按文件
 起始 magic 识别格式，不依赖扩展名；pcapng 支持 Section Header Block、
@@ -455,7 +467,7 @@ Brutal。默认配置、未启用时的线上字节、可靠 UDP、其它载体�
 **`v2.28.0` 的实验增量**是离线诊断命令
 `lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]`。
 它沿用 `traffic-report` 的只读捕获解析与限额（`v2.47.0` 起两者均接受
-classic pcap 与 pcapng），分别统计两份捕获的
+classic pcap 与 pcapng，`v2.48.0` 起文件输入还可为 gzip 压缩），分别统计两份捕获的
 原始线上包长、有效载荷包长与单向流内到达间隔；长度低于 2048 的样本精确
 分桶，更大的值按二次幂区间量化，再输出三个可解释的总体变差距离及两侧样本
 数。它只给出无阈值、无显著性的描述量，不做逐包配对、不生成流量、不自动
@@ -528,7 +540,7 @@ PACK -dir NEW_DIR [-listen 127.0.0.1:1080]` 将其物化到新目录，生成可
 **`v2.16.0` 的实验增量**是离线流量元数据报告
 `lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]`。
 它只读取本地捕获文件（`v2.16.0` 起为 classic pcap，`v2.47.0` 起也接受
-pcapng），不联网、不执行抓包内容、不解密也不改写文件；汇总
+pcapng，`v2.48.0` 起文件还可为 gzip 压缩），不联网、不执行抓包内容、不解密也不改写文件；汇总
 IPv4/IPv6 TCP、UDP 单向流的线上字节数、有效载荷字节数和包长/到达间隔
 分布，供整形实验做可重复的抓包后分析。它不产生流量、不改变任何发送参数，
 也不把分布差异归因成抗探测效果；真实浏览器拟合、LC-REALITY 和独立审计仍

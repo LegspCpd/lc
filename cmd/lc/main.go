@@ -542,7 +542,7 @@ func runClient(args []string) error {
 
 func runTrafficReport(args []string) error {
 	fs := flag.NewFlagSet("traffic-report", flag.ContinueOnError)
-	capturePath := fs.String("pcap", "", "classic pcap or pcapng capture to inspect offline")
+	capturePath := fs.String("pcap", "", "classic pcap or pcapng capture (optionally gzip-compressed) to inspect offline")
 	asJSON := fs.Bool("json", false, "write the stable metadata report as JSON")
 	packetLimit := fs.Int("max-packets", lc.DefaultTrafficPacketLimit, "reject captures with more records than this")
 	flowLimit := fs.Int("max-flows", lc.DefaultTrafficFlowLimit, "reject captures with more distinct unidirectional flows than this")
@@ -566,8 +566,8 @@ func runTrafficReport(args []string) error {
 
 func runTrafficCompare(args []string) error {
 	fs := flag.NewFlagSet("traffic-compare", flag.ContinueOnError)
-	baselinePath := fs.String("baseline", "", "classic pcap or pcapng capture used as the descriptive baseline")
-	candidatePath := fs.String("candidate", "", "classic pcap or pcapng capture to compare against the baseline")
+	baselinePath := fs.String("baseline", "", "classic pcap or pcapng capture (optionally gzip-compressed) used as the descriptive baseline")
+	candidatePath := fs.String("candidate", "", "classic pcap or pcapng capture (optionally gzip-compressed) to compare against the baseline")
 	asJSON := fs.Bool("json", false, "write the stable comparison as JSON")
 	packetLimit := fs.Int("max-packets", lc.DefaultTrafficPacketLimit, "reject either capture with more records than this")
 	flowLimit := fs.Int("max-flows", lc.DefaultTrafficFlowLimit, "reject either capture with more distinct unidirectional flows than this")

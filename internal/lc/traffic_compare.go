@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
-	"os"
 )
 
 // TrafficComparisonSchema versions an offline, descriptive comparison. It is
@@ -125,14 +124,16 @@ func analyzeTrafficForComparison(r io.Reader, label string, options TrafficRepor
 }
 
 // CompareTrafficFiles reads two classic pcap or pcapng files sequentially and returns
-// only aggregate metadata. Both sides use the same packet/flow limits and bin
-// definitions. Files are never modified, transmitted or executed.
+// only aggregate metadata. Each side may also be a gzip-compressed capture; the
+// compression is detected from file contents and bounded while decompressing.
+// Both sides use the same packet/flow limits and bin definitions. Files are
+// never modified, transmitted or executed.
 func CompareTrafficFiles(baselinePath, candidatePath string, options TrafficReportOptions) (TrafficComparison, error) {
 	if baselinePath == "" || candidatePath == "" {
 		return TrafficComparison{}, errors.New("lc traffic compare: baseline and candidate pcap files are required")
 	}
 	analyzeFile := func(path, label string) (TrafficReport, trafficSamples, error) {
-		file, err := os.Open(path)
+		file, err := openTrafficCaptureFile(path)
 		if err != nil {
 			return TrafficReport{}, trafficSamples{}, fmt.Errorf("lc traffic compare: open %s capture: %w", label, err)
 		}
