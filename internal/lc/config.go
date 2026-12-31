@@ -42,6 +42,7 @@ type ClientConfig struct {
 	SocksUsername        string          `json:"lc_socks_username,omitempty"`
 	SocksPassword        string          `json:"lc_socks_password,omitempty"`
 	DirectTargets        []string        `json:"lc_direct_targets,omitempty"`
+	DirectUDPTargets     []string        `json:"lc_direct_udp_targets,omitempty"`
 	ServerURL            string          `json:"server_url"`
 	ServerName           string          `json:"server_name"`
 	ServerPublicKey      string          `json:"server_public_key"`

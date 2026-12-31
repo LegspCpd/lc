@@ -30,6 +30,7 @@ type Client struct {
 	clientPriv     ed25519.PrivateKey
 	socksAuth      *socks5Auth
 	directRules    []directTargetRule
+	directUDPRules []directTargetRule
 	transport      *http.Transport
 	http2Transport *http2.Transport
 	mu             sync.Mutex
@@ -51,6 +52,10 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		return nil, err
 	}
 	directRules, err := compileDirectTargetRules(cfg.DirectTargets)
+	if err != nil {
+		return nil, err
+	}
+	directUDPRules, err := compileDirectUDPTargetRules(cfg.DirectUDPTargets)
 	if err != nil {
 		return nil, err
 	}
@@ -108,17 +113,18 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 	lifeCtx, cancelLife := context.WithCancel(context.Background())
 	c := &Client{
-		cfg:          cfg,
-		transportCfg: tc,
-		endpointURL:  u,
-		tlsConfig:    tlsCfg,
-		serverPub:    serverPub,
-		clientPriv:   clientPriv,
-		socksAuth:    socksAuth,
-		directRules:  directRules,
-		dialSlot:     make(chan struct{}, 1),
-		lifeCtx:      lifeCtx,
-		cancelLife:   cancelLife,
+		cfg:            cfg,
+		transportCfg:   tc,
+		endpointURL:    u,
+		tlsConfig:      tlsCfg,
+		serverPub:      serverPub,
+		clientPriv:     clientPriv,
+		socksAuth:      socksAuth,
+		directRules:    directRules,
+		directUDPRules: directUDPRules,
+		dialSlot:       make(chan struct{}, 1),
+		lifeCtx:        lifeCtx,
+		cancelLife:     cancelLife,
 	}
 	c.dialSlot <- struct{}{}
 	if tc.Mode == TransportHTTPS || tc.Mode == TransportGRPC {

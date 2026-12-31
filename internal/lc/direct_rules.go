@@ -156,15 +156,15 @@ func parseDirectTargetRule(entry string) (directTargetRule, error) {
 	return rule, nil
 }
 
-func compileDirectTargetRules(entries []string) ([]directTargetRule, error) {
+func compileDirectRulesFor(field string, entries []string) ([]directTargetRule, error) {
 	if len(entries) > maxDirectTargetRules {
-		return nil, fmt.Errorf("lc: lc_direct_targets accepts at most %d rules", maxDirectTargetRules)
+		return nil, fmt.Errorf("lc: %s accepts at most %d rules", field, maxDirectTargetRules)
 	}
 	rules := make([]directTargetRule, 0, len(entries))
 	for i, entry := range entries {
 		rule, err := parseDirectTargetRule(entry)
 		if err != nil {
-			return nil, fmt.Errorf("lc: lc_direct_targets[%d]: %w", i, err)
+			return nil, fmt.Errorf("lc: %s[%d]: %w", field, i, err)
 		}
 		duplicate := false
 		for _, existing := range rules {
@@ -178,6 +178,14 @@ func compileDirectTargetRules(entries []string) ([]directTargetRule, error) {
 		}
 	}
 	return rules, nil
+}
+
+func compileDirectTargetRules(entries []string) ([]directTargetRule, error) {
+	return compileDirectRulesFor("lc_direct_targets", entries)
+}
+
+func compileDirectUDPTargetRules(entries []string) ([]directTargetRule, error) {
+	return compileDirectRulesFor("lc_direct_udp_targets", entries)
 }
 
 func (rule directTargetRule) matchesPort(port uint16) bool {
@@ -234,6 +242,13 @@ func directRulesMatch(rules []directTargetRule, target string) bool {
 
 func (c *Client) shouldDialDirect(target string) bool {
 	return directRulesMatch(c.directRules, target)
+}
+
+// shouldDialDirectUDP uses a separate allowlist from TCP. Enabling direct UDP
+// never follows from a TCP rule, and an empty UDP list keeps the original
+// relay-created-before-success SOCKS5 behavior.
+func (c *Client) shouldDialDirectUDP(target string) bool {
+	return directRulesMatch(c.directUDPRules, target)
 }
 
 // handleDirectCONNECT is an explicit, opt-in bypass for a matched local TCP

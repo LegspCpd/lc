@@ -171,6 +171,10 @@ func (c *Client) handleCONNECT(ctx context.Context, conn net.Conn, target string
 }
 
 func (c *Client) handleUDPAssociate(ctx context.Context, control net.Conn) {
+	if len(c.directUDPRules) != 0 {
+		c.handleRoutedUDPAssociate(ctx, control)
+		return
+	}
 	local, ok := control.LocalAddr().(*net.TCPAddr)
 	if !ok {
 		writeSOCKSFailure(connCode(control), 0x01)
