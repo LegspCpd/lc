@@ -53,7 +53,7 @@ func startInnerMLDSAIntegration(t *testing.T, mutate func(*ServerConfig, *Client
 	cc.MLDSAPrivateKeyFile = clientSeed
 	cc.ServerMLDSAPublicKey = serverPublic
 	if mutate != nil {
-		mutate(sc, cc)
+		mutate(&sc, &cc)
 	}
 	relay, err := NewServer(sc)
 	if err != nil {

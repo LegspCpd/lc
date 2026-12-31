@@ -226,7 +226,7 @@ func TestInnerMLDSANoDowngradeAndIndependentPins(t *testing.T) {
 			_ = serverSide.Close()
 			serverDone <- err
 		}()
-		conn, err := clientHandshake(clientSide, id.clientConfig())
+		conn, _ := clientHandshake(clientSide, id.clientConfig())
 		if conn != nil {
 			_ = conn.Close()
 		}
