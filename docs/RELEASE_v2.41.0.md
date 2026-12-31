@@ -84,3 +84,40 @@ SOCKS5 UDP direct rules`）的托管结果如下，时间为 UTC：
 | --- | --- |
 | [Test 52897677887](https://github.com/LegspCpd/lc/actions/runs/52897677887) | 成功，`2026-12-31T03:59:51Z` 更新；包含 Dashboard typecheck/Vite、格式与语法检查、go vet、Linux 单元/集成及竞态测试。 |
 | [Build 52897677925](https://github.com/LegspCpd/lc/actions/runs/52897677925) | 成功，18/18，`2026-12-31T03:59:43Z` 更新；包含嵌入仪表盘、Linux/Android 各目标与发布制品上传。 |
+
+## 正式标签与公开产物核验
+
+文档提交 `127a37bcb59649972a1246a184501708236100f0`（`127a37b`）的 main
+Test `52899066261` 与 Build `52899066278` 均成功，随后在同一提交创建并推送
+附注标签 `v2.41.0`。标签自身触发的 Test `52899368132` 与 Build
+`52899368229` 也全部成功；正式 [Acceptance and Release
+52899584861](https://github.com/LegspCpd/lc/actions/runs/52899584861)
+于 `2026-12-31T04:17:04Z` 以 `completed/success` 结束，六项作业全部成功，
+时间为 UTC：
+
+- `Verify tests and stage artifacts` 在 `04:13:16Z–04:13:53Z` 成功，等待同
+  提交的 Test 后生成 17 份平台归档、校验文件和暂存安装器；等待步骤于
+  `04:13:21Z–04:13:23Z` 完成，归档/校验/暂存于 `04:13:23Z–04:13:44Z`。
+- 默认安装的真实 Chromium 作业 `04:13:55Z–04:15:59Z` 成功，实际执行
+  `Install with defaults, exercise actual dashboard, then remove it` 为
+  `04:15:13Z–04:15:55Z`。普通用户 rootless 安装的真实 Chromium 作业
+  `04:13:56Z–04:15:56Z` 成功，实际安装、双平面操作与卸载为
+  `04:15:10Z–04:15:52Z`。两者验证的是既有仪表盘、安装形态和回归，不是
+  UDP 数据面吞吐或真实公网目标测试。
+- `Publish tagged release assets` 于 `04:16:06Z–04:16:38Z` 成功，发布步骤
+  为 `04:16:16Z–04:16:36Z`；公开 Release `504896782` 的 `published_at` 为
+  `2026-12-31T04:16:36Z`，非草稿、非预发布，共 36 项资产、268560819 字节，
+  每项都有 API `digest`。两条公开下载快速安装作业随后成功：无 sudo 的
+  rootless 路径 `04:16:42Z–04:16:46Z` 实际下载/安装/卸载，root 的 systemd
+  路径 `04:16:52Z–04:17:00Z` 实际下载安装并清理。
+
+在独立目录通过 [v2.41.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.41.0)
+的公开下载 URL 重新取回全部 36 项资产，逐项实测字节数与 API `size` 一致，
+复算 SHA-256 与 API `sha256:` 摘要一致（36/36，0 不符），下载 URL 全部与
+该标签下的公开资产地址一致。`SHA256SUMS` 的 17 行平台归档摘要全部复算
+匹配，17 份旁置 `.sha256` 均与对应归档摘要相同，0 不符。`install.sh` 实测
+7862 字节，SHA-256 为
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+与 Release API 摘要相同；它不是 `SHA256SUMS` 的校验对象。上述公开下载与
+哈希核验证明本次公开制品的发布、下载和摘要一致性，不把实验性本地 UDP
+直连表述为加密、匿名、抗丢包、性能或任何公网目标可达性的验证结果。
