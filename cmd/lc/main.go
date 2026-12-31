@@ -444,6 +444,11 @@ func runServer(args []string) error {
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{"h2", "http/1.1"},
 	}
+	if cfg.Transport.TLSHybridPQ {
+		if err = lc.RequireHybridPQOuterTLS(tlsConfig); err != nil {
+			return err
+		}
+	}
 	addr := cfg.Listen
 	if addr == "" {
 		addr = ":443"

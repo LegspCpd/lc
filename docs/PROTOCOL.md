@@ -343,6 +343,14 @@ BLAKE2b-256 对固定域标签与去空白后的共享密码派生密钥，外�
 内层认证仍是安全边界。默认 `none` 保持普通 QUIC 线上格式。详见
 [TRANSPORTS.md](TRANSPORTS.md#实验性可选的-quic-包信封v2130)。
 
+`v2.42.0` 在外层 TLS 配置上增加默认关闭的 `lc_tls_hybrid_pq` 策略，仅用于
+标准 Go TLS（`golang` 指纹）的五种载体。启用端的新握手被固定为 TLS 1.3，
+只允许 X25519MLKEM768 混合密钥交换组并禁用会话票据；QUIC 仍沿用
+TLS 1.3 与专用 ALPN，客户端和 listener 同样受限。它不增加 LC-1 magic、
+ALPN、记录或版本号，不更改证书与内层 X25519+Ed25519 身份握手；这不是
+ML-DSA、后量子证书认证或完整后量子路径，也不自动回退到经典交换组。
+配置、兼容与边界见 [TRANSPORTS.md](TRANSPORTS.md#21-外层-tls-混合后量子密钥交换v2420实验性)。
+
 `v2.29.0` 增加可选的 `salamander-native` 档，只复现上游 Salamander 的
 UDP 外层掩码：`salt(8) || (QUIC_datagram XOR cyclic(BLAKE2b-256(PSK || salt)))`。
 盐每次发送随机生成，固定外开销 8 字节，无填充、标签或独立认证；只有超过 8

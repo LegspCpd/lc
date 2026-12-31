@@ -46,6 +46,7 @@ interface TransportPanelProps {
 function draftFromTransport(transport: TransportConfig): TransportConfig {
   return {
     ...transport,
+    lc_tls_hybrid_pq: transport.lc_tls_hybrid_pq ?? false,
     padding_blocks: transport.padding_blocks ?? 0,
     idle_cover_ms: transport.idle_cover_ms ?? 0,
     lc_quic_packet_obfuscation: transport.lc_quic_packet_obfuscation ?? "none",
@@ -66,12 +67,13 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
 
   useEffect(() => {
     setDraft(draftFromTransport(transport));
-  }, [transport.mode, transport.path, transport.fingerprint, transport.padding_blocks, transport.idle_cover_ms,
+  }, [transport.mode, transport.path, transport.fingerprint, transport.lc_tls_hybrid_pq, transport.padding_blocks, transport.idle_cover_ms,
     transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password, transport.lc_quic_datagrams,
     transport.lc_quic_datagram_fragment_size, transport.lc_quic_datagram_fragment_redundancy, transport.lc_quic_datagram_padding,
     transport.lc_quic_datagram_jitter_ms]);
 
   const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint
+    || (draft.lc_tls_hybrid_pq ?? false) !== (transport.lc_tls_hybrid_pq ?? false)
     || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0)
     || draft.lc_quic_packet_obfuscation !== (transport.lc_quic_packet_obfuscation ?? "none")
     || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "")
@@ -153,6 +155,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         mode: draft.mode,
         path,
         fingerprint: draft.fingerprint,
+        lc_tls_hybrid_pq: draft.lc_tls_hybrid_pq ?? false,
         padding_blocks: draft.padding_blocks,
         idle_cover_ms: draft.idle_cover_ms,
         lc_quic_packet_obfuscation: envelope,
@@ -229,7 +232,10 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
               <select
                 className="text-input transport-select"
                 value={draft.fingerprint}
-                onChange={event => edit({ fingerprint: event.target.value as TransportFingerprint })}
+                onChange={event => {
+                  const fingerprint = event.target.value as TransportFingerprint;
+                  edit({ fingerprint, ...(fingerprint === "golang" ? {} : { lc_tls_hybrid_pq: false }) });
+                }}
                 disabled={busy}
               >
                 {FINGERPRINTS.map(fp => <option key={fp.id} value={fp.id} disabled={draft.mode === "quic" && fp.id !== "golang"}>{fp.label}</option>)}
@@ -237,6 +243,17 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
               <small>{t(draft.mode === "quic" ? "transportQuicFingerprintHint" : "transportFingerprintHint")}</small>
             </label>
           </div>
+          <label className="native-datagram-option tls-hybrid-pq-option">
+            <input
+              className="tls-hybrid-pq-toggle"
+              type="checkbox"
+              checked={draft.lc_tls_hybrid_pq ?? false}
+              onChange={event => edit({ lc_tls_hybrid_pq: event.target.checked })}
+              disabled={busy || draft.fingerprint !== "golang"}
+            />
+            <span>{t("transportHybridPQ")}</span>
+          </label>
+          <small className="native-datagram-hint">{t("transportHybridPQHint")}</small>
           {draft.mode === "quic" && (
             <fieldset className="transport-fieldset quic-packet-fieldset">
               <legend className="field-label">{t("quicPacketTitle")}</legend>

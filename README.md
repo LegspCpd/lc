@@ -126,6 +126,24 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.42.0` 为 `transport` 增加默认关闭的实验性布尔字段
+`lc_tls_hybrid_pq`。设为 `true` 时只允许搭配 `fingerprint: "golang"`，
+并在标准 Go TLS 栈上强制新握手使用 TLS 1.3、仅允许
+`X25519MLKEM768`（X25519 与 ML-KEM-768 的混合密钥交换）且禁用会话票据。
+该策略适用于 `https`、`grpc`、`ws`、`httpupgrade` 与 `quic` 五种载体的
+外层 Go TLS；`quic` 只支持 Go 指纹，仍使用自己的 ALPN。推荐客户端与
+服务端都升级到 `v2.42.0` 并显式设 `true`，同时保持原有模式、路径、证书、
+CA 与 LC 身份一致；lc 不增加能力协商或经典密钥交换自动回退。设置只约束
+新建 TLS 握手（包括 QUIC 握手）：服务端面板保存后对新握手生效，已有连接
+不会因此被主动断开；客户端仍须下载新 bundle（或手工改配置）并重启。
+省略或设为 `false` 在本版语义相同，均保留原行为；旧端会拒绝带未知字段的
+严格配置，降级前须从配置中移除该字段。该字段不是完整后量子方案：证书签名
+与认证仍为经典算法，LC-1 内层握手仍是
+X25519+Ed25519，未实现 ML-DSA-65、后量子证书认证或内层后量子套件；也不
+等同于 ECH、REALITY 或新的 LC 线协议。字段、面板、错误模式和验证边界见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#21-外层-tls-混合后量子密钥交换v2420实验性)
+与 [docs/RELEASE_v2.42.0.md](docs/RELEASE_v2.42.0.md)。
+
 `v2.41.0` 为独立客户端增加默认关闭的实验性 SOCKS5 UDP 直连允许表
 `lc_direct_udp_targets`，与 `v2.40.0` 的 TCP 表 `lc_direct_targets` 独立。
 UDP 关联先向本机 SOCKS 客户端应答，再按每条合法数据报查询同一套目标规则；

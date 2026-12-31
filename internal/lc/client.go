@@ -111,6 +111,11 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		}
 		tlsCfg.RootCAs = pool
 	}
+	if tc.TLSHybridPQ {
+		if err = RequireHybridPQOuterTLS(tlsCfg); err != nil {
+			return nil, err
+		}
+	}
 	lifeCtx, cancelLife := context.WithCancel(context.Background())
 	c := &Client{
 		cfg:            cfg,

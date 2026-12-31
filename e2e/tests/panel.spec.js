@@ -539,6 +539,36 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(transport.locator("input.quic-datagram-padding-toggle")).toBeDisabled();
   await expect(transport.locator("input.quic-datagram-jitter")).toHaveValue("0");
   await expect(transport.locator("input.quic-datagram-jitter")).toBeDisabled();
+  // Opt into the hybrid post-quantum outer key exchange through the real
+  // dashboard. It is available only for the Go TLS stack; switching to a
+  // browser persona clears the draft instead of sending an unsupported pair.
+  await transport.getByRole("radio", { name: /gRPC/ }).click();
+  await transport.locator("select.transport-select").selectOption("golang");
+  const hybridPQ = transport.locator("input.tls-hybrid-pq-toggle");
+  await expect(hybridPQ).toBeEnabled();
+  await expect(hybridPQ).not.toBeChecked();
+  await expect(transport.locator(".tls-hybrid-pq-option")).toContainText("Hybrid post-quantum outer key exchange");
+  await expect(transport).toContainText("X25519MLKEM768 is the only key-exchange group and session tickets are disabled");
+  await expect(transport).toContainText("Certificates, client authentication and the inner LC-1 handshake remain classical");
+  await hybridPQ.check();
+  await expect(hybridPQ).toBeChecked();
+  await transport.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(transport.getByRole("status")).toContainText("Transport settings applied.");
+  await expect(transport.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  const persistedHybrid = page.locator("form.transport-form");
+  await expect(persistedHybrid.getByRole("radio", { name: /gRPC/ })).toHaveAttribute("aria-checked", "true");
+  await expect(persistedHybrid.locator("select.transport-select")).toHaveValue("golang");
+  await expect(persistedHybrid.locator("input.tls-hybrid-pq-toggle")).toBeChecked();
+  await expect(persistedHybrid.locator("input.tls-hybrid-pq-toggle")).toBeEnabled();
+  await expect(persistedHybrid.locator(".transport-dirty")).toHaveCount(0);
+  await persistedHybrid.locator("select.transport-select").selectOption("firefox");
+  await expect(persistedHybrid.locator("input.tls-hybrid-pq-toggle")).not.toBeChecked();
+  await expect(persistedHybrid.locator("input.tls-hybrid-pq-toggle")).toBeDisabled();
+  await expect(persistedHybrid.locator(".transport-dirty")).toBeVisible();
+  await persistedHybrid.locator("select.transport-select").selectOption("golang");
+  await expect(persistedHybrid.locator("input.tls-hybrid-pq-toggle")).toBeEnabled();
+  await expect(persistedHybrid.locator("input.tls-hybrid-pq-toggle")).not.toBeChecked();
   // Return to gRPC for the measured installed-client echo below.
   await transport.getByRole("radio", { name: /gRPC/ }).click();
   const pathInput = transport.locator("input.mono-value").nth(0);
@@ -556,6 +586,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persisted.getByRole("radio", { name: /gRPC/ })).toHaveAttribute("aria-checked", "true");
   await expect(persisted.locator("input.mono-value").nth(0)).toHaveValue("/e2e-acceptance");
   await expect(persisted.locator("select.transport-select")).toHaveValue("firefox");
+  await expect(persisted.locator("input.tls-hybrid-pq-toggle")).not.toBeChecked();
+  await expect(persisted.locator("input.tls-hybrid-pq-toggle")).toBeDisabled();
   await expect(persisted.locator('input[type="number"]').nth(0)).toHaveValue("3");
   await expect(persisted.locator('input[type="number"]').nth(1)).toHaveValue("500");
 

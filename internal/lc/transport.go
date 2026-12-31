@@ -85,9 +85,13 @@ const (
 // Empty fields mean the legacy HTTPS/HTTP2 carrier with the Go TLS stack, the
 // configured path, and no extra padding or chaff.
 type TransportConfig struct {
-	Mode            string `json:"mode,omitempty"`
-	Path            string `json:"path,omitempty"`
-	Fingerprint     string `json:"fingerprint,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// TLSHybridPQ requires the Go standard TLS stack and restricts new outer
+	// TLS 1.3 handshakes to the hybrid X25519MLKEM768 key exchange. It does
+	// not make authentication or the inner LC-1 handshake post-quantum.
+	TLSHybridPQ     bool   `json:"lc_tls_hybrid_pq,omitempty"`
 	TrafficProfile  string `json:"lc_traffic_profile,omitempty"`
 	JitterMS        int    `json:"lc_jitter_ms,omitempty"`
 	ChaffBurst      int    `json:"lc_chaff_burst,omitempty"`
@@ -138,6 +142,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		Mode:                           strings.ToLower(strings.TrimSpace(in.Mode)),
 		Path:                           strings.TrimSpace(in.Path),
 		Fingerprint:                    strings.ToLower(strings.TrimSpace(in.Fingerprint)),
+		TLSHybridPQ:                    in.TLSHybridPQ,
 		TrafficProfile:                 strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
 		PaddingBlocks:                  in.PaddingBlocks,
 		IdleCoverMS:                    in.IdleCoverMS,
@@ -175,6 +180,9 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 	}
 	if out.Mode == TransportQUIC && out.Fingerprint != FingerprintGo {
 		return TransportConfig{}, errors.New("lc: QUIC transport requires the golang TLS stack; browser uTLS fingerprints are only available to TCP carriers")
+	}
+	if out.TLSHybridPQ && out.Fingerprint != FingerprintGo {
+		return TransportConfig{}, errors.New("lc: lc_tls_hybrid_pq requires the golang TLS fingerprint; browser uTLS profiles do not enforce this key-exchange policy")
 	}
 	switch out.QUICPacketObfuscation {
 	case "", QUICPacketObfuscationNone:

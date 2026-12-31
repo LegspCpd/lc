@@ -284,6 +284,7 @@ func NewApp(opts Options) (*App, error) {
 		Certificates: []tls.Certificate{tlsCert},
 		NextProtos:   []string{"h2", "http/1.1"},
 	}
+	app.tlsConfig.GetConfigForClient = app.relayTLSConfigForClient(app.tlsConfig)
 	if opts.PanelTLSListen != "" {
 		if opts.PanelTLSReloadSeconds < 0 || opts.PanelTLSReloadSeconds > 86400 {
 			return nil, errors.New("panel: dashboard TLS reload interval must be between 1 and 86400 seconds (0 disables it)")

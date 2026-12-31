@@ -80,6 +80,38 @@ func (a *App) RelayHandler() http.Handler { return a.relay.Handler() }
 // TLSConfig returns a defensive copy of the relay TLS configuration.
 func (a *App) TLSConfig() *tls.Config { return a.tlsConfig.Clone() }
 
+// relayTLSConfigForClient applies the opt-in hybrid post-quantum key-exchange
+// policy to each new relay TLS handshake. base is a private configuration (or
+// the HTTP relay base), so its certificate, ALPN list and other settings are
+// preserved. Existing TLS and QUIC connections keep their negotiated keys.
+func (a *App) relayTLSConfigForClient(base *tls.Config) func(*tls.ClientHelloInfo) (*tls.Config, error) {
+	return func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		if a == nil || a.store == nil || base == nil || !a.store.snapshot().Transport.TLSHybridPQ {
+			return nil, nil
+		}
+		cfg := base.Clone()
+		cfg.GetConfigForClient = nil
+		if err := lc.RequireHybridPQOuterTLS(cfg); err != nil {
+			return nil, err
+		}
+		return cfg, nil
+	}
+}
+
+// relayQUICTLSConfig returns the QUIC-specific TLS base. Binding the policy
+// to this private base preserves the QUIC-only ALPN when the callback returns
+// a restricted configuration. lc.ListenQUIC clones it without removing the
+// callback, so the persisted policy also reaches a restarted listener.
+func (a *App) relayQUICTLSConfig() *tls.Config {
+	if a == nil || a.tlsConfig == nil {
+		return nil
+	}
+	base := a.tlsConfig.Clone()
+	base.NextProtos = []string{lc.QUICALPN}
+	base.GetConfigForClient = a.relayTLSConfigForClient(base)
+	return base
+}
+
 // PanelTLSConfig returns a defensive copy of the optional dashboard TLS
 // configuration. A nil result means the HTTPS listener is disabled. Serving
 // this configuration never changes the relay's ALPN or certificate choice.
@@ -103,7 +135,7 @@ func (a *App) ListenQUIC() (*lc.QUICServer, error) {
 	if a == nil || a.relay == nil || a.tlsConfig == nil {
 		return nil, errors.New("panel: relay QUIC listener is unavailable")
 	}
-	return a.relay.ListenQUIC(a.RelayListen(), a.tlsConfig)
+	return a.relay.ListenQUIC(a.RelayListen(), a.relayQUICTLSConfig())
 }
 
 func (a *App) routes() http.Handler {

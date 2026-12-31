@@ -17,6 +17,7 @@ export interface TransportConfig {
   mode: TransportMode;
   path: string;
   fingerprint: TransportFingerprint;
+  lc_tls_hybrid_pq?: boolean;
   padding_blocks: number;
   idle_cover_ms: number;
   lc_quic_packet_obfuscation?: QUICPacketObfuscation;
