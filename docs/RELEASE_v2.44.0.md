@@ -115,4 +115,40 @@ Dashboard 类型检查/Vite（14:55:29–14:55:39）、Linux amd64
 也成功完成暂存以及默认/rootless 两条真实 Chromium 验收；非标签运行按设计
 跳过了发布和公开下载作业，不能当作正式发布证据。
 
-【正式标签、验收、公开资产证据待发布后回填；在回填前本文件不是发布完成声明。】
+### 正式标签与公开产物
+
+附注标签 `v2.44.0` 指向文档提交
+`e9630ec7348f37032c045f7b66930b3143cc3395`，其代码内容即上述修复提交。
+正式标签触发的 [Test #52921178515](https://github.com/LegspCpd/lc/actions/runs/52921178515)
+于北京时间 15:09:22 开始、15:12:01 完成，三个作业全部成功：
+Dashboard 类型检查/Vite（15:09:25–15:09:47）、Linux amd64
+测试（15:10:30–15:11:11）、Race/格式化/shell/浏览器测试语法
+（15:10:30–15:12:00）。[Build #52921178563](https://github.com/LegspCpd/lc/actions/runs/52921178563)
+于 15:09:22 开始、15:10:39 完成，18 个作业全部成功；其 Dashboard
+与 Linux/Android 目标构建产物无失败项。
+
+[Acceptance and Release #52921351465](https://github.com/LegspCpd/lc/actions/runs/52921351465)
+于 15:10:41 开始、15:15:43 完成，六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 15:10:48–15:12:48 | 核对测试结果并暂存发布制品 |
+| Default install + real Chromium acceptance | 15:12:50–15:14:31 | 默认/root 安装与真实浏览器验收 |
+| Rootless user install + real Chromium acceptance | 15:12:50–15:14:34 | 普通用户安装与真实浏览器验收 |
+| Publish tagged release assets | 15:14:40–15:15:16 | 发布正式标签资产 |
+| Download published Linux release and smoke-test install | 15:15:18–15:15:43 | 下载公开 Linux 产物并实装、卸载 |
+| Download published Linux release and smoke-test rootless install | 15:15:18–15:15:25 | 无 sudo 下载、安装并卸载 |
+
+公开 Release [lc v2.44.0](https://github.com/LegspCpd/lc/releases/tag/v2.44.0)
+（ID `505035718`）于 15:15:13 发布，非草稿、非预发布。GitHub API 报告
+**36 个资产、272370735 字节**：17 个 Linux/Android 目标压缩包、对应的
+17 个独立 `.sha256`、总表 `SHA256SUMS` 与 `install.sh`。本次另行从公开
+Release 下载全部 36 个文件：17 个压缩包均通过 `sha256sum -c SHA256SUMS`；
+再将每个本地文件的 SHA-256 与 GitHub API 的 `digest` 逐一比较，
+36 项全部一致、零不匹配。作为定位值，公开
+`lc-linux-amd64.tar.gz` 的 SHA-256 是
+`e930dc2f174abf751080d3aee3defcec63848fbbe81709436e500687bad63a40`，
+`install.sh` 是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`。
+这些证据确认测试、安装、公开下载与校验链通过；不改变上文实验范围和
+手工配置档未被真实浏览器专门验收的边界。
