@@ -450,7 +450,22 @@ Chromium 验收扩展现有默认与 rootless 两档流程，核对新只读区�
 [v2.50.0 发布说明](RELEASE_v2.50.0.md)。
 `v2.50.1` 不改这些认证或面板路径，新增自更新解压归档的成员上限边界单测，
 并由打包脚本在每次候选和标签验收中限制新归档条目数；它修复的是旧安装能否
-读取新发布归档，不是放宽摘要校验、二进制大小或解包总量限制。
+读取新发布归档，不是放宽摘要校验、二进制大小或解包总量限制。修复提交
+`d4b8420747f250ecd7d3961938342fc0ea51d61c` 的候选
+[Test 53017126190](https://github.com/LegspCpd/lc/actions/runs/53017126190) 3/3、
+[Build 53017126229](https://github.com/LegspCpd/lc/actions/runs/53017126229) 18/18
+与非标签
+[Acceptance 53017315745](https://github.com/LegspCpd/lc/actions/runs/53017315745)
+三个适用作业成功；正式附注标签 `v2.50.1` 指向该提交，其
+[Test 53017961399](https://github.com/LegspCpd/lc/actions/runs/53017961399) 3/3、
+[Build 53017961397](https://github.com/LegspCpd/lc/actions/runs/53017961397) 18/18
+与
+[Acceptance and Release 53018150275](https://github.com/LegspCpd/lc/actions/runs/53018150275)
+6/6 全部成功，两档真实 Chromium 各 `4 passed`（默认 `43.9s`、rootless
+`45.4s`），公开下载默认安装的自更新步骤通过。公开 Release 的 36 个资产已
+全部下载复算，摘要零不匹配；17 个归档为 23–24 个成员，低于 `v2.50.0`
+旧读取端的 64 项上限。完整提交、时间与定位值见
+[v2.50.1 发布说明](RELEASE_v2.50.1.md)。
 
 ## 4. 实际验收记录（按时间倒序）
 
