@@ -279,6 +279,12 @@ LC_PANEL_TLS_CLIENT_CA=
 # Optional dashboard TLS reload interval in seconds (1..86400; 0/empty off).
 # Only an explicit dashboard cert/key pair and/or explicit client CA reload.
 LC_PANEL_TLS_RELOAD_SECONDS=
+
+# Optional experimental in-memory administrator sign-in failure throttle.
+# Failures 1..100 enables it (0/empty disables); seconds 1..86400 sets the
+# temporary lockout window and falls back to 300 when empty.
+LC_LOGIN_THROTTLE_FAILURES=
+LC_LOGIN_THROTTLE_SECONDS=
 EOF
   )
   chmod 0644 "$env_tmp"

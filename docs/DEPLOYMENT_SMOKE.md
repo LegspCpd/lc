@@ -138,6 +138,18 @@ Chromium 携带第一代客户端证书打开首次设置页；随后只逐个�
 两档安装下显式证书/CA 的最终收敛与控制面可用性，不证明跨文件事务一致、精确
 切换时延、自动签发/续期、CRL/OCSP、已有连接被强制断开或公网 PKI 运维。
 
+`v2.51.0` 起两档各再自动运行一个独立 Playwright 场景（`e2e/tests/login-throttle-panel.spec.js`）。
+它用刚安装的 `lcd` 显式传入 `-login-throttle-failures 3 -login-throttle-seconds 3`，
+在临时目录和空闲回环端口启动明文面板；真实 Chromium 完成首次设置并登出后，
+确认前两次错误口令仍显示原有失败提示，第三次起显示节流提示；再用正确口令
+确认锁定期间仍被拒且浏览器没有会话 Cookie，并通过同源请求核对 `429`、
+整数秒 `Retry-After`、通用错误体且无 `Set-Cookie`。等待固定锁定窗口到期后，
+正确口令可登录，且 `/api/auth-audit` 最新记录为成功、此前恰有两条 `401`
+与三条 `429` 失败（均为 `Primary administrator`、无角色/内部 operator、不含
+任何口令）。它只覆盖两档安装下默认关闭开关被显式打开时的主管理员路径，
+不替代 Go 单测对命名/未知/非法名隔离、容量淘汰、选项校验与落盘失败不重置
+的覆盖；不证明抗分布式猜测、抗重启、持久锁定或对已知账户名的拒绝服务防护。
+
 只有 staging、`browser-e2e` 与 `rootless-e2e` 均成功，且标签匹配 `v*` 的
 `publish` 才运行：校验归档后创建/更新 GitHub Release，上传上述 35 个受校验文件
 和安装器源码附件。含连字符后缀的标签按 prerelease 发布；正式标签更新 `latest`。

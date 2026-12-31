@@ -180,6 +180,19 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		a.handleOperatorLogin(w, r, req)
 		return
 	}
+	if retryAfter, locked := a.loginThrottle.retryAfter(loginThrottleBuiltinKey); locked {
+		// A locked-out account is refused before any password hashing or fixed
+		// failure delay. The audit row is best effort and never changes the 429.
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    authAuditPrimaryName,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusTooManyRequests,
+		})
+		writeLoginThrottleError(w, retryAfter)
+		return
+	}
 	var valid bool
 	if len(req.Password) <= 512 {
 		switch scheme {
@@ -191,6 +204,18 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !valid {
 		time.Sleep(180 * time.Millisecond)
+		if retryAfter, locked := a.loginThrottle.recordFailure(loginThrottleBuiltinKey); locked {
+			// The attempt that reaches the threshold also answers as throttled.
+			_ = a.recordAuthAudit(AuthAuditEvent{
+				Outcome: authAuditOutcomeFailure,
+				Name:    authAuditPrimaryName,
+				Method:  http.MethodPost,
+				Path:    authAuditLoginPath,
+				Status:  http.StatusTooManyRequests,
+			})
+			writeLoginThrottleError(w, retryAfter)
+			return
+		}
 		// Failed attempts live in their own bounded ring. A persistence error
 		// must not turn a rejected credential into an authenticated session.
 		_ = a.recordAuthAudit(AuthAuditEvent{
@@ -237,6 +262,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "sign-in audit record could not be saved")
 		return
 	}
+	a.loginThrottle.reset(loginThrottleBuiltinKey)
 	a.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, loginResponse{Authenticated: true, Role: operatorRoleAdmin, Name: "Primary administrator"})
 }
@@ -244,8 +270,23 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req passwordRequest) {
 	name, validName := operatorLoginName(req.Username)
 	attemptName := authAuditAttemptName(req.Username)
+	throttleKey := loginThrottleInvalidKey
 	if validName {
 		attemptName = name
+		throttleKey = loginThrottleOperatorKey(name)
+	}
+	if retryAfter, locked := a.loginThrottle.retryAfter(throttleKey); locked {
+		// Names that fail validation share the invalid bucket, so locking one
+		// malformed spelling never blocks a real operator account.
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    attemptName,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusTooManyRequests,
+		})
+		writeLoginThrottleError(w, retryAfter)
+		return
 	}
 	var rec OperatorRecord
 	var found bool
@@ -268,6 +309,18 @@ func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req pa
 	valid = valid && found && rec.Enabled
 	if !valid {
 		time.Sleep(180 * time.Millisecond)
+		if retryAfter, locked := a.loginThrottle.recordFailure(throttleKey); locked {
+			// The attempt that reaches the threshold also answers as throttled.
+			_ = a.recordAuthAudit(AuthAuditEvent{
+				Outcome: authAuditOutcomeFailure,
+				Name:    attemptName,
+				Method:  http.MethodPost,
+				Path:    authAuditLoginPath,
+				Status:  http.StatusTooManyRequests,
+			})
+			writeLoginThrottleError(w, retryAfter)
+			return
+		}
 		_ = a.recordAuthAudit(AuthAuditEvent{
 			Outcome: authAuditOutcomeFailure,
 			Name:    attemptName,
@@ -303,6 +356,7 @@ func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req pa
 		writeError(w, http.StatusInternalServerError, "sign-in audit record could not be saved")
 		return
 	}
+	a.loginThrottle.reset(throttleKey)
 	a.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, loginResponse{Authenticated: true, Role: rec.Role, Name: rec.Name})
 }

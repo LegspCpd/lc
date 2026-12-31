@@ -18,6 +18,7 @@ type App struct {
 	relay          *lc.Server
 	sessions       *sessionManager
 	traffic        *trafficTracker
+	loginThrottle  *loginThrottle
 	opts           Options
 	startedAt      time.Time
 	certPath       string
@@ -43,13 +44,14 @@ type eventNotifier interface {
 
 func newApp(store *Store, relay *lc.Server, opts Options) *App {
 	a := &App{
-		store:     store,
-		relay:     relay,
-		sessions:  newSessionManager(),
-		traffic:   newTrafficTracker(),
-		notify:    notify.New(),
-		opts:      opts,
-		startedAt: time.Now().UTC(),
+		store:         store,
+		relay:         relay,
+		sessions:      newSessionManager(),
+		traffic:       newTrafficTracker(),
+		loginThrottle: newLoginThrottle(opts.LoginThrottleFailures, time.Duration(opts.LoginThrottleSeconds)*time.Second),
+		notify:        notify.New(),
+		opts:          opts,
+		startedAt:     time.Now().UTC(),
 	}
 	a.traffic.setUsagePersister(a.store.syncTrafficUsage)
 	settings := store.snapshot().Notifications

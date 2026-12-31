@@ -161,7 +161,15 @@ TLS 入口基础，没有证书自动签发/续期或跳转。`v2.21.0` 的
 的 `lcd` 才按秒轮询显式独立面板证书/私钥和/或显式客户端 CA，默认关闭。
 复用中继证书不是显式管理证书，不会被轮询更新；轮询失败保留旧快照，不保证
 跨文件代际一致，不影响已建立的连接。它不构成自动证书运维或实时撤销，见
-[PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。部署档位会出现在健康/概览与 Web 运行条，见
+[PANEL_HTTPS.md](PANEL_HTTPS.md) 与 [PANEL_MTLS.md](PANEL_MTLS.md)。
+`v2.51.0` 的 `LC_LOGIN_THROTTLE_FAILURES=` 与 `LC_LOGIN_THROTTLE_SECONDS=` 同样
+只在新安装的环境文件中预置空值（对应 `-login-throttle-failures` /
+`-login-throttle-seconds`）；空值分别回退到 `0`（关闭）与 `300`。手工把
+failures 设为 `1..100` 后才开启按账户名的连续失败节流，此时 seconds 须为
+`1..86400`，否则 `lcd` 拒绝启动。节流表只在进程内存、最多 1024 键、重启
+清空，不持久化、不按 IP 计数；它是默认关闭的实验性减速带，不替代 HTTPS、
+可信隧道或防火墙，详见 [DASHBOARD.md](DASHBOARD.md#管理员登录失败节流v2510实验性)。
+部署档位会出现在健康/概览与 Web 运行条，见
 [DASHBOARD.md](DASHBOARD.md)。
 
 rootless 的安装器只引导首装需要的公网地址与两个端口、校验/安装二进制并启动；

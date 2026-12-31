@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { Locale } from "./types";
 import type { MessageKey } from "./i18n";
+import { ApiError } from "./api";
 import { IconArrow, IconCheck, IconEye, IconEyeOff, IconLock, IconShield, IconUsers, LogoMark } from "./icons";
 
 type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -43,8 +44,11 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
     try {
       if (isSetup) await onSetup(password); else await onLogin(username.trim(), password);
     } catch (err) {
-      setError(t(isSetup ? "setupFailed" : "loginFailed"));
-      void err;
+      if (!isSetup && err instanceof ApiError && err.status === 429) {
+        setError(t("loginThrottled"));
+      } else {
+        setError(t(isSetup ? "setupFailed" : "loginFailed"));
+      }
     } finally {
       setBusy(false);
     }

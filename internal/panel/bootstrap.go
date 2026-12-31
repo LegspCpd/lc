@@ -46,6 +46,12 @@ type Options struct {
 	// Zero disables reloading. It never reloads the relay certificate, enables
 	// HTTPS, or reloads credentials that were not explicitly configured.
 	PanelTLSReloadSeconds int
+	// LoginThrottleFailures enables an optional in-memory per-account lockout
+	// after this many consecutive failed dashboard sign-ins. Zero disables it
+	// and keeps the long-standing unlimited-401 behavior. When nonzero,
+	// LoginThrottleSeconds (1..86400) sets the fixed lockout window.
+	LoginThrottleFailures int
+	LoginThrottleSeconds  int
 	Version               string
 	Commit                string
 	BuildDate             string
@@ -212,6 +218,15 @@ func ensureRelayConfig(dataDir, host, listen, streamPath, certPath, keyPath stri
 // NewApp bootstraps identities, relay configuration, admin state and routes.
 // It does not listen on any socket, which keeps it directly testable.
 func NewApp(opts Options) (*App, error) {
+	if opts.LoginThrottleFailures < 0 || opts.LoginThrottleFailures > maxLoginThrottleFailures {
+		return nil, errors.New("panel: login throttle failure threshold must be 0 (disabled) or between 1 and 100")
+	}
+	if opts.LoginThrottleSeconds < 0 || opts.LoginThrottleSeconds > maxLoginThrottleSeconds {
+		return nil, errors.New("panel: login throttle lockout seconds must be between 0 (disabled) and 86400")
+	}
+	if opts.LoginThrottleFailures > 0 && opts.LoginThrottleSeconds == 0 {
+		return nil, errors.New("panel: login throttle failure threshold requires a lockout of 1..86400 seconds")
+	}
 	switch opts.Profile {
 	case "":
 		opts.Profile = "root"
