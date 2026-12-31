@@ -261,13 +261,13 @@ func (c *Client) handleDirectCONNECT(ctx context.Context, conn net.Conn, target 
 		_ = conn.Close()
 		_ = remote.Close()
 	}
+	if ctx.Err() != nil || c.lifeCtx.Err() != nil {
+		return
+	}
 	stopRequest := context.AfterFunc(ctx, closeBoth)
 	defer stopRequest()
 	stopLife = context.AfterFunc(c.lifeCtx, closeBoth)
 	defer stopLife()
-	if !stopRequest() || !stopLife() {
-		return
-	}
 	if err := writeSOCKS5Success(conn, []byte{1, 0, 0, 0, 0, 0, 0}); err != nil {
 		return
 	}

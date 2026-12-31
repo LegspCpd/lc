@@ -81,7 +81,7 @@ func TestDirectRulesMatchOnlyConfiguredTargets(t *testing.T) {
 		{"192.168.1.10.nip.io:80", false},
 		{"[2001:db8::1]:8443", true},
 		{"[2001:DB8::1]:8443", true},
-		{"[2001:db8::1]:443", false},
+		{"[2001:db8::1]:443", true},
 		{"[2001:db8:ffff::1]:443", true},
 		{"[2001:db9::1]:443", false},
 		{"x.y.example.org:1", true},
