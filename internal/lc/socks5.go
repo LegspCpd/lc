@@ -138,7 +138,11 @@ func (c *Client) handleSOCKS5Request(ctx context.Context, conn net.Conn) {
 	_ = conn.SetDeadline(time.Time{})
 	switch request[1] {
 	case socksConnect:
-		c.handleCONNECT(ctx, conn, target)
+		if c.shouldDialDirect(target) {
+			c.handleDirectCONNECT(ctx, conn, target)
+		} else {
+			c.handleCONNECT(ctx, conn, target)
+		}
 	case socksUDP:
 		c.handleUDPAssociate(ctx, conn)
 	default:

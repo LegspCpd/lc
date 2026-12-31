@@ -73,6 +73,14 @@ curl -U local-user:replace-with-a-local-password --socks5-hostname 127.0.0.1:208
 失败不会进入节点选择；认证成功后仍受本文其余冷却、会话和应用生命周期边界
 约束。详细协议范围与限制见 [LOCAL_SOCKS5_AUTH.md](LOCAL_SOCKS5_AUTH.md)。
 
+子 `client.json` 的可选实验性 `lc_direct_targets` 按子客户端规则生效，但
+fleet 在读取 SOCKS 目标之前已经认证、选择并探测出可用节点，通常会获取或
+复用该子客户端的 LC 会话。命中规则只免去随后为该 TCP 目标打开中继流，
+不会让 fleet 在无可用节点时离线直连，也不改变轮转、冷却或恢复探测；选择
+阶段仍可能有在线会话、认证或空闲掩护。直接连接会暴露本机出口，且不经过
+中继计量或配额。独立客户端与 fleet 的完整差异、语法和风险见
+[DIRECT_RULES.md](DIRECT_RULES.md)。
+
 ## 选择与恢复语义
 
 - `strategy` 省略时是 `priority`：总是从第一个启用的节点开始；它失败时在同一次

@@ -29,6 +29,7 @@ type Client struct {
 	serverPub      ed25519.PublicKey
 	clientPriv     ed25519.PrivateKey
 	socksAuth      *socks5Auth
+	directRules    []directTargetRule
 	transport      *http.Transport
 	http2Transport *http2.Transport
 	mu             sync.Mutex
@@ -46,6 +47,10 @@ type Client struct {
 // selected outer carrier. No network I/O occurs until the first proxy use.
 func NewClient(cfg ClientConfig) (*Client, error) {
 	socksAuth, err := newSOCKS5Auth(cfg.SocksUsername, cfg.SocksPassword)
+	if err != nil {
+		return nil, err
+	}
+	directRules, err := compileDirectTargetRules(cfg.DirectTargets)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +115,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		serverPub:    serverPub,
 		clientPriv:   clientPriv,
 		socksAuth:    socksAuth,
+		directRules:  directRules,
 		dialSlot:     make(chan struct{}, 1),
 		lifeCtx:      lifeCtx,
 		cancelLife:   cancelLife,

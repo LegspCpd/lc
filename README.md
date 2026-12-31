@@ -126,6 +126,15 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.40.0` 为独立客户端增加默认关闭的实验性本地 TCP 直连允许表
+`lc_direct_targets`。显式匹配的 SOCKS5 CONNECT 由本机直连，不经 LC 中继，
+因此不消耗中继配额或计入流量统计，也失去中继对这条连接的加密、隐藏来源
+地址、访问控制与可用性保护；直连会向目标及本地 DNS 暴露本机出口，失败不
+回退中继。规则只认已经提交的域名、字面 IP/CIDR 与端口，不做 DNS 解析匹配、
+不处理 UDP，不是 TUN 或全局分流。`lc fleet` 仍在读取目标前选择并探测节点；
+默认配置、服务端、线协议、链接与面板不变。语法、安全边界与兼容性见
+[docs/DIRECT_RULES.md](docs/DIRECT_RULES.md)。
+
 `v2.39.0` 为 lc 私有订阅包增加实验性的显式前台刷新命令
 `lc subscription follow -url HTTPS_URL -dir MANAGED_DIR [-listen ...] [-ca FILE]
 [-bearer-file FILE] [-timeout 30s] [-interval 5m]`。它只在**自己首次创建的
@@ -996,6 +1005,7 @@ UDP 的客户端使用，`curl` 只用于验证 TCP。需要代理域名解析�
 | `listen` | 本地 SOCKS5 监听地址，模板默认 `127.0.0.1:1080` |
 | `lc_name` | 可选节点显示名；导入时可覆盖，不参与认证 |
 | `lc_socks_username` / `lc_socks_password` | 可选本地 SOCKS5 凭据，省略保持无认证；必须成对、非空且各不超过 255 个 UTF-8 字节 |
+| `lc_direct_targets` | 可选实验性本机 TCP 直连允许表，省略/空数组保持全部经中继；规则上限、严格语法、绕过中继的后果与不支持的情况见 [docs/DIRECT_RULES.md](docs/DIRECT_RULES.md) |
 | `server_url` | 完整外网 URL，模板为 `https://<host>/lc/v1/stream` |
 | `server_name` | TLS 校验与证书 SNI 使用的服务器名 |
 | `server_public_key` | base64 Ed25519 公钥，固定服务器内层身份 |
