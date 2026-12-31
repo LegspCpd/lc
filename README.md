@@ -126,6 +126,19 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.39.0` 为 lc 私有订阅包增加实验性的显式前台刷新命令
+`lc subscription follow -url HTTPS_URL -dir MANAGED_DIR [-listen ...] [-ca FILE]
+[-bearer-file FILE] [-timeout 30s] [-interval 5m]`。它只在**自己首次创建的
+受管目录**上工作；手工导入目录、无标记或标记损坏的目录一律拒绝。首次立即
+拉取，此后在上一次拉取和落盘都结束后等待 `-interval`（默认 `5m`，CLI 允许
+`30s..24h`）；失败向 stderr 报告后继续重试，不缓存、不协商版本、不做条件
+请求或指数退避。只有完整包通过原 HTTPS 与链接校验才进入更新；原始字节
+SHA-256 和 listen 都未变时不写盘，变更时在兄弟暂存目录物化整份新 fleet，
+再以两次目录重命名替换，失败保留最后成功版本。它不热加载运行中的 `lc fleet`，
+不把旧节点停用/撤销，也不是后台服务、系统守护进程或第三方订阅协议；两次
+重命名间目标短暂缺席、掉电恢复、残留私钥和覆盖语义见
+[docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md#实验性受管定时刷新v2390)。
+
 `v2.38.0` 为 `lc probe` 增加默认关闭、仅显式启用的排序候选导出：
 `-rank -save-ranked NEW_FILE`（不能再指定 `-node`）先按原规则探测全部启用
 节点并写出报告；只有全部成功才把排序后的启用节点排在新候选前面，原样保留
@@ -192,8 +205,9 @@ HTTPS 拉取：`lc subscription fetch -url HTTPS_URL -dir NEW_DIR [-listen ...]
 [-ca FILE] [-bearer-file FILE] [-timeout 30s]`。响应先在内存中限长、校验为
 完整包，再交给原导入器原子写入全新目录；输出不打印包内容。可选用一个私有
 CA 替代系统根，并从文件读取固定 Bearer；不跟随重定向、不读取代理环境、
-不支持压缩响应，也没有自动刷新、版本协商、证书固定/CRL/OCSP、令牌生命周期
-或对已导入目录的更新。`-url` 和命令行进程信息仍可能暴露秘密；它只是手工
+不支持压缩响应；`v2.22.0` 的 `fetch` 自身没有自动刷新、版本协商、证书固定/
+CRL/OCSP、令牌生命周期或对已导入目录的更新（`v2.39.0` 另有实验性显式
+`follow` 前台命令，不是常驻服务）。`-url` 和命令行进程信息仍可能暴露秘密；它只是手工
 拉取 lc 自己的私钥包，不是通用第三方订阅或匿名传输。边界与实测见
 [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md#一次性-https-拉取v2220) 和
 [v2.22.0 发布说明](docs/RELEASE_v2.22.0.md)。
@@ -392,8 +406,9 @@ PACK -dir NEW_DIR [-listen 127.0.0.1:1080]` 将其物化到新目录，生成可
 `lc fleet` 的配置。导出只写新建的 `0600` 私有文件，拒绝覆盖；导入先在私有
 暂存目录验证并整套提交，普通失败不留下目标或已写节点。包内有客户端私钥和
 可选私有 CA；plain 与 base64 都不是加密或访问控制。它是离线密钥包，不是
-在线订阅 URL、自动刷新或第三方客户端表单，也不兼容 Clash、sing-box 等
-订阅格式。格式、权限、恢复边界和验证范围见
+在线订阅服务、后台自动刷新或第三方客户端表单，也不兼容 Clash、sing-box 等
+订阅格式（`v2.39.0` 另有显式 `lc subscription follow` 前台自行拉取同一私有
+格式，仍不是在线订阅服务）。格式、权限、恢复边界和验证范围见
 [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md)；正式标签验证与公开资产证据见
 [v2.17.0 发布说明](docs/RELEASE_v2.17.0.md)。
 

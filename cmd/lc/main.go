@@ -32,6 +32,12 @@ var (
 	buildDate = "unknown"
 )
 
+const (
+	defaultSubscriptionFollowInterval = 5 * time.Minute
+	minSubscriptionFollowInterval     = 30 * time.Second
+	maxSubscriptionFollowInterval     = 24 * time.Hour
+)
+
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime | log.LUTC | log.Lmsgprefix)
 	log.SetPrefix("lc: ")
@@ -94,6 +100,9 @@ Usage:
   lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080]
   lc subscription fetch  -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080]
                           [-ca FILE] [-bearer-file FILE] [-timeout 30s]
+  lc subscription follow -url HTTPS_URL -dir MANAGED_DIR [-listen 127.0.0.1:1080]
+                          [-ca FILE] [-bearer-file FILE] [-timeout 30s]
+                          [-interval 5m]
   lc link    -config client.json [-name NAME]       (prints a secret lc:// link)
   lc import-link -link lc://... -dir DIR [-name NAME] (writes client.json + client.key)
   lc update  [-check] [-version vX.Y.Z] [-bin-dir DIR] [-force]
@@ -124,8 +133,14 @@ with Clash or sing-box. fetch is an explicit one-shot HTTPS GET into a new
 directory, not a scheduled updater: it rejects redirects and ambient proxies,
 optionally trusts only -ca and sends -bearer-file as a Bearer token. The URL
 may itself contain secrets; keep command lines and shell history private.
-No response body, token, or URL is printed. Certificate revocation checking
-and pinning are not performed.
+No response body, token, or URL is printed. follow is an experimental
+foreground refresher for a directory it manages itself: it fetches immediately,
+then after each completed fetch/update waits -interval (30s..24h, default 5m).
+It retries failures, keeps the last good directory, and replaces a managed
+directory only after staging a complete validated pack; it does not reload a
+running fleet. A brief target-absent window and crash recovery are documented
+in docs/SUBSCRIPTIONS.md. Certificate revocation checking and pinning are not
+performed.
 
 update checks the latest stable GitHub release, verifies the SHA-256 of the
 archive for this Linux/Android architecture, validates both new binaries, and
@@ -181,7 +196,7 @@ func runImportLink(args []string) error {
 
 func runSubscription(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lc subscription export -config fleet.json -out FILE [-format base64|plain] | lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080] | lc subscription fetch -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080] [-ca FILE] [-bearer-file FILE] [-timeout 30s]")
+		return errors.New("usage: lc subscription export -config fleet.json -out FILE [-format base64|plain] | lc subscription import -file FILE -dir NEW_DIR [-listen 127.0.0.1:1080] | lc subscription fetch -url HTTPS_URL -dir NEW_DIR [-listen 127.0.0.1:1080] [-ca FILE] [-bearer-file FILE] [-timeout 30s] | lc subscription follow -url HTTPS_URL -dir MANAGED_DIR [-listen 127.0.0.1:1080] [-ca FILE] [-bearer-file FILE] [-timeout 30s] [-interval 5m]")
 	}
 	switch args[0] {
 	case "export":
@@ -190,8 +205,10 @@ func runSubscription(args []string) error {
 		return runSubscriptionImport(args[1:])
 	case "fetch":
 		return runSubscriptionFetch(args[1:])
+	case "follow":
+		return runSubscriptionFollow(args[1:])
 	default:
-		return fmt.Errorf("lc subscription: unknown action %q; use export, import or fetch", args[0])
+		return fmt.Errorf("lc subscription: unknown action %q; use export, import, fetch or follow", args[0])
 	}
 }
 
@@ -266,6 +283,60 @@ func runSubscriptionFetch(args []string) error {
 	}
 	fmt.Printf("fetched and imported %d nodes; fleet configuration: %s\n", len(cfg.Nodes), filepath.Join(*dir, "fleet.json"))
 	return nil
+}
+
+func validateSubscriptionFollowFlags(interval, timeout time.Duration) error {
+	if interval < minSubscriptionFollowInterval || interval > maxSubscriptionFollowInterval {
+		return errors.New("lc subscription follow: interval must be between 30s and 24h")
+	}
+	if timeout < time.Second || timeout > 5*time.Minute {
+		return errors.New("lc subscription follow: timeout must be between 1s and 5m")
+	}
+	return nil
+}
+
+func runSubscriptionFollow(args []string) error {
+	fs := flag.NewFlagSet("subscription follow", flag.ContinueOnError)
+	rawURL := fs.String("url", "", "HTTPS URL of a plain or base64 lc pack (may contain secrets)")
+	dir := fs.String("dir", "", "new or follower-managed directory for fleet.json and imported nodes")
+	listen := fs.String("listen", "127.0.0.1:1080", "local SOCKS5 listen address written when the directory is created or replaced")
+	caFile := fs.String("ca", "", "optional PEM CA bundle replacing the system trust roots for each request")
+	bearerFile := fs.String("bearer-file", "", "optional file containing an ASCII Bearer token (read per attempt, never printed)")
+	timeout := fs.Duration("timeout", 30*time.Second, "total request timeout per attempt (1s..5m)")
+	interval := fs.Duration("interval", defaultSubscriptionFollowInterval, "wait after each completed attempt before the next (30s..24h)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *rawURL == "" || *dir == "" || fs.NArg() != 0 {
+		return errors.New("usage: lc subscription follow -url HTTPS_URL -dir MANAGED_DIR [-listen 127.0.0.1:1080] [-ca FILE] [-bearer-file FILE] [-timeout 30s] [-interval 5m]")
+	}
+	if err := validateSubscriptionFollowFlags(*interval, *timeout); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	cleanDir := filepath.Clean(*dir)
+	fmt.Printf("following HTTPS subscription into managed directory %s every %s after each completed attempt (Ctrl-C to stop)\n", cleanDir, *interval)
+	return lc.FollowSubscription(ctx, lc.SubscriptionFollowOptions{
+		Dir:      *dir,
+		Listen:   *listen,
+		Interval: *interval,
+		Fetch: func(ctx context.Context) ([]byte, error) {
+			return lc.FetchSubscription(ctx, *rawURL, *caFile, *bearerFile, *timeout)
+		},
+		OnResult: func(result lc.SubscriptionRefreshResult) {
+			state := "unchanged"
+			if result.Created {
+				state = "created"
+			} else if result.Changed {
+				state = "updated"
+			}
+			fmt.Printf("subscription %s: %d nodes; managed fleet configuration: %s\n", state, result.Nodes, filepath.Join(cleanDir, "fleet.json"))
+		},
+		OnError: func(err error) {
+			fmt.Fprintf(os.Stderr, "lc subscription follow: attempt error: %v\n", err)
+		},
+	})
 }
 
 func runUpdate(args []string) error {

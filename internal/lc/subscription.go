@@ -130,6 +130,10 @@ func ParseSubscription(data []byte) ([]ImportedClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSubscriptionLinks(links)
+}
+
+func parseSubscriptionLinks(links []string) ([]ImportedClient, error) {
 	clients := make([]ImportedClient, 0, len(links))
 	for i, link := range links {
 		imported, err := ParseShareLink(link)
@@ -260,6 +264,21 @@ func ImportFleetSubscription(data []byte, dir, listen string) (FleetConfig, erro
 			_ = os.RemoveAll(staging)
 		}
 	}()
+	normalized, err := writeImportedFleetSubscription(staging, links, listen)
+	if err != nil {
+		return empty, err
+	}
+	if err = os.Rename(staging, target); err != nil {
+		return empty, fmt.Errorf("lc subscription: commit imported directory: %w", err)
+	}
+	committed = true
+	return normalized, nil
+}
+
+// writeImportedFleetSubscription fills an existing, empty private staging
+// directory. The caller owns committing or deleting that directory.
+func writeImportedFleetSubscription(staging string, links []string, listen string) (FleetConfig, error) {
+	var empty FleetConfig
 	cfg := FleetConfig{Listen: listen, Strategy: fleetStrategyPriority, Nodes: make([]FleetNodeConfig, 0, len(links))}
 	for i, link := range links {
 		leaf := fmt.Sprintf("node-%02d", i+1)
@@ -284,9 +303,5 @@ func ImportFleetSubscription(data []byte, dir, listen string) (FleetConfig, erro
 	if err = writeExclusive(filepath.Join(staging, "fleet.json"), append(fleetJSON, '\n'), 0o600); err != nil {
 		return empty, fmt.Errorf("lc subscription: create fleet.json: %w", err)
 	}
-	if err = os.Rename(staging, target); err != nil {
-		return empty, fmt.Errorf("lc subscription: commit imported directory: %w", err)
-	}
-	committed = true
 	return normalized, nil
 }
