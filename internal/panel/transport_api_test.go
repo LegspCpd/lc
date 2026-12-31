@@ -415,3 +415,191 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 		t.Fatalf("minimum parity update = %+v, want %+v", got.Transport, parityMinimum)
 	}
 }
+
+func TestBrowserShapingProfilePersistsAndExportsBundles(t *testing.T) {
+	dir := t.TempDir()
+	api := newTestAPI(t, dir)
+	if status, _, body := api.request(http.MethodPost, "/api/setup", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusCreated {
+		t.Fatalf("setup: %d %s", status, body)
+	}
+	status, _, body := api.request(http.MethodPost, "/api/clients", map[string]any{"name": "Shaped desktop"})
+	if status != http.StatusCreated {
+		t.Fatalf("create client: %d %s", status, body)
+	}
+	created := decodeBody[createdResponse](t, body)
+
+	readBundle := func(a *testAPI) lc.ClientConfig {
+		t.Helper()
+		status, _, bundle := a.request(http.MethodGet, "/api/clients/"+created.Client.ID+"/bundle", nil)
+		if status != http.StatusOK {
+			t.Fatalf("bundle: %d", status)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bundled *lc.ClientConfig
+		for _, f := range zr.File {
+			if f.Name != "client.json" {
+				continue
+			}
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded lc.ClientConfig
+			decodeErr := json.NewDecoder(rc).Decode(&decoded)
+			_ = rc.Close()
+			if decodeErr != nil {
+				t.Fatalf("decode bundled client.json: %v", decodeErr)
+			}
+			bundled = &decoded
+		}
+		if bundled == nil {
+			t.Fatal("bundle did not contain client.json")
+		}
+		return *bundled
+	}
+	assertOverview := func(a *testAPI, want lc.TransportConfig) {
+		t.Helper()
+		status, _, body := a.request(http.MethodGet, "/api/overview", nil)
+		if status != http.StatusOK {
+			t.Fatalf("overview: %d %s", status, body)
+		}
+		if got := decodeBody[overviewResponse](t, body).Transport; got != want {
+			t.Fatalf("overview transport = %+v, want %+v", got, want)
+		}
+	}
+
+	// An explicit browser profile with zero values receives every default in
+	// the same way the dashboard's profile switch previews them.
+	browserRequest := lc.TransportConfig{Mode: lc.TransportGRPC, Path: "/v2/shaped-browser-session", Fingerprint: lc.FingerprintFirefox, TrafficProfile: lc.TrafficBrowser}
+	wantBrowser := browserRequest
+	wantBrowser.PaddingBlocks = 12
+	wantBrowser.IdleCoverMS = 1800
+	wantBrowser.JitterMS = 4
+	wantBrowser.ChaffBurst = 3
+	wantBrowser.OpeningPadCount = 3
+	status, _, body = api.request(http.MethodPut, "/api/transport", map[string]any{"transport": browserRequest})
+	if status != http.StatusOK {
+		t.Fatalf("select browser profile: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != wantBrowser {
+		t.Fatalf("browser profile update = %+v, want %+v", got.Transport, wantBrowser)
+	}
+	assertOverview(api, wantBrowser)
+	if bundled := readBundle(api); bundled.Transport != wantBrowser {
+		t.Fatalf("browser bundle transport = %+v, want %+v", bundled.Transport, wantBrowser)
+	}
+
+	custom := wantBrowser
+	custom.PaddingBlocks = 7
+	custom.IdleCoverMS = 2500
+	custom.JitterMS = 19
+	custom.ChaffBurst = 6
+	custom.OpeningPadCount = 4
+	status, _, body = api.request(http.MethodPut, "/api/transport", map[string]any{"transport": custom})
+	if status != http.StatusOK {
+		t.Fatalf("select custom browser shaping: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != custom {
+		t.Fatalf("custom browser shaping update = %+v, want %+v", got.Transport, custom)
+	}
+
+	for _, invalid := range []struct {
+		name string
+		edit func(*lc.TransportConfig)
+	}{
+		{"browser padding above maximum", func(c *lc.TransportConfig) { c.PaddingBlocks = lc.MaxPaddingBlocks + 1 }},
+		{"browser idle cover below minimum", func(c *lc.TransportConfig) { c.IdleCoverMS = lc.MinIdleCoverMS - 1 }},
+		{"browser idle cover above maximum", func(c *lc.TransportConfig) { c.IdleCoverMS = lc.MaxIdleCoverMS + 1 }},
+		{"browser jitter above maximum", func(c *lc.TransportConfig) { c.JitterMS = lc.MaxJitterMS + 1 }},
+		{"browser chaff burst above maximum", func(c *lc.TransportConfig) { c.ChaffBurst = lc.MaxChaffBurst + 1 }},
+		{"browser opening padding above maximum", func(c *lc.TransportConfig) { c.OpeningPadCount = lc.MaxOpeningPad + 1 }},
+		{"unknown shaping profile", func(c *lc.TransportConfig) { c.TrafficProfile = "randomized" }},
+		{"legacy jitter is browser-only", func(c *lc.TransportConfig) {
+			c.TrafficProfile = lc.TrafficLegacy
+			c.JitterMS = 1
+			c.ChaffBurst = 0
+			c.OpeningPadCount = 0
+		}},
+		{"legacy chaff is browser-only", func(c *lc.TransportConfig) {
+			c.TrafficProfile = lc.TrafficLegacy
+			c.JitterMS = 0
+			c.ChaffBurst = 1
+			c.OpeningPadCount = 0
+		}},
+		{"legacy opening padding is browser-only", func(c *lc.TransportConfig) {
+			c.TrafficProfile = lc.TrafficLegacy
+			c.JitterMS = 0
+			c.ChaffBurst = 0
+			c.OpeningPadCount = 1
+		}},
+	} {
+		candidate := custom
+		invalid.edit(&candidate)
+		if status, _, _ := api.request(http.MethodPut, "/api/transport", map[string]any{"transport": candidate}); status != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", invalid.name, status)
+		}
+	}
+	assertOverview(api, custom)
+
+	// Both the dashboard's explicit legacy spelling and the persisted empty
+	// spelling normalize to the same canonical legacy configuration.
+	legacyRequest := lc.TransportConfig{Mode: lc.TransportHTTPS, Path: "/v2/shaped-legacy-session", Fingerprint: lc.FingerprintChrome,
+		TrafficProfile: lc.TrafficLegacy, PaddingBlocks: 3, IdleCoverMS: 400}
+	wantLegacy := legacyRequest
+	wantLegacy.TrafficProfile = ""
+	status, _, body = api.request(http.MethodPut, "/api/transport", map[string]any{"transport": legacyRequest})
+	if status != http.StatusOK {
+		t.Fatalf("select explicit legacy profile: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != wantLegacy {
+		t.Fatalf("legacy profile update = %+v, want %+v", got.Transport, wantLegacy)
+	}
+	assertOverview(api, wantLegacy)
+	if bundled := readBundle(api); bundled.Transport != wantLegacy {
+		t.Fatalf("legacy bundle transport = %+v, want %+v", bundled.Transport, wantLegacy)
+	}
+
+	// Browser shaping survives a restart through panel.json, server.json and
+	// the next bundle export, without requiring a fresh setup or client.
+	restarted := newTestAPI(t, dir)
+	if status, _, body = restarted.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after shaped restart: %d %s", status, body)
+	}
+	assertOverview(restarted, wantLegacy)
+	sc, err := lc.LoadServerConfig(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Transport != wantLegacy {
+		t.Fatalf("standalone relay config did not persist legacy profile: %+v", sc.Transport)
+	}
+
+	status, _, body = restarted.request(http.MethodPut, "/api/transport", map[string]any{"transport": custom})
+	if status != http.StatusOK {
+		t.Fatalf("reselect browser shaping: %d %s", status, body)
+	}
+	again := newTestAPI(t, dir)
+	if status, _, body = again.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after browser restart: %d %s", status, body)
+	}
+	assertOverview(again, custom)
+	if bundled := readBundle(again); bundled.Transport != custom {
+		t.Fatalf("persisted browser bundle transport = %+v, want %+v", bundled.Transport, custom)
+	}
+	sc, err = lc.LoadServerConfig(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Transport != custom {
+		t.Fatalf("standalone relay config did not persist browser shaping: %+v", sc.Transport)
+	}
+}

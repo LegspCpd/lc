@@ -12,6 +12,7 @@ export interface Traffic {
 export type TransportMode = "https" | "grpc" | "ws" | "httpupgrade" | "quic";
 export type TransportFingerprint = "golang" | "chrome" | "firefox" | "safari" | "edge" | "ios";
 export type QUICPacketObfuscation = "none" | "salamander" | "salamander-native";
+export type TrafficProfile = "legacy" | "browser";
 
 export interface TransportConfig {
   mode: TransportMode;
@@ -19,6 +20,10 @@ export interface TransportConfig {
   fingerprint: TransportFingerprint;
   lc_tls_hybrid_pq?: boolean;
   lc_inner_hybrid_pq?: boolean;
+  lc_traffic_profile?: TrafficProfile;
+  lc_jitter_ms?: number;
+  lc_chaff_burst?: number;
+  lc_opening_padding?: number;
   padding_blocks: number;
   idle_cover_ms: number;
   lc_quic_packet_obfuscation?: QUICPacketObfuscation;

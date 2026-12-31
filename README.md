@@ -126,6 +126,20 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.49.0` 把既有的 `browser` 记录层整形档与参数接入 Web 控制台的“传输与指纹”
+卡：管理员可在“流量整形”字段组选择 Legacy 或 Browser 档，并直接编辑随机填充、
+空闲覆盖、发送前抖动、空闲掩护突发与开场 CHAFF 记录数。选择 Browser 时，界面
+会把零值预览为后端将采用的默认值（12 块 / 1800 ms / 4 ms / 3 帧 / 3 帧）并保留
+已填的非零值；Browser 档中把单个参数填 0 不会单独关闭该项，而是明确报错要求
+改用非零值或切回 Legacy。切回 Legacy 会把三个仅 Browser 的字段禁用并归零，
+可继续显式设置 0 关闭随机填充或静默覆盖。保存沿用受保护的 `PUT /api/transport`、
+`server.json` 持久化、现有热更新与客户端 bundle，不改线协议、配置字段名、默认
+值或旧客户端兼容边界，且只对之后建立的新会话生效。它只是既有启发式参数的面板
+编辑入口，不是新整形算法、真实浏览器流量拟合或抗流量分析证明。行为与边界见
+[docs/TRANSPORTS.md](docs/TRANSPORTS.md#31-当前-main浏览器启发式档与兼容)、
+[docs/DASHBOARD.md](docs/DASHBOARD.md) 与
+[v2.49.0 发布说明](docs/RELEASE_v2.49.0.md)。
+
 `v2.48.0` 让离线诊断 `lc traffic-report` 与 `lc traffic-compare` 的文件输入
 透明读取 gzip 压缩的 classic pcap 或 pcapng（例如 `.pcap.gz`、`.pcapng.gz`），
 不依赖扩展名：文件开头为 gzip magic `1f 8b` 时先流式解压，再交给原有格式

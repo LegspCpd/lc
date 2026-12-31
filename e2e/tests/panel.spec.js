@@ -633,6 +633,118 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persisted.locator('input[type="number"]').nth(0)).toHaveValue("3");
   await expect(persisted.locator('input[type="number"]').nth(1)).toHaveValue("500");
 
+  // Traffic shaping profiles are now editable from the real dashboard. Start
+  // from the persisted Legacy configuration above and prove the browser-only
+  // controls are locked until Browser is selected.
+  const shaped = persisted.locator("fieldset.shaping-fieldset");
+  const shapingProfile = shaped.locator("select.shaping-profile-select");
+  const shapingPadding = shaped.locator("input.shaping-padding");
+  const shapingIdle = shaped.locator("input.shaping-idle-cover");
+  const shapingJitter = shaped.locator("input.shaping-jitter");
+  const shapingChaff = shaped.locator("input.shaping-chaff-burst");
+  const shapingOpening = shaped.locator("input.shaping-opening-padding");
+  await expect(shapingProfile).toHaveValue("legacy");
+  await expect(shapingPadding).toHaveValue("3");
+  await expect(shapingIdle).toHaveValue("500");
+  await expect(shapingJitter).toBeDisabled();
+  await expect(shapingJitter).toHaveValue("0");
+  await expect(shapingChaff).toBeDisabled();
+  await expect(shapingChaff).toHaveValue("0");
+  await expect(shapingOpening).toBeDisabled();
+  await expect(shapingOpening).toHaveValue("0");
+  // Switching to Browser previews the same defaults the relay applies to
+  // zero-valued fields. Explicit non-zero Legacy values for padding and idle
+  // cover are kept; the three browser-only controls become editable.
+  await shapingProfile.selectOption("browser");
+  await expect(shapingJitter).toBeEnabled();
+  await expect(shapingJitter).toHaveValue("4");
+  await expect(shapingChaff).toBeEnabled();
+  await expect(shapingChaff).toHaveValue("3");
+  await expect(shapingOpening).toBeEnabled();
+  await expect(shapingOpening).toHaveValue("3");
+  await expect(shapingPadding).toHaveValue("3");
+  await expect(shapingIdle).toHaveValue("500");
+  // Browser cannot disable an individual shaping mechanism with zero: the
+  // relay would replace zero with its default, so the dashboard explains the
+  // allowed range instead of silently saving a different value.
+  await shapingJitter.fill("0");
+  await persisted.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persisted.getByRole("alert")).toContainText("The Browser profile requires padding_blocks 1–64");
+  await expect(persisted.getByRole("alert")).toContainText("Zero cannot disable an individual Browser parameter");
+  await shapingJitter.fill("501");
+  await persisted.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persisted.getByRole("alert")).toContainText("Zero cannot disable an individual Browser parameter");
+  await shapingOpening.fill("9");
+  await shapingJitter.fill("17");
+  await persisted.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persisted.getByRole("alert")).toContainText("opening padding 1–8 frames");
+  // Returning to Legacy clears browser-only values and disables their
+  // controls. Zero padding and idle cover in Legacy are valid; choosing
+  // Browser again previews the relay defaults of 12 blocks and 1800 ms.
+  await shapingProfile.selectOption("legacy");
+  await expect(shapingJitter).toBeDisabled();
+  await expect(shapingJitter).toHaveValue("0");
+  await expect(shapingChaff).toBeDisabled();
+  await expect(shapingChaff).toHaveValue("0");
+  await expect(shapingOpening).toBeDisabled();
+  await expect(shapingOpening).toHaveValue("0");
+  await shapingPadding.fill("0");
+  await shapingIdle.fill("0");
+  await shapingProfile.selectOption("browser");
+  await expect(shapingPadding).toHaveValue("12");
+  await expect(shapingIdle).toHaveValue("1800");
+  await expect(shapingJitter).toHaveValue("4");
+  await expect(shapingChaff).toHaveValue("3");
+  await expect(shapingOpening).toHaveValue("3");
+  await shapingPadding.fill("6");
+  await shapingIdle.fill("2000");
+  await shapingJitter.fill("17");
+  await shapingChaff.fill("5");
+  await shapingOpening.fill("2");
+  await persisted.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persisted.getByRole("status")).toContainText("Traffic shaping profile and parameter changes apply only to newly established sessions.");
+  await expect(persisted.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  const persistedShaping = page.locator("form.transport-form");
+  await expect(persistedShaping.getByRole("radio", { name: /gRPC/ })).toHaveAttribute("aria-checked", "true");
+  await expect(persistedShaping.locator("select.shaping-profile-select")).toHaveValue("browser");
+  await expect(persistedShaping.locator("input.shaping-padding")).toHaveValue("6");
+  await expect(persistedShaping.locator("input.shaping-idle-cover")).toHaveValue("2000");
+  await expect(persistedShaping.locator("input.shaping-jitter")).toBeEnabled();
+  await expect(persistedShaping.locator("input.shaping-jitter")).toHaveValue("17");
+  await expect(persistedShaping.locator("input.shaping-chaff-burst")).toBeEnabled();
+  await expect(persistedShaping.locator("input.shaping-chaff-burst")).toHaveValue("5");
+  await expect(persistedShaping.locator("input.shaping-opening-padding")).toBeEnabled();
+  await expect(persistedShaping.locator("input.shaping-opening-padding")).toHaveValue("2");
+  await expect(persistedShaping.locator(".transport-dirty")).toHaveCount(0);
+  // Restore the Legacy profile used by the measured client echo below. Its
+  // zero browser-only fields prove that switching profiles clears them.
+  await persistedShaping.locator("select.shaping-profile-select").selectOption("legacy");
+  const restoredShaping = persistedShaping.locator("fieldset.shaping-fieldset");
+  await expect(restoredShaping.locator("input.shaping-jitter")).toBeDisabled();
+  await expect(restoredShaping.locator("input.shaping-jitter")).toHaveValue("0");
+  await expect(restoredShaping.locator("input.shaping-chaff-burst")).toBeDisabled();
+  await expect(restoredShaping.locator("input.shaping-chaff-burst")).toHaveValue("0");
+  await expect(restoredShaping.locator("input.shaping-opening-padding")).toBeDisabled();
+  await expect(restoredShaping.locator("input.shaping-opening-padding")).toHaveValue("0");
+  await restoredShaping.locator("input.shaping-padding").fill("3");
+  await restoredShaping.locator("input.shaping-idle-cover").fill("500");
+  await persistedShaping.getByRole("button", { name: "Apply carrier" }).click();
+  await expect(persistedShaping.getByRole("status")).toContainText("Transport settings applied.");
+  await expect(persistedShaping.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  const restored = page.locator("form.transport-form");
+  await expect(restored.locator("select.shaping-profile-select")).toHaveValue("legacy");
+  await expect(restored.locator("input.shaping-padding")).toHaveValue("3");
+  await expect(restored.locator("input.shaping-idle-cover")).toHaveValue("500");
+  await expect(restored.locator("input.shaping-jitter")).toBeDisabled();
+  await expect(restored.locator("input.shaping-jitter")).toHaveValue("0");
+  await expect(restored.locator("input.shaping-chaff-burst")).toBeDisabled();
+  await expect(restored.locator("input.shaping-chaff-burst")).toHaveValue("0");
+  await expect(restored.locator("input.shaping-opening-padding")).toBeDisabled();
+  await expect(restored.locator("input.shaping-opening-padding")).toHaveValue("0");
+  await expect(restored.locator(".transport-dirty")).toHaveCount(0);
+
   // Use a newly downloaded bundle and the installed lc binary to prove that
   // the advertised relay address really carries SOCKS5 traffic, then check
   // the exact backend accounting and the measurements rendered in Chromium.

@@ -49,6 +49,22 @@ CRL/OCSP 或证书上传页面。`v2.21.0` 可显式按秒轮询独立面板
 100..60000 ms）。两者默认 0；与载体设置一起热应用到新会话并写入下载 bundle。
 空载/静默掩护不是恒定速率流量，详见 [TRANSPORTS.md](TRANSPORTS.md)。
 
+`v2.49.0` 起，“传输与指纹”卡的“流量整形”字段组新增档位选择（Legacy /
+Browser）以及三个仅 Browser 可编辑的参数：记录写入抖动
+（`lc_jitter_ms`，1..500 ms）、空闲掩护突发（`lc_chaff_burst`，1..16 帧）和
+开场 CHAFF 记录数（`lc_opening_padding`，1..8 帧）。随机填充块数
+（`padding_blocks`）与静默覆盖（`idle_cover_ms`）仍保留在卡片中。Legacy 档
+可设填充 0..64、静默覆盖 0 或 100..60000 ms，只读显示并保存空闲掩护/开场
+填充为 0；Browser 档五个参数都必须非零，范围依次为 1..64、100..60000、
+1..500、1..16 与 1..8。选择 Browser 时界面把零值预览为后端默认归一化结果
+（12 块 / 1800 ms / 4 ms / 3 帧 / 3 帧）并保留非零输入；Browser 中单字段填
+0 不会关闭该项，Apply 会返回错误并保持未保存状态，需改填非零值或切回 Legacy。
+保存继续使用受保护的 `PUT /api/transport`，沿用现有管理员会话校验、审计与
+热切换；`transport.updated` 事件仍只带原有元数据。成功后概览、持久化
+`server.json` 与客户端 bundle 回显同一归一化配置，重启后恢复；既有会话保持
+原设置直到关闭，客户端需重新下载 bundle 并重启。该入口只编辑已有的启发式
+参数，不是新的抗分析算法，也不推送配置到已分发客户端。
+
 `v2.2.0` 起根用户可以运行 `scripts/deploy.sh`（通常经 `curl … | sudo env
 LC_HOST=relay.example.com sh`）完成 systemd 主机部署。它把发布版二进制装到
 `/usr/local/bin`，以无登录系统账户 `lc` 运行 `lc.service`，环境文件为

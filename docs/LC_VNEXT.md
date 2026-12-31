@@ -1,6 +1,18 @@
 # lc 下一阶段清单：已实现、实验边界与未实现项
 
-最新实验增量是 `v2.48.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
+最新实验增量是 `v2.49.0`：把既有的 `browser` 记录层整形档与五个参数接入 Web
+控制台“传输与指纹”卡的“流量整形”字段组。管理员可在 Legacy 与 Browser 间
+选择：Legacy 保留 `padding_blocks` 0..64 与 `idle_cover_ms` 0 或 100..60000 的
+原解释，三个仅 Browser 的字段只读归零；Browser 的五项必须为非零整数
+1..64、100..60000、1..500、1..16、1..8，选择该档时界面把零值预览为后端默认
+归一化结果 12/1800/4/3/3 并保留已填非零值，单字段填 0 会明确报错而不是关闭。
+保存沿用 `PUT /api/transport` 的原子校验、持久化、热应用、审计与 bundle 回显，
+重启恢复；不改线协议、字段名、默认值、旧客户端兼容或既有会话，只对之后建立
+的新会话生效，不新增抗分析算法或真实浏览器拟合结论。详见
+[TRANSPORTS.md](TRANSPORTS.md#31-当前-main浏览器启发式档与兼容)、
+[DASHBOARD.md](DASHBOARD.md) 与 [RELEASE_v2.49.0.md](RELEASE_v2.49.0.md)。
+
+此前实验增量是 `v2.48.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
 的文件输入增加实验性单层 gzip 透明读取。文件头两字节为 `1f 8b` 时流式解压，
 再交给 `v2.47.0` 的 classic pcap/pcapng 解析器，按内容而非扩展名识别；gzip
 头部元数据忽略，串联 member 视为同一条解压字节流，名为 `.gz` 的未压缩文件
@@ -12,7 +24,7 @@
 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md#gzip-压缩输入v2480实验性) 与
 [RELEASE_v2.48.0.md](RELEASE_v2.48.0.md)。
 
-此前实验增量是 `v2.47.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
+更早的 `v2.47.0`：为离线诊断 `lc traffic-report` 与 `lc traffic-compare`
 增加实验性的 pcapng 只读输入支持。解析器按文件起始 magic 识别格式，保留
 classic pcap 路径、两个 JSON schema 与统计口径；支持 Section Header、
 Interface Description、Enhanced Packet 与旧 Packet Block，按 section 字节序、
@@ -247,6 +259,7 @@ CRL/OCSP、热重载、自动跳转、多管理员/RBAC 或自动防火墙配置
 | 时序抖动 | 已实现为有界发送延迟 | 每个真实帧独立抽 `[0, lc_jitter_ms]`，`browser` 默认 4 ms；会降低大流量吞吐，不等于真实网站交互节奏；`legacy` 为 0。 |
 | 空闲 CHAFF 默认增强 | 已实现（新模板） | 建议的两端均 `browser` 时 `idle_cover_ms=1800`，每次 1..3 条、载荷 16..2048 字节；旧配置仍 `legacy`，不自动发送 CHAFF。 |
 | AnyTLS 风格开头填充 | 已实现思路，不兼容 AnyTLS | 首真实帧前 1..3 条随机长度认证 CHAFF；未实现 AnyTLS 协议，也不拟合其精确长度。 |
+| 记录层整形面板编辑 | 已实现（`v2.49.0`） | “传输与指纹”的“流量整形”字段组提供 Legacy/Browser 档位选择及五个参数输入；Browser 零值预览为 12/1800/4/3/3，五项均须为非零整数并各自在 1..64、100..60000、1..500、1..16、1..8 内，单字段 0 明确报错；Legacy 禁用并归零三个仅 Browser 字段，填充与覆盖仍可显式设 0。保存走既有 `PUT /api/transport`，持久化 `server.json` 并随 bundle 下发，重启恢复，仅对新会话生效；不改变字段名、默认值、线格式，也不是新抗分析算法，详见 [TRANSPORTS.md](TRANSPORTS.md#31-当前-main浏览器启发式档与兼容)。 |
 | 离线流量元数据报告 | 实验性诊断工具（`v2.16.0`；`v2.47.0` 起支持 pcapng 只读输入，`v2.48.0` 起文件可选 gzip 压缩） | `lc traffic-report -pcap FILE` 只读 classic pcap、pcapng 或单层 gzip 压缩的同类文件，汇总 IPv4/IPv6 TCP/UDP 单向流的原始线上字节、有效载荷、包长与到达间隔分布，支持 JSON；不做抓包、生成流量、解密或自动调参，不将观测等同于抗探测证明。两种格式的块/选项/时间戳解析、gzip 解压预算、分片、截断和资源上限口径见 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
 | 离线流量分布比较 | 实验性诊断工具（`v2.28.0`；`v2.47.0` 起支持 pcapng 只读输入，`v2.48.0` 起文件可选 gzip 压缩） | `lc traffic-compare -baseline FILE -candidate FILE` 只读两份 classic pcap、pcapng 或单层 gzip 压缩的同类文件（raw/gzip 可混用），按固定桶分别量化原始线上包长、有效载荷包长与单向流内非负间隙，报告三个总体变差距离和两侧样本数，支持 JSON；不配对逐包、不设通过阈值、不估计显著性、不生成流量、不自动调参。仅是无阈值的分布描述量，不是分类器或抗探测证明；口径与边界同在 [TRAFFIC_REPORT.md](TRAFFIC_REPORT.md)。 |
 | 多节点本地入口 | 实验性基础实现（`v2.11.0`，CLI；`v2.15.0` 增加可选冷却恢复探测） | `lc fleet` 在一个 SOCKS5 端口后配置独立客户端；`priority` / `round-robin`，获取 LC 会话失败后冷却并尝试其他启用节点。可选 `recovery_probe_seconds` 默认关闭，开启后仅在 `Fleet.Serve` 活跃时重试冷却到期的启用节点；不迁移已有连接，不测网站/DNS/延迟，详见 [FLEET.md](FLEET.md)。 |
@@ -376,8 +389,13 @@ section 字节序切换、多接口与跨 section 不同 link type 的逐包解�
 单测覆盖 gzip 包装的 classic pcap 与 pcapng 报告一致性、头元数据忽略、多
 member、raw/gzip 与 classic/pcapng 比较混用、无效/损坏/截断/尾随垃圾、解压
 字节恰好等于上限与超一字节的拒绝，以及 `CompareTrafficFiles` 的错误归属。
-未运行到 `v2.48.0` 测试的真实结果前，本文件只声明设计意图和已落盘代码，
-不声明 `v2.48.0` 已发布或全绿。
+`v2.49.0` 同样不改 Go 线协议，新增面板 API 单测核对 Browser 零值默认归一化、
+显式五参数保存回显、十种非法 Browser 值或 Legacy 新字段依赖的拒绝且失败后
+在线配置不变、Legacy 显式归零与重启后 `server.json`/概览/bundle 一致；真实
+Chromium 验收扩展既有测试，覆盖档位选择、仅 Browser 字段的禁用与归零、零值
+预览默认、单字段零值与越界的报错提示、保存成功通知、刷新后持久化以及切回
+Legacy 恢复。未运行到 `v2.49.0` 测试的真实结果前，本文件只声明设计意图和
+已落盘代码，不声明 `v2.49.0` 已发布或全绿。
 
 ## 4. 实际验收记录（按时间倒序）
 

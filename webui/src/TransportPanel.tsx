@@ -4,7 +4,7 @@ import { formatBytes } from "./format";
 import { IconCheck, IconShield } from "./icons";
 import type { MessageKey } from "./i18n";
 import type {
-  Locale, QUICPacketObfuscation, TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
+  Locale, QUICPacketObfuscation, TrafficProfile, TransportConfig, TransportFingerprint, TransportMode, TransportUpdate, TransportUsage
 } from "./types";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -44,10 +44,15 @@ interface TransportPanelProps {
 }
 
 function draftFromTransport(transport: TransportConfig): TransportConfig {
+  const profile: TrafficProfile = transport.lc_traffic_profile === "browser" ? "browser" : "legacy";
   return {
     ...transport,
     lc_tls_hybrid_pq: transport.lc_tls_hybrid_pq ?? false,
     lc_inner_hybrid_pq: transport.lc_inner_hybrid_pq ?? false,
+    lc_traffic_profile: profile,
+    lc_jitter_ms: transport.lc_jitter_ms ?? (profile === "browser" ? 4 : 0),
+    lc_chaff_burst: transport.lc_chaff_burst ?? (profile === "browser" ? 3 : 0),
+    lc_opening_padding: transport.lc_opening_padding ?? (profile === "browser" ? 3 : 0),
     padding_blocks: transport.padding_blocks ?? 0,
     idle_cover_ms: transport.idle_cover_ms ?? 0,
     lc_quic_packet_obfuscation: transport.lc_quic_packet_obfuscation ?? "none",
@@ -66,10 +71,13 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const shapingProfile: TrafficProfile = draft.lc_traffic_profile === "browser" ? "browser" : "legacy";
+  const browserShaping = shapingProfile === "browser";
 
   useEffect(() => {
     setDraft(draftFromTransport(transport));
   }, [transport.mode, transport.path, transport.fingerprint, transport.lc_tls_hybrid_pq, transport.lc_inner_hybrid_pq, transport.padding_blocks, transport.idle_cover_ms,
+    transport.lc_traffic_profile, transport.lc_jitter_ms, transport.lc_chaff_burst, transport.lc_opening_padding,
     transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password, transport.lc_quic_datagrams,
     transport.lc_quic_datagram_fragment_size, transport.lc_quic_datagram_fragment_redundancy, transport.lc_quic_datagram_padding,
     transport.lc_quic_datagram_fec,
@@ -79,6 +87,10 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
     || (draft.lc_tls_hybrid_pq ?? false) !== (transport.lc_tls_hybrid_pq ?? false)
     || (draft.lc_inner_hybrid_pq ?? false) !== (transport.lc_inner_hybrid_pq ?? false)
     || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0)
+    || shapingProfile !== (transport.lc_traffic_profile === "browser" ? "browser" : "legacy")
+    || (draft.lc_jitter_ms ?? 0) !== (transport.lc_jitter_ms ?? 0)
+    || (draft.lc_chaff_burst ?? 0) !== (transport.lc_chaff_burst ?? 0)
+    || (draft.lc_opening_padding ?? 0) !== (transport.lc_opening_padding ?? 0)
     || draft.lc_quic_packet_obfuscation !== (transport.lc_quic_packet_obfuscation ?? "none")
     || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "")
     || (draft.lc_quic_datagrams ?? false) !== (transport.lc_quic_datagrams ?? false)
@@ -94,6 +106,24 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
     setError("");
   }
 
+  function chooseShapingProfile(profile: TrafficProfile) {
+    if (profile === "browser") {
+      // The relay fills zero-valued browser fields with these defaults.
+      // Show the same values in the draft so saving does not surprise the admin.
+      edit({
+        lc_traffic_profile: "browser",
+        padding_blocks: draft.padding_blocks === 0 ? 12 : draft.padding_blocks,
+        idle_cover_ms: draft.idle_cover_ms === 0 ? 1800 : draft.idle_cover_ms,
+        lc_jitter_ms: (draft.lc_jitter_ms ?? 0) === 0 ? 4 : (draft.lc_jitter_ms ?? 4),
+        lc_chaff_burst: (draft.lc_chaff_burst ?? 0) === 0 ? 3 : (draft.lc_chaff_burst ?? 3),
+        lc_opening_padding: (draft.lc_opening_padding ?? 0) === 0 ? 3 : (draft.lc_opening_padding ?? 3)
+      });
+      return;
+    }
+    // Legacy preserves the older wire format and rejects browser-only fields.
+    edit({ lc_traffic_profile: "legacy", lc_jitter_ms: 0, lc_chaff_burst: 0, lc_opening_padding: 0 });
+  }
+
   async function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const path = draft.path.trim();
@@ -106,6 +136,21 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
       || !Number.isInteger(draft.idle_cover_ms) || (draft.idle_cover_ms !== 0 && (draft.idle_cover_ms < 100 || draft.idle_cover_ms > 60000))) {
       setNotice("");
       setError(t("shapingInvalid"));
+      return;
+    }
+    const profile: TrafficProfile = draft.lc_traffic_profile === "browser" ? "browser" : "legacy";
+    const jitter = profile === "browser" ? (draft.lc_jitter_ms ?? 0) : 0;
+    const chaff = profile === "browser" ? (draft.lc_chaff_burst ?? 0) : 0;
+    const opening = profile === "browser" ? (draft.lc_opening_padding ?? 0) : 0;
+    if (profile === "browser" && (
+      draft.padding_blocks < 1 || draft.padding_blocks > 64
+      || draft.idle_cover_ms < 100 || draft.idle_cover_ms > 60000
+      || !Number.isInteger(jitter) || jitter < 1 || jitter > 500
+      || !Number.isInteger(chaff) || chaff < 1 || chaff > 16
+      || !Number.isInteger(opening) || opening < 1 || opening > 8
+    )) {
+      setNotice("");
+      setError(t("shapingBrowserInvalid"));
       return;
     }
     const envelope = draft.mode === "quic" ? (draft.lc_quic_packet_obfuscation ?? "none") : "none";
@@ -168,6 +213,10 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         fingerprint: draft.fingerprint,
         lc_tls_hybrid_pq: draft.lc_tls_hybrid_pq ?? false,
         lc_inner_hybrid_pq: draft.lc_inner_hybrid_pq ?? false,
+        lc_traffic_profile: profile,
+        lc_jitter_ms: jitter,
+        lc_chaff_burst: chaff,
+        lc_opening_padding: opening,
         padding_blocks: draft.padding_blocks,
         idle_cover_ms: draft.idle_cover_ms,
         lc_quic_packet_obfuscation: envelope,
@@ -405,9 +454,22 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
             <p className="shaping-desc">{t("shapingDesc")}</p>
             <div className="transport-inputs">
               <label className="transport-control">
+                <span className="field-label">{t("shapingProfile")}</span>
+                <select
+                  className="text-input transport-select shaping-profile-select"
+                  value={shapingProfile}
+                  onChange={event => chooseShapingProfile(event.target.value as TrafficProfile)}
+                  disabled={busy}
+                >
+                  <option value="legacy">{t("shapingProfileLegacy")}</option>
+                  <option value="browser">{t("shapingProfileBrowser")}</option>
+                </select>
+                <small>{t("shapingProfileHint")}</small>
+              </label>
+              <label className="transport-control">
                 <span className="field-label">{t("shapingPadding")}</span>
                 <input
-                  className="text-input mono-value"
+                  className="text-input mono-value shaping-padding"
                   type="number"
                   inputMode="numeric"
                   min={0}
@@ -422,7 +484,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
               <label className="transport-control">
                 <span className="field-label">{t("shapingCover")}</span>
                 <input
-                  className="text-input mono-value"
+                  className="text-input mono-value shaping-idle-cover"
                   type="number"
                   inputMode="numeric"
                   min={0}
@@ -433,6 +495,51 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
                   disabled={busy}
                 />
                 <small>{t("shapingCoverHint")}</small>
+              </label>
+              <label className="transport-control shaping-browser-control">
+                <span className="field-label">{t("shapingJitter")}</span>
+                <input
+                  className="text-input mono-value shaping-jitter"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={500}
+                  step={1}
+                  value={draft.lc_jitter_ms ?? 0}
+                  onChange={event => edit({ lc_jitter_ms: Number(event.target.value) })}
+                  disabled={busy || !browserShaping}
+                />
+                <small>{t("shapingJitterHint")}</small>
+              </label>
+              <label className="transport-control shaping-browser-control">
+                <span className="field-label">{t("shapingChaffBurst")}</span>
+                <input
+                  className="text-input mono-value shaping-chaff-burst"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={16}
+                  step={1}
+                  value={draft.lc_chaff_burst ?? 0}
+                  onChange={event => edit({ lc_chaff_burst: Number(event.target.value) })}
+                  disabled={busy || !browserShaping}
+                />
+                <small>{t("shapingChaffBurstHint")}</small>
+              </label>
+              <label className="transport-control shaping-browser-control">
+                <span className="field-label">{t("shapingOpeningPadding")}</span>
+                <input
+                  className="text-input mono-value shaping-opening-padding"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={8}
+                  step={1}
+                  value={draft.lc_opening_padding ?? 0}
+                  onChange={event => edit({ lc_opening_padding: Number(event.target.value) })}
+                  disabled={busy || !browserShaping}
+                />
+                <small>{t("shapingOpeningPaddingHint")}</small>
               </label>
             </div>
           </fieldset>
