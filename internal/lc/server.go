@@ -437,11 +437,13 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 	s.mu.RLock()
 	allowedKeys := s.allowedKeys
 	s.mu.RUnlock()
+	transport := s.transportSnapshot()
 	conn, err := serverHandshake(records, ServerHandshakeConfig{
 		ServerName:     s.cfg.ServerName,
 		ServerPrivate:  s.identity,
 		AllowedClients: allowedKeys,
-		Shaping:        s.transportSnapshot(),
+		Shaping:        transport,
+		InnerHybridPQ:  transport.InnerHybridPQ,
 	})
 	if err != nil {
 		return

@@ -91,7 +91,12 @@ type TransportConfig struct {
 	// TLSHybridPQ requires the Go standard TLS stack and restricts new outer
 	// TLS 1.3 handshakes to the hybrid X25519MLKEM768 key exchange. It does
 	// not make authentication or the inner LC-1 handshake post-quantum.
-	TLSHybridPQ     bool   `json:"lc_tls_hybrid_pq,omitempty"`
+	TLSHybridPQ bool `json:"lc_tls_hybrid_pq,omitempty"`
+	// InnerHybridPQ replaces the classic LC-1 inner handshake with an opt-in,
+	// non-negotiated combination of ephemeral X25519 and ML-KEM-768. Both ends
+	// must enable it. Authentication remains Ed25519; the outer TLS key
+	// exchange is controlled independently by TLSHybridPQ.
+	InnerHybridPQ   bool   `json:"lc_inner_hybrid_pq,omitempty"`
 	TrafficProfile  string `json:"lc_traffic_profile,omitempty"`
 	JitterMS        int    `json:"lc_jitter_ms,omitempty"`
 	ChaffBurst      int    `json:"lc_chaff_burst,omitempty"`
@@ -143,6 +148,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		Path:                           strings.TrimSpace(in.Path),
 		Fingerprint:                    strings.ToLower(strings.TrimSpace(in.Fingerprint)),
 		TLSHybridPQ:                    in.TLSHybridPQ,
+		InnerHybridPQ:                  in.InnerHybridPQ,
 		TrafficProfile:                 strings.ToLower(strings.TrimSpace(in.TrafficProfile)),
 		PaddingBlocks:                  in.PaddingBlocks,
 		IdleCoverMS:                    in.IdleCoverMS,

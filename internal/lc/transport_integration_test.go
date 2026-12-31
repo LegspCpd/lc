@@ -34,7 +34,7 @@ func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string,
 	if err != nil {
 		t.Fatalf("LoadServerConfig: %v", err)
 	}
-	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo, TLSHybridPQ: shapingConfig.TLSHybridPQ, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
+	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo, TLSHybridPQ: shapingConfig.TLSHybridPQ, InnerHybridPQ: shapingConfig.InnerHybridPQ, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
 		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount,
 		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword, QUICDatagrams: shapingConfig.QUICDatagrams, QUICDatagramFragmentSize: shapingConfig.QUICDatagramFragmentSize, QUICDatagramFragmentRedundancy: shapingConfig.QUICDatagramFragmentRedundancy, QUICDatagramPadding: shapingConfig.QUICDatagramPadding, QUICDatagramJitterMS: shapingConfig.QUICDatagramJitterMS}
 	relay, err := NewServer(sc)
@@ -75,7 +75,7 @@ func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string,
 	cc.ServerURL = ts.URL + StreamPath
 	cc.ServerName = "example.com"
 	cc.CAFile = filepath.Join(dir, "test-ca.pem")
-	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint, TLSHybridPQ: shapingConfig.TLSHybridPQ, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
+	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint, TLSHybridPQ: shapingConfig.TLSHybridPQ, InnerHybridPQ: shapingConfig.InnerHybridPQ, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
 		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount,
 		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword, QUICDatagrams: shapingConfig.QUICDatagrams, QUICDatagramFragmentSize: shapingConfig.QUICDatagramFragmentSize, QUICDatagramFragmentRedundancy: shapingConfig.QUICDatagramFragmentRedundancy, QUICDatagramPadding: shapingConfig.QUICDatagramPadding, QUICDatagramJitterMS: shapingConfig.QUICDatagramJitterMS}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})

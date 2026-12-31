@@ -410,6 +410,7 @@ func (c *Client) dialSession(ctx context.Context) (*Session, error) {
 		ServerPublic:  c.serverPub,
 		ClientPrivate: c.clientPriv,
 		Shaping:       c.transportCfg,
+		InnerHybridPQ: c.transportCfg.InnerHybridPQ,
 	})
 	if !stopWatcher() {
 		_ = raw.Close()

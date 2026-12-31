@@ -34,7 +34,7 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	}
 	created := decodeBody[createdResponse](t, body)
 
-	selection := lc.TransportConfig{Mode: lc.TransportWS, Path: "/v2/media-stream", Fingerprint: lc.FingerprintChrome, PaddingBlocks: 17, IdleCoverMS: 30000}
+	selection := lc.TransportConfig{Mode: lc.TransportWS, Path: "/v2/media-stream", Fingerprint: lc.FingerprintChrome, InnerHybridPQ: true, PaddingBlocks: 17, IdleCoverMS: 30000}
 	status, _, body = api.request(http.MethodPut, "/api/transport", map[string]any{"transport": selection})
 	if status != http.StatusOK {
 		t.Fatalf("update transport: %d %s", status, body)

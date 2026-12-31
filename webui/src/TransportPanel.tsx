@@ -47,6 +47,7 @@ function draftFromTransport(transport: TransportConfig): TransportConfig {
   return {
     ...transport,
     lc_tls_hybrid_pq: transport.lc_tls_hybrid_pq ?? false,
+    lc_inner_hybrid_pq: transport.lc_inner_hybrid_pq ?? false,
     padding_blocks: transport.padding_blocks ?? 0,
     idle_cover_ms: transport.idle_cover_ms ?? 0,
     lc_quic_packet_obfuscation: transport.lc_quic_packet_obfuscation ?? "none",
@@ -67,13 +68,14 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
 
   useEffect(() => {
     setDraft(draftFromTransport(transport));
-  }, [transport.mode, transport.path, transport.fingerprint, transport.lc_tls_hybrid_pq, transport.padding_blocks, transport.idle_cover_ms,
+  }, [transport.mode, transport.path, transport.fingerprint, transport.lc_tls_hybrid_pq, transport.lc_inner_hybrid_pq, transport.padding_blocks, transport.idle_cover_ms,
     transport.lc_quic_packet_obfuscation, transport.lc_quic_packet_password, transport.lc_quic_datagrams,
     transport.lc_quic_datagram_fragment_size, transport.lc_quic_datagram_fragment_redundancy, transport.lc_quic_datagram_padding,
     transport.lc_quic_datagram_jitter_ms]);
 
   const dirty = draft.mode !== transport.mode || draft.path !== transport.path || draft.fingerprint !== transport.fingerprint
     || (draft.lc_tls_hybrid_pq ?? false) !== (transport.lc_tls_hybrid_pq ?? false)
+    || (draft.lc_inner_hybrid_pq ?? false) !== (transport.lc_inner_hybrid_pq ?? false)
     || draft.padding_blocks !== (transport.padding_blocks ?? 0) || draft.idle_cover_ms !== (transport.idle_cover_ms ?? 0)
     || draft.lc_quic_packet_obfuscation !== (transport.lc_quic_packet_obfuscation ?? "none")
     || draft.lc_quic_packet_password !== (transport.lc_quic_packet_password ?? "")
@@ -156,6 +158,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
         path,
         fingerprint: draft.fingerprint,
         lc_tls_hybrid_pq: draft.lc_tls_hybrid_pq ?? false,
+        lc_inner_hybrid_pq: draft.lc_inner_hybrid_pq ?? false,
         padding_blocks: draft.padding_blocks,
         idle_cover_ms: draft.idle_cover_ms,
         lc_quic_packet_obfuscation: envelope,
@@ -254,6 +257,17 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
             <span>{t("transportHybridPQ")}</span>
           </label>
           <small className="native-datagram-hint">{t("transportHybridPQHint")}</small>
+          <label className="native-datagram-option inner-hybrid-pq-option">
+            <input
+              className="inner-hybrid-pq-toggle"
+              type="checkbox"
+              checked={draft.lc_inner_hybrid_pq ?? false}
+              onChange={event => edit({ lc_inner_hybrid_pq: event.target.checked })}
+              disabled={busy}
+            />
+            <span>{t("transportInnerHybridPQ")}</span>
+          </label>
+          <small className="native-datagram-hint">{t("transportInnerHybridPQHint")}</small>
           {draft.mode === "quic" && (
             <fieldset className="transport-fieldset quic-packet-fieldset">
               <legend className="field-label">{t("quicPacketTitle")}</legend>

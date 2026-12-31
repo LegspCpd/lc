@@ -36,6 +36,9 @@ type ClientHandshakeConfig struct {
 	ServerPublic  ed25519.PublicKey
 	ClientPrivate ed25519.PrivateKey
 	Shaping       TransportConfig
+	// InnerHybridPQ replaces classic LC-1 with the opt-in hybrid X25519 +
+	// ML-KEM-768 handshake. It is deliberately not negotiated or downgraded.
+	InnerHybridPQ bool
 }
 
 type ServerHandshakeConfig struct {
@@ -44,6 +47,9 @@ type ServerHandshakeConfig struct {
 	// AllowedClients is keyed by the raw 32-byte Ed25519 public key.
 	AllowedClients map[string]ed25519.PublicKey
 	Shaping        TransportConfig
+	// InnerHybridPQ requires the hybrid inner handshake and rejects classic
+	// ClientHello messages without falling back.
+	InnerHybridPQ bool
 }
 
 type trafficKeys struct {
@@ -150,6 +156,9 @@ func finishedMessage(kind byte, tag []byte) []byte {
 // outer stream (HTTPS/HTTP2). Signatures bind both roles, both identities, the
 // pinned server name, and both ephemeral public keys.
 func clientHandshake(rw io.ReadWriteCloser, cfg ClientHandshakeConfig) (*Conn, error) {
+	if cfg.InnerHybridPQ {
+		return clientInnerPQHandshake(rw, cfg)
+	}
 	if len(cfg.ServerPublic) != ed25519.PublicKeySize || len(cfg.ClientPrivate) != ed25519.PrivateKeySize {
 		return nil, errors.New("invalid client handshake keys")
 	}
@@ -226,6 +235,9 @@ func clientHandshake(rw io.ReadWriteCloser, cfg ClientHandshakeConfig) (*Conn, e
 // serverHandshake performs the server half of LC-1. Invalid, replayed, or
 // unexpected handshakes only terminate this already-authenticated h2 stream.
 func serverHandshake(rw io.ReadWriteCloser, cfg ServerHandshakeConfig) (*Conn, error) {
+	if cfg.InnerHybridPQ {
+		return serverInnerPQHandshake(rw, cfg)
+	}
 	if len(cfg.ServerPrivate) != ed25519.PrivateKeySize || len(cfg.AllowedClients) == 0 {
 		return nil, errors.New("invalid server handshake configuration")
 	}
