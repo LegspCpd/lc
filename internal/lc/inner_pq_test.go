@@ -261,7 +261,7 @@ func TestInnerHybridPQKeyScheduleDependsOnBothSecrets(t *testing.T) {
 	base := append(bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32)...)
 	transcript := sha512.Sum512(bytes.Repeat([]byte{0x33}, 64))
 	nameHash := serverNameDigest("example.com")
-	want, err := deriveInnerPQTrafficKeys(base, transcript, nameHash)
+	want, err := deriveInnerPQTrafficKeys(base, transcript[:], nameHash)
 	if err != nil {
 		t.Fatalf("derive base hybrid keys: %v", err)
 	}
