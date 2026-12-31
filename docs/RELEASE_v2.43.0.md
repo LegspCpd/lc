@@ -74,6 +74,16 @@ AES-256-GCM 记录继续沿用。它不替代外层 TLS 或 QUIC，也不要求�
   SOCKS5 CONNECT/TCP 回显。它是回环工程验证，不是独立实现互通、抗量子攻击
   实测或形式化安全证明。
 
-候选托管证据 _待流水线完成后回填_。
+候选托管证据：修订提交 `d89f486f3c2704e037bb612e87641782c2adde34`。
+[Test #52913350727](https://github.com/LegspCpd/lc/actions/runs/52913350727)
+于北京时间 2026-12-31 14:07:06 开始、14:08:50 完成，Dashboard 类型检查/Vite
+（14:07:13–14:07:25）、Linux amd64 测试（14:07:31–14:08:17）以及 Race、
+格式化、shell 与浏览器测试语法（14:07:40–14:08:49）三作业全部成功。
+[Build #52913350762](https://github.com/LegspCpd/lc/actions/runs/52913350762)
+于 14:07:06 开始、14:08:32 完成，Dashboard 和 Linux/Android 共 18 个作业
+全部成功（Linux：amd64、386、arm、arm64、loong64、riscv64、s390x、
+ppc64、ppc64le、mips、mipsle、mips64、mips64le；Android：386、amd64、
+arm、arm64；另含 Build dashboard）。首轮候选的测试切片编译错误已在新提交
+修正，上列证据只取该修订的真实托管结果。
 
 正式标签、公开资产校验与最终文档回归 _待发布后回填_。
