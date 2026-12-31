@@ -63,7 +63,16 @@
 本机只执行 `gofmt` 列表检查与 `git diff --check` 静态检查；Go 编译、单测、
 竞态、静态检查、前端类型检查/构建与真实 Chromium 安装回归均由 GitHub
 Actions 执行。本功能只属于 Linux/Android 的 `lc probe` CLI，不新增浏览器
-功能。候选流水线及实际结果待首次托管运行后回填，本草稿不构成验收证明。
+功能。首轮候选 `085238e` 的托管单测与竞态作业发现新增的 JSON 字符保真
+夹具只填了 SOCKS 用户名而未填配对密码，被既有归一化正确拒绝；该夹具已
+补齐密码并增加口令断言，最终候选的托管结果如下，均为 GitHub Actions
+API 实际终态：
+
+| 候选流水线 | 实际结果 |
+| --- | --- |
+| [main Test 52880567669](https://github.com/LegspCpd/lc/actions/runs/52880567669) | 成功，3/3，`2026-12-31T01:43:40Z` 更新。Dashboard typecheck/Vite 作业 `01:41:54Z–01:42:05Z`；Linux `go vet`、单测与环回、race、格式与基准冒烟所在作业全部成功，其中 Race detector 步骤 `01:42:25Z–01:43:14Z`，Unit and loopback integration tests 步骤 `01:42:45Z–01:43:00Z`。 |
+| [main Build 52880567592](https://github.com/LegspCpd/lc/actions/runs/52880567592) | 成功，18/18，`2026-12-31T01:43:22Z` 更新，包含嵌入仪表盘、各 Linux/Android 构建目标及制品上传。 |
+| [非标签 Acceptance 52880781187](https://github.com/LegspCpd/lc/actions/runs/52880781187) | 成功；暂存核对作业 `01:43:39Z–01:44:22Z`；默认安装真实 Chromium 作业 `01:44:24Z–01:45:47Z`；普通用户安装真实 Chromium 作业 `01:44:24Z–01:45:51Z`。三个发布/公开下载作业按非标签预期跳过，整段 `01:45:52Z` 更新。 |
 
 ## 正式标签与公开产物核验
 
