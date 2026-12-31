@@ -102,4 +102,71 @@
 
 ## 候选修订与正式证据
 
-正式标签与公开资产证据待发布后回填。
+实现提交为 `c527ee4cd93976cfda4af0a24f38f18d586ee46d`（初始单擦除异或
+校验实现）；其 Build 成功，但 Test 在新增单测中失败，Acceptance 因测试
+依赖未通过。随后 `999c8fb49ce02aaf277591bb95da6e65dbb64da4` 修正恢复
+路径对 `LC1F` 载荷的拼接方式，但 Test 仍报告恢复出的片多出 16 字节
+（`quic_datagram_fec_test.go:70: missing frame 0: recovered 1058 bytes,
+want 1042` 等）并连带其余恢复断言失败；
+`f0b5e486a043ca5b64dcb94496a26fe8d92d6c3b` 把恢复结果改为仅保存载荷
+字节，其 Test、Build 与 Acceptance 全部成功；
+`bb6af5641e2793be5f86252f578ea1246c61b38e` 修正文档中的恢复片表示，
+其 Test、Build 与 Acceptance 也全部成功。最终说明提交
+`8bd507ccfd8e10264ee545e61afc61d6aec8afd6` 的 main
+[Test #52927378320](https://github.com/LegspCpd/lc/actions/runs/52927378320)
+3/3（北京时间 15:57:49–16:00:14）、
+[Build #52927378200](https://github.com/LegspCpd/lc/actions/runs/52927378200)
+18/18（15:57:49–15:58:53）；非标签
+[Acceptance and Release #52927510010](https://github.com/LegspCpd/lc/actions/runs/52927510010)
+（15:58:55–16:02:36）完成暂存以及默认/rootless 两条真实 Chromium 验收，
+按设计跳过发布与公开下载作业，不能当作正式发布证据。所有编译、竞态、
+测试、真实安装验收与构建只在 GitHub Actions 执行，本地仅做静态格式化与
+差异检查。
+
+### 正式标签与公开产物
+
+附注标签 `v2.45.0`（对象 `6ee04438b31336e9d65aae10c43d5df054894f5d`）
+指向上述 `8bd507c`。正式标签触发的
+[Test #52927979096](https://github.com/LegspCpd/lc/actions/runs/52927979096)
+于北京时间 16:02:25 开始、16:04:24 完成，三个作业全部成功：
+Dashboard 类型检查/Vite（16:02:39–16:02:57）、Linux amd64
+测试（16:03:04–16:03:54）以及 Race/格式化/shell/浏览器测试语法
+（16:03:03–16:04:23）。
+[Build #52927979053](https://github.com/LegspCpd/lc/actions/runs/52927979053)
+于 16:02:25 开始、16:03:45 完成，18 个作业全部成功。
+
+[Acceptance and Release #52928155964](https://github.com/LegspCpd/lc/actions/runs/52928155964)
+首次自动运行（attempt 1）中暂存核对（16:03:55–16:05:04）与 rootless
+真实 Chromium 验收（16:05:06–16:06:15，`4 passed (38.2s)`）成功，但默认
+安装作业在共享 runner 遇到 `listen tcp :443: bind: address already in
+use`（16:06:14 失败），发布与公开下载因依赖被跳过。随后对失败作业执行
+`gh run rerun 52928155964 --failed`，同一提交的 attempt 2 于 19:17:55
+完成，六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 16:03:55–16:05:04 | 核对测试结果并暂存发布制品（沿用 attempt 1） |
+| Default install + real Chromium acceptance | 19:14:48–19:16:41 | 默认/root 安装与真实浏览器验收，`4 passed (39.8s)` |
+| Rootless user install + real Chromium acceptance | 16:05:06–16:06:15 | 普通用户安装与真实浏览器验收，`4 passed (38.2s)`，日志确认安装、真实浏览器、重启生命周期与卸载无 root 级残留（沿用 attempt 1） |
+| Publish tagged release assets | 19:16:47–19:17:28 | 发布正式标签资产 |
+| Download published Linux release and smoke-test install | 19:17:31–19:17:55 | 下载公开 Linux 产物并实装、卸载 |
+| Download published Linux release and smoke-test rootless install | 19:17:31–19:17:43 | 无 sudo 下载、安装并卸载 |
+
+该环境瞬时端口冲突不是协议或应用失败，也没有通过放宽验收断言绕过。
+
+公开 Release [lc v2.45.0](https://github.com/LegspCpd/lc/releases/tag/v2.45.0)
+（ID `505265524`）于 19:17:26 发布，非草稿、非预发布。GitHub API 报告
+**36 个资产、272756064 字节**：17 个 Linux/Android 目标压缩包、对应的
+17 个独立 `.sha256`、总表 `SHA256SUMS` 与 `install.sh`，全部为已上传状态
+且均带 SHA-256 摘要。本次另行从公开 Release 下载全部 36 个文件：17 个
+压缩包的 SHA-256 与 `SHA256SUMS` 逐项匹配，17 个独立 `.sha256` 与总表
+一致；再将每个本地文件的 SHA-256 与 GitHub API 的 `digest` 逐一比较，
+36 项全部一致、零不匹配。作为定位值，公开 `lc-linux-amd64.tar.gz` 的
+SHA-256 是
+`1aced50e7e5b8ea515fdfe8e6f0c13a8b0b40d134d261887bc443c562f80068c`，
+`install.sh` 是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS` 是
+`4bdc654470971d53f3b0cf79a9340b0d6b40219210a5bc8ef1676ed3d575dbbd`。
+这些证据确认测试、安装、公开下载与校验链通过；不改变上文实验范围和
+手工配置档未被真实浏览器专门验收的边界。
