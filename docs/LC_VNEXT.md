@@ -394,8 +394,16 @@ member、raw/gzip 与 classic/pcapng 比较混用、无效/损坏/截断/尾随�
 在线配置不变、Legacy 显式归零与重启后 `server.json`/概览/bundle 一致；真实
 Chromium 验收扩展既有测试，覆盖档位选择、仅 Browser 字段的禁用与归零、零值
 预览默认、单字段零值与越界的报错提示、保存成功通知、刷新后持久化以及切回
-Legacy 恢复。未运行到 `v2.49.0` 测试的真实结果前，本文件只声明设计意图和
-已落盘代码，不声明 `v2.49.0` 已发布或全绿。
+Legacy 恢复。首轮非标签运行因新档位下拉框复用 `.transport-select` 与旧
+strict locator 冲突而在两档浏览器失败，改为独立样式类后重跑通过；失败运行
+未计为通过证据。正式附注标签 `v2.49.0` 的
+[Test #53004606978](https://github.com/LegspCpd/lc/actions/runs/53004606978)、
+[Build #53004606931](https://github.com/LegspCpd/lc/actions/runs/53004606931)
+与
+[Acceptance and Release #53004801456](https://github.com/LegspCpd/lc/actions/runs/53004801456)
+全部成功，其中两档真实 Chromium 各 `4 passed`；公开 Release 的 36 个资产
+（273532485 字节）已全部下载复算，摘要零不匹配。完整提交、时间与定位值见
+[v2.49.0 发布说明](RELEASE_v2.49.0.md)。
 
 ## 4. 实际验收记录（按时间倒序）
 

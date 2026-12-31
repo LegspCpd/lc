@@ -88,8 +88,76 @@
 
 ## 候选与正式证据
 
-候选证据待 GitHub Actions 托管运行结果回填。
+功能提交为 `8f972e4`（`feat(panel): expose browser traffic shaping controls`，
+北京时间 00:48:38），随后修订提交
+`88bb7b53c036473acc3d1feffabd9e8bd2a22387`
+（`fix(panel): keep shaping profile select out of legacy selector`，00:55:36）。
+首轮 main 候选的
+[非标签验收 #53002901375](https://github.com/LegspCpd/lc/actions/runs/53002901375)
+在默认与 rootless 两档真实 Chromium 中均失败：新档位下拉框复用了
+`.transport-select`，使既有指纹选择器的 strict locator 同时匹配两个元素。
+修订提交改用独立的 `.shaping-profile-select` 样式类，不改变旧控件选择器；
+随后该提交的
+[Test #53003662406](https://github.com/LegspCpd/lc/actions/runs/53003662406)
+于北京时间 00:55:31–00:57:41 三个作业全部成功（Dashboard 类型检查 + Vite
+00:55:51–00:56:07、Linux amd64 单测 00:56:14–00:57:05、Race/格式/shell/
+浏览器测试语法 00:56:09–00:57:41），
+[Build #53003662332](https://github.com/LegspCpd/lc/actions/runs/53003662332)
+于 00:55:31–00:56:41 十八个作业全部成功。非标签
+[Acceptance and Release #53003830663](https://github.com/LegspCpd/lc/actions/runs/53003830663)
+于 00:56:43–00:59:58 完成暂存与两档真实 Chromium 验收：默认档
+00:58:17–00:59:50 `4 passed (51.7s)`、rootless 档 00:58:18–00:59:58
+`4 passed (45.7s)`，发布与公开下载作业按设计跳过。该非标签运行中的面板用例
+已执行本版新增的 Browser/Legacy 交互断言。
+
+所有编译、竞态、测试、真实安装验收与构建只在 GitHub Actions 执行；本地仅做
+`gofmt`、`git diff --check` 与 `node --check` 静态检查，以及发布后的公开下载
+校验。第一轮失败运行没有被计为通过证据。
 
 ### 正式标签与公开产物
 
-正式标签与公开资产证据待发布后回填。
+附注标签 `v2.49.0`（对象 `7b6beef2f87cc9aaf516c273887aa63cfa672569`）指向
+上述 `88bb7b5`。正式标签触发的
+[Test #53004606978](https://github.com/LegspCpd/lc/actions/runs/53004606978)
+于北京时间 01:02:05 开始、01:04:18 完成，三个作业全部成功：
+Dashboard 类型检查/Vite（01:02:24–01:02:47）、Linux amd64 测试
+（01:02:53–01:03:42）以及 Race/格式化/shell/浏览器测试语法
+（01:02:53–01:04:17）。其中编译并运行了全部既有 Go 测试与新增
+`TestBrowserShapingProfilePersistsAndExportsBundles`。
+[Build #53004606931](https://github.com/LegspCpd/lc/actions/runs/53004606931)
+于 01:02:05 开始、01:03:23 完成，18 个作业全部成功。
+
+[Acceptance and Release #53004801456](https://github.com/LegspCpd/lc/actions/runs/53004801456)
+于 01:03:25 开始、01:07:58 完成，六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 01:03:31–01:04:58 | 核对测试结果并暂存发布制品 |
+| Default install + real Chromium acceptance | 01:05:00–01:06:35 | 默认安装与真实 Chromium 验收，`4 passed (48.0s)` |
+| Rootless user install + real Chromium acceptance | 01:05:00–01:06:23 | 普通用户安装与真实 Chromium 验收，`4 passed (46.9s)` |
+| Publish tagged release assets | 01:06:48–01:07:35 | 发布正式标签资产 |
+| Download published Linux release and smoke-test install | 01:07:37–01:07:57 | 下载公开 Linux 产物并实装、卸载 |
+| Download published Linux release and smoke-test rootless install | 01:07:38–01:07:50 | 无 sudo 下载、安装并卸载 |
+
+两档安装验收中的 `tests/panel.spec.js` 均已扩展到本版的真实浏览器链路：
+档位切换、仅 Browser 字段启用/禁用、零值预览、单字段零与越界报错、合法五参数
+保存通知、刷新后持久化、切回 Legacy 并恢复已安装客户端所需的测量配置。
+
+公开 Release [lc v2.49.0](https://github.com/LegspCpd/lc/releases/tag/v2.49.0)
+（ID `505629178`）于北京时间 01:07:33 发布（GitHub API `published_at` 为
+`2026-12-31T17:07:33Z`），非草稿、非预发布。GitHub API 报告 **36 个资产、
+273532485 字节**：17 个 Linux/Android 目标压缩包、对应的 17 个独立
+`.sha256`、总表 `SHA256SUMS` 与 `install.sh`，全部为已上传状态且均带
+`sha256:` 摘要。本次从公开 Release 实际下载全部 36 个文件（273532485 字节）：
+本地 SHA-256 与 GitHub API `digest` 逐一比较 36 项一致、零不匹配；17 个压缩包
+与 `SHA256SUMS` 逐项匹配，17 个独立 `.sha256` 与总表一致，总表 17 条记录
+全部合法。作为定位值，公开 `lc-linux-amd64.tar.gz`（16799702 字节）的
+SHA-256 是 `fc16fedc573880164b33c5bdf6565b404369be7cfc0810c24dbc30a2a619e61c`，
+`install.sh`（7862 字节）是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS`（1506 字节）是
+`87c3f6176f05c7473b841ca4bf669369684f1fae30defa4c9e0fdb39f30443e4`。
+
+这些证据确认本版 Go 面板回归、真实 Chromium 整形控件验收、构建、安装、公开
+下载与校验链通过；浏览器验收使用合成配置和本地环回，不构成真实网络流量
+分类、浏览器抓包拟合、抗审查或独立审计证明。
