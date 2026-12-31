@@ -194,4 +194,24 @@ export interface AuditHistory {
   total_recorded: number;
 }
 
+/** Outcome of one administrator sign-in attempt. Never carries credentials. */
+export interface AuthAuditEvent {
+  sequence: number;
+  timestamp: string;
+  outcome: "success" | "failure";
+  name: string;
+  operator?: string;
+  role?: OperatorRole;
+  method: string;
+  path: string;
+  status: number;
+}
+
+/** Newest-first bounded sign-in history, independent of the mutation trail. */
+export interface AuthAuditHistory {
+  events: AuthAuditEvent[];
+  capacity: number;
+  total_recorded: number;
+}
+
 export type Locale = "en" | "zh";

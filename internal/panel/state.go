@@ -101,25 +101,27 @@ type OperatorRecord struct {
 
 // State is persisted as panel.json with mode 0600 inside the data directory.
 type State struct {
-	Version             int                        `json:"version"`
-	Initialized         bool                       `json:"initialized"`
-	AdminPasswordHash   string                     `json:"admin_password_hash,omitempty"`
-	AdminPasswordSalt   string                     `json:"admin_password_salt,omitempty"`
-	AdminPasswordScheme string                     `json:"admin_password_scheme,omitempty"`
-	AdminIterations     int                        `json:"admin_iterations,omitempty"`
-	Host                string                     `json:"host"`
-	Listen              string                     `json:"listen"`
-	StreamPath          string                     `json:"stream_path"`
-	Transport           lc.TransportConfig         `json:"transport"`
-	CertificatePath     string                     `json:"certificate_path"`
-	CertificateKeyPath  string                     `json:"certificate_key_path"`
-	IdentityPath        string                     `json:"identity_path"`
-	Clients             map[string]*ClientRecord   `json:"clients"`
-	Operators           map[string]*OperatorRecord `json:"operators,omitempty"`
-	Notifications       NotificationSettings       `json:"notifications"`
-	Audit               []AuditEvent               `json:"audit,omitempty"`
-	AuditLastSequence   uint64                     `json:"audit_last_sequence,omitempty"`
-	CreatedAt           time.Time                  `json:"created_at"`
+	Version               int                        `json:"version"`
+	Initialized           bool                       `json:"initialized"`
+	AdminPasswordHash     string                     `json:"admin_password_hash,omitempty"`
+	AdminPasswordSalt     string                     `json:"admin_password_salt,omitempty"`
+	AdminPasswordScheme   string                     `json:"admin_password_scheme,omitempty"`
+	AdminIterations       int                        `json:"admin_iterations,omitempty"`
+	Host                  string                     `json:"host"`
+	Listen                string                     `json:"listen"`
+	StreamPath            string                     `json:"stream_path"`
+	Transport             lc.TransportConfig         `json:"transport"`
+	CertificatePath       string                     `json:"certificate_path"`
+	CertificateKeyPath    string                     `json:"certificate_key_path"`
+	IdentityPath          string                     `json:"identity_path"`
+	Clients               map[string]*ClientRecord   `json:"clients"`
+	Operators             map[string]*OperatorRecord `json:"operators,omitempty"`
+	Notifications         NotificationSettings       `json:"notifications"`
+	Audit                 []AuditEvent               `json:"audit,omitempty"`
+	AuditLastSequence     uint64                     `json:"audit_last_sequence,omitempty"`
+	AuthAudit             []AuthAuditEvent           `json:"auth_audit,omitempty"`
+	AuthAuditLastSequence uint64                     `json:"auth_audit_last_sequence,omitempty"`
+	CreatedAt             time.Time                  `json:"created_at"`
 }
 
 // Store owns the state lock and atomic persistence. No method returns a map
@@ -166,6 +168,11 @@ func newStore(dataDir string) (*Store, error) {
 	for _, event := range st.Audit {
 		if event.Sequence > st.AuditLastSequence {
 			st.AuditLastSequence = event.Sequence
+		}
+	}
+	for _, event := range st.AuthAudit {
+		if event.Sequence > st.AuthAuditLastSequence {
+			st.AuthAuditLastSequence = event.Sequence
 		}
 	}
 	s.state = st
@@ -299,6 +306,7 @@ func (s *Store) snapshot() State {
 	defer s.mu.RUnlock()
 	out := s.state
 	out.Audit = append([]AuditEvent(nil), s.state.Audit...)
+	out.AuthAudit = append([]AuthAuditEvent(nil), s.state.AuthAudit...)
 	out.Clients = make(map[string]*ClientRecord, len(s.state.Clients))
 	for id, rec := range s.state.Clients {
 		copyRec := cloneClientRecord(*rec)

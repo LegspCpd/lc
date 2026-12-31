@@ -1122,6 +1122,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
         notifications: (await call("/api/notifications")).status,
         operators: (await call("/api/operators")).status,
         audit: (await call("/api/audit")).status,
+        authAudit: (await call("/api/auth-audit")).status,
         bundle: (await call("/api/clients/not-issued/bundle")).status,
         transport: (await call("/api/transport", "PUT", { transport: { mode: "grpc" } })).status,
         createClient: (await call("/api/clients", "POST", { name: "Viewer must not issue this" })).status,
@@ -1130,7 +1131,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
     };
   });
   expect(viewerAccess.statuses).toEqual({
-    overview: 200, clients: 200, notifications: 403, operators: 403, audit: 403, bundle: 403,
+    overview: 200, clients: 200, notifications: 403, operators: 403, audit: 403, authAudit: 403, bundle: 403,
     transport: 403, createClient: 403, createOperator: 403
   });
   for (const field of ["host", "listen", "stream_path", "server_public_key", "certificate_fingerprint"]) {
@@ -1166,6 +1167,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await primaryNav.getByRole("button", { name: "Audit trail", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Audit trail", exact: true })).toBeVisible();
   await expect(page.locator(".audit-table tbody tr").first()).toBeVisible();
+  await expect(page.locator('[data-auth-audit-section="sign-ins"]')).toBeVisible();
+  await expect(page.locator(".auth-audit-table tbody tr").first()).toBeVisible();
   await expect(page.locator(".audit-page")).not.toContainText(viewerPassword);
   await expect(page.locator(".audit-page")).not.toContainText(adminPassword);
 
@@ -1178,8 +1181,9 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
   await expect(page.locator(".admin-chip small")).toHaveText("root@lc-relay");
 
-  // The primary administrator can read the same bounded record as the API,
-  // newest first. Sign-ins and the viewer's forbidden mutations are absent.
+  // The primary administrator can read the same bounded mutation record as
+  // the API, newest first. The viewer's forbidden mutations are absent, while
+  // sign-in outcomes appear only in their separate ring below it.
   await primaryNav.getByRole("button", { name: "Audit trail", exact: true }).click();
   const auditPage = page.locator(".audit-page");
   await expect(page.getByRole("heading", { name: "Audit trail", exact: true })).toBeVisible();
@@ -1242,6 +1246,99 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(auditPage).not.toContainText(webhookToken);
   await expect(auditPage).not.toContainText(viewerPassword);
   await expect(auditPage).not.toContainText(adminPassword);
+
+  // Sign-in outcomes are a separate read-only projection. Failed attempts
+  // (including a renamed account's old name) and successful built-in, viewer
+  // and named-admin sign-ins are visible without ever exposing a password.
+  const authSection = auditPage.locator('[data-auth-audit-section="sign-ins"]');
+  await expect(authSection).toBeVisible();
+  await expect(authSection.getByRole("heading", { name: "Administrator sign-in outcomes", exact: true })).toBeVisible();
+  await expect(authSection.locator("button, input, select, textarea, a[href]")).toHaveCount(0);
+  const authResponse = await page.evaluate(async () => {
+    const response = await fetch("/api/auth-audit", { credentials: "same-origin", cache: "no-store", headers: { "X-LC-Request": "dashboard" } });
+    return { status: response.status, body: await response.json() };
+  });
+  expect(authResponse.status).toBe(200);
+  const signInTrail = authResponse.body;
+  expect(signInTrail.capacity).toBe(128);
+  expect(signInTrail.events.length).toBeGreaterThan(0);
+  expect(signInTrail.events.length).toBeLessThanOrEqual(signInTrail.capacity);
+  expect(signInTrail.total_recorded).toBeGreaterThanOrEqual(signInTrail.events.length);
+  for (let i = 1; i < signInTrail.events.length; i++) {
+    expect(signInTrail.events[i - 1].sequence).toBeGreaterThan(signInTrail.events[i].sequence);
+  }
+  for (const event of signInTrail.events) {
+    expect(["success", "failure"]).toContain(event.outcome);
+    expect(event.method).toBe("POST");
+    expect(event.path).toBe("/api/auth/login");
+    expect(typeof event.name).toBe("string");
+    expect(event.name.length).toBeGreaterThan(0);
+    expect(event.name).not.toMatch(/[\u0000-\u001f\u007f]/);
+    if (event.outcome === "failure") {
+      expect(event.status).toBe(401);
+      expect(event.operator).toBeUndefined();
+      expect(event.role).toBeUndefined();
+    } else {
+      expect(event.status).toBe(200);
+      expect(["admin", "viewer"]).toContain(event.role);
+    }
+  }
+  const failedPrimary = signInTrail.events.find(event => event.outcome === "failure" && event.name === "Primary administrator");
+  expect(failedPrimary).toBeDefined();
+  const renamedViewerFailure = signInTrail.events.find(event => event.outcome === "failure" && event.name === "E2E Viewer");
+  expect(renamedViewerFailure).toBeDefined();
+  const viewerSuccess = signInTrail.events.find(event => event.outcome === "success" && event.name === "E2E Reader");
+  expect(viewerSuccess).toBeDefined();
+  expect(viewerSuccess.role).toBe("viewer");
+  expect(typeof viewerSuccess.operator).toBe("string");
+  const namedAdminSuccess = signInTrail.events.find(event => event.outcome === "success" && event.name === "E2E Admin");
+  expect(namedAdminSuccess).toBeDefined();
+  expect(namedAdminSuccess.role).toBe("admin");
+  expect(typeof namedAdminSuccess.operator).toBe("string");
+  const primarySuccess = signInTrail.events.find(event => event.outcome === "success" && event.name === "Primary administrator");
+  expect(primarySuccess).toBeDefined();
+  expect(primarySuccess.role).toBe("admin");
+  expect(primarySuccess.operator).toBeUndefined();
+  expect(signInTrail.events[0]).toEqual(primarySuccess);
+  const serializedSignIns = JSON.stringify(signInTrail);
+  for (const secret of [password, "definitely-the-wrong-password", viewerPassword, adminPassword]) {
+    expect(serializedSignIns).not.toContain(secret);
+  }
+  await expect(authSection.locator('[data-auth-audit-stat="total"] strong')).toHaveText(nf.format(signInTrail.total_recorded));
+  await expect(authSection.locator('[data-auth-audit-stat="retained"] strong')).toHaveText(nf.format(signInTrail.events.length));
+  await expect(authSection.locator('[data-auth-audit-stat="capacity"] strong')).toHaveText("128");
+  const signInRows = authSection.locator(".auth-audit-table tbody tr");
+  await expect(signInRows).toHaveCount(signInTrail.events.length);
+  const newestSignInRow = signInRows.first();
+  await expect(newestSignInRow).toHaveAttribute("data-auth-audit-sequence", String(primarySuccess.sequence));
+  await expect(newestSignInRow).toHaveAttribute("data-auth-audit-outcome", "success");
+  await expect(newestSignInRow.locator(".audit-sequence")).toHaveText(`#${nf.format(primarySuccess.sequence)}`);
+  await expect(newestSignInRow.locator(".audit-time")).toHaveAttribute("datetime", primarySuccess.timestamp);
+  await expect(newestSignInRow.locator(".audit-time")).not.toHaveText("—");
+  await expect(newestSignInRow.locator(".auth-audit-outcome")).toHaveText("Succeeded");
+  await expect(newestSignInRow.locator(".auth-audit-outcome")).toHaveClass(/success/);
+  await expect(newestSignInRow.locator(".auth-audit-account-text strong")).toHaveText("Primary administrator");
+  await expect(newestSignInRow.locator(".auth-audit-role.admin")).toHaveText("Administrator");
+  await expect(newestSignInRow.locator(".audit-method")).toHaveText("POST");
+  await expect(newestSignInRow.locator(".audit-status")).toHaveText("200");
+  await expect(newestSignInRow.locator(".audit-path")).toHaveText("/api/auth/login");
+  const viewerFailureRow = authSection.locator('.auth-audit-table tr[data-auth-audit-outcome="failure"]', { hasText: "E2E Viewer" });
+  await expect(viewerFailureRow).toHaveCount(1);
+  await expect(viewerFailureRow.locator(".auth-audit-outcome")).toHaveText("Failed");
+  await expect(viewerFailureRow.locator(".auth-audit-outcome")).toHaveClass(/failure/);
+  await expect(viewerFailureRow.locator(".auth-audit-role.none")).toHaveText("—");
+  await expect(viewerFailureRow.locator(".audit-status")).toHaveText("401");
+  await expect(viewerFailureRow.locator(".audit-status")).toHaveAttribute("data-outcome", "failure");
+  const viewerSuccessRow = authSection.locator(".auth-audit-table tbody tr", { hasText: "E2E Reader" });
+  await expect(viewerSuccessRow).toHaveCount(1);
+  await expect(viewerSuccessRow.locator(".auth-audit-outcome")).toHaveText("Succeeded");
+  await expect(viewerSuccessRow.locator(".auth-audit-role.viewer")).toHaveText("Viewer");
+  const shortOperator = id => id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
+  await expect(viewerSuccessRow.locator(".auth-audit-account-text span")).toHaveText(shortOperator(viewerSuccess.operator));
+  await expect(authSection).not.toContainText(password);
+  await expect(authSection).not.toContainText("definitely-the-wrong-password");
+  await expect(authSection).not.toContainText(viewerPassword);
+  await expect(authSection).not.toContainText(adminPassword);
 
   expect(jsErrors, `uncaught browser errors: ${jsErrors.join(" | ")}`).toEqual([]);
   expect(serverErrors, `unexpected 5xx responses: ${serverErrors.join(" | ")}`).toEqual([]);

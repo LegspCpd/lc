@@ -147,6 +147,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", a.handleLogout)
 	mux.HandleFunc("GET /api/overview", a.view(a.handleOverview))
 	mux.HandleFunc("GET /api/audit", a.auth(a.handleAuditHistory))
+	mux.HandleFunc("GET /api/auth-audit", a.auth(a.handleAuthAuditHistory))
 	mux.HandleFunc("PUT /api/transport", a.audited("transport.update", a.handleUpdateTransport))
 	mux.HandleFunc("GET /api/notifications", a.auth(a.handleGetNotifications))
 	mux.HandleFunc("PUT /api/notifications", a.audited("notifications.update", a.handleUpdateNotifications))

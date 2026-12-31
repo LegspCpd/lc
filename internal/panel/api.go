@@ -191,6 +191,15 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !valid {
 		time.Sleep(180 * time.Millisecond)
+		// Failed attempts live in their own bounded ring. A persistence error
+		// must not turn a rejected credential into an authenticated session.
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    authAuditPrimaryName,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusUnauthorized,
+		})
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -206,7 +215,26 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := a.sessions.create()
 	if err != nil {
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    authAuditPrimaryName,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusInternalServerError,
+		})
 		writeError(w, http.StatusInternalServerError, "could not create session")
+		return
+	}
+	if err := a.recordAuthAudit(AuthAuditEvent{
+		Outcome: authAuditOutcomeSuccess,
+		Name:    authAuditPrimaryName,
+		Role:    operatorRoleAdmin,
+		Method:  http.MethodPost,
+		Path:    authAuditLoginPath,
+		Status:  http.StatusOK,
+	}); err != nil {
+		a.sessions.revoke(token)
+		writeError(w, http.StatusInternalServerError, "sign-in audit record could not be saved")
 		return
 	}
 	a.setSessionCookie(w, r, token)
@@ -215,6 +243,10 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req passwordRequest) {
 	name, validName := operatorLoginName(req.Username)
+	attemptName := authAuditAttemptName(req.Username)
+	if validName {
+		attemptName = name
+	}
 	var rec OperatorRecord
 	var found bool
 	if validName {
@@ -236,12 +268,39 @@ func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req pa
 	valid = valid && found && rec.Enabled
 	if !valid {
 		time.Sleep(180 * time.Millisecond)
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    attemptName,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusUnauthorized,
+		})
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	token, err := a.sessions.createOperator(rec)
 	if err != nil {
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    rec.Name,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusInternalServerError,
+		})
 		writeError(w, http.StatusInternalServerError, "could not create session")
+		return
+	}
+	if err := a.recordAuthAudit(AuthAuditEvent{
+		Outcome:  authAuditOutcomeSuccess,
+		Name:     rec.Name,
+		Operator: rec.ID,
+		Role:     rec.Role,
+		Method:   http.MethodPost,
+		Path:     authAuditLoginPath,
+		Status:   http.StatusOK,
+	}); err != nil {
+		a.sessions.revoke(token)
+		writeError(w, http.StatusInternalServerError, "sign-in audit record could not be saved")
 		return
 	}
 	a.setSessionCookie(w, r, token)
