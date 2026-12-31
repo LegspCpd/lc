@@ -107,8 +107,57 @@ JSON schema（`lc-traffic-report/v1`、`lc-traffic-compare/v1`）与全部统计
 
 ## 候选与正式证据
 
-待 GitHub Actions 托管运行结果回填。
+实现提交为 `b96bbb0aab451241d47c19e601021e1abdd37b01`
+（`feat(traffic): read pcapng captures in offline diagnostics`）。其 main 上
+[Test #52990392123](https://github.com/LegspCpd/lc/actions/runs/52990392123)
+3/3（北京时间 23:26:12–23:27:35）、
+[Build #52990392125](https://github.com/LegspCpd/lc/actions/runs/52990392125)
+18/18（23:26:12–23:27:40）；非标签
+[Acceptance and Release #52990605569](https://github.com/LegspCpd/lc/actions/runs/52990605569)
+（23:27:42–23:30:14）完成暂存以及默认/rootless 两条真实 Chromium 验收，
+按设计跳过发布与公开下载作业，不能当作正式发布证据。所有编译、竞态、
+测试、真实安装验收与构建只在 GitHub Actions 执行，本地仅做静态格式化与
+差异检查。
 
 ### 正式标签与公开产物
 
-正式标签与公开资产证据待发布后回填。
+附注标签 `v2.47.0`（对象 `0b71236f061fe0be0a7871070a7cd2fb5db85355`）
+指向上述 `b96bbb0`。正式标签触发的
+[Test #52991143769](https://github.com/LegspCpd/lc/actions/runs/52991143769)
+于北京时间 23:31:18 开始、23:32:54 完成，三个作业全部成功：
+Dashboard 类型检查/Vite（23:31:21–23:31:33）、Linux amd64 测试
+（23:31:39–23:32:26）以及 Race/格式化/shell/浏览器测试语法
+（23:31:35–23:32:54）。其中 Linux amd64 测试包含新增 pcapng 合成夹具单测
+与全部既有 classic pcap、比较及回归测试。
+[Build #52991143722](https://github.com/LegspCpd/lc/actions/runs/52991143722)
+于 23:31:18 开始、23:32:38 完成，18 个作业全部成功。
+
+[Acceptance and Release #52991349916](https://github.com/LegspCpd/lc/actions/runs/52991349916)
+于 23:32:40 开始、23:36:41 完成，六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 23:32:42–23:33:41 | 核对测试结果并暂存发布制品 |
+| Default install + real Chromium acceptance | 23:33:43–23:35:04 | 默认/root 安装与真实浏览器既有验收，`4 passed (40.3s)` |
+| Rootless user install + real Chromium acceptance | 23:33:43–23:35:19 | 普通用户安装与真实浏览器既有验收，`4 passed (48.4s)` |
+| Publish tagged release assets | 23:35:21–23:36:15 | 发布正式标签资产 |
+| Download published Linux release and smoke-test install | 23:36:17–23:36:40 | 下载公开 Linux 产物并实装、卸载 |
+| Download published Linux release and smoke-test rootless install | 23:36:17–23:36:26 | 无 sudo 下载、安装并卸载 |
+
+公开 Release [lc v2.47.0](https://github.com/LegspCpd/lc/releases/tag/v2.47.0)
+（ID `505532909`）于 23:36:12 发布，非草稿、非预发布。GitHub API 报告
+**36 个资产、273157785 字节**：17 个 Linux/Android 目标压缩包、对应的
+17 个独立 `.sha256`、总表 `SHA256SUMS` 与 `install.sh`，全部为已上传状态
+且均带 SHA-256 摘要。本次另行从公开 Release 下载全部 36 个文件：17 个
+压缩包的 SHA-256 与 `SHA256SUMS` 逐项匹配，17 个独立 `.sha256` 与总表
+一致；再将每个本地文件的 SHA-256 与 GitHub API 的 `digest` 逐一比较，
+36 项全部一致、零不匹配。作为定位值，公开 `lc-linux-amd64.tar.gz`
+（16783891 字节）的 SHA-256 是
+`91bf624cb8ce18ff30980a3251aac34ccb8b7fb7628bdedf8c490b877deba69c`，
+`install.sh`（7862 字节）是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS`（1506 字节）是
+`360c28d8e9f6f4f30d3ca9c76adc5326f20b3fe0f3b4ea880923ad27b49d6205`。
+这些证据确认本版解析器单测、既有回归、构建、安装、公开下载与校验链通过；
+真实浏览器验收运行的是既有控制台用例，不是 pcapng 界面（本版无界面改动），
+也不构成真实抓包拟合、抗探测或不可区分性证明。
