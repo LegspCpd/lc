@@ -86,8 +86,48 @@ TLS key exchange`）的公开流水线如下，时间为 UTC：
 | [Test 52905222001](https://github.com/LegspCpd/lc/actions/runs/52905222001) | 成功，`2026-12-31T05:01:30Z` 更新；三个作业全部成功：Dashboard typecheck/Vite（`05:00:08Z`）、Linux amd64 测试（`05:01:07Z`）、竞态/格式/脚本/浏览器测试语法（`05:01:30Z`）。 |
 | [Build 52905221975](https://github.com/LegspCpd/lc/actions/runs/52905221975) | 成功，`2026-12-31T05:01:01Z` 更新；18/18 作业成功，包含嵌入仪表盘、Linux 与 Android 各目标构建及发布制品上传。 |
 
-这些候选结果是单元、回环集成、竞态和跨平台编译证据。正式标签触发的真实
-安装、Chromium 和公开下载验收及资产摘要，在发布后记录于
-[v2.42.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.42.0)
-和本仓库发布文档的验证提交；不将回环结果表述为抗量子攻击实测、完整
-后量子安全或公网性能。
+这些候选结果是单元、回环集成、竞态和跨平台编译证据；不将回环结果表述为
+抗量子攻击实测、完整后量子安全或公网性能。
+
+## 正式标签与公开产物核验
+
+在上述文档提交 `0d469ac567ca27821b04a6346ec8d9fc7cbd3f2b` 上创建并推送
+附注标签 `v2.42.0`。标签自身触发的 Test
+[52905972216](https://github.com/LegspCpd/lc/actions/runs/52905972216)
+（`2026-12-31T05:08:13Z` 更新）与 Build
+[52905972224](https://github.com/LegspCpd/lc/actions/runs/52905972224)
+（`05:07:04Z` 更新）均成功；正式 [Acceptance and Release
+52906130227](https://github.com/LegspCpd/lc/actions/runs/52906130227)
+于 `05:11:31Z` 以 `completed/success` 结束，六项作业全部成功，时间为 UTC：
+
+- `Verify tests and stage artifacts` 在 `05:07:13Z–05:08:52Z` 成功，解析的
+  目标为 `v2.42.0 @ 0d469ac567ca27821b04a6346ec8d9fc7cbd3f2b` 且
+  `release=1`。它下载触发 Build 的制品并检查平台目标齐全，打包、校验和
+  暂存安装器的实际步骤为 `05:08:14Z–05:08:41Z`，上传暂存集至 `05:08:50Z`。
+- 默认安装的真实 Chromium 作业 `05:08:54Z–05:10:10Z` 成功；实际执行
+  `Install with defaults, exercise actual dashboard, then remove it` 为
+  `05:09:22Z–05:10:07Z`。普通用户 rootless 安装的真实 Chromium 作业
+  `05:08:54Z–05:10:25Z` 成功；实际以普通 runner 安装、操作双平面并卸载
+  为 `05:09:30Z–05:10:22Z`。两者验证既有仪表盘、两种安装形态、升级后的
+  回归以及本版新增的混合策略勾选、应用持久化、切指纹清空和 bundle 状态；
+  它们不是后量子攻击、独立实现互通、吞吐或抗探测测试。
+- `Publish tagged release assets` 于 `05:10:31Z–05:11:03Z` 成功，发布
+  步骤为 `05:10:36Z–05:11:01Z`。公开
+  [v2.42.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.42.0)
+  的 API `id` 为 `504937757`，`published_at` 为 `2026-12-31T05:11:01Z`，
+  非草稿、非预发布，共 36 项资产、268733420 字节，每项都有 API `digest`。
+- 两条公开下载安装作业随后均成功：无 sudo 路径 `05:11:06Z–05:11:16Z`，
+  实际下载、安装和卸载为
+  `05:11:10Z–05:11:14Z`；root 的 systemd 路径
+  `05:11:06Z–05:11:30Z`，实际下载安装并清理为 `05:11:18Z–05:11:28Z`。
+
+在独立目录经 [v2.42.0 Release](https://github.com/LegspCpd/lc/releases/tag/v2.42.0)
+的公开下载 URL 重新取回全部 36 项资产，逐项实测字节数与 API `size` 一致，
+复算 SHA-256 与 API `sha256:` 摘要一致（36/36，0 不符），下载总数与 API
+均为 268733420 字节。`SHA256SUMS` 的 17 行平台归档摘要全部复算匹配，17
+份旁置 `.sha256` 均与对应归档摘要一致，0 不符。`install.sh` 实测 7862
+字节，SHA-256 为
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+与 Release API 摘要相同；它不属于 `SHA256SUMS` 的校验对象。公开证据只
+证明本次制品的发布、下载、安装回归和摘要一致，不把可选的外层混合密钥
+交换策略表述为完整后量子安全、密码学审计或独立对端互操作结论。
