@@ -1,6 +1,6 @@
 # lc v2.48.0 — 离线流量诊断只读支持 gzip 压缩输入
 
-发布日期：待正式发布后回填。
+发布日期：2027-01-01。
 
 本版为实验性离线诊断命令 `lc traffic-report` 与 `lc traffic-compare` 的文件
 输入增加 gzip 透明读取：文件内容以 gzip magic `1f 8b` 开头时先流式解压，再
@@ -75,11 +75,59 @@
 
 ## 候选与正式证据
 
-实现提交与 main 上的 Test、Build、非标签 Acceptance 结果待 GitHub Actions
-运行后回填。所有编译、竞态、测试、构建、真实安装验收只在 GitHub Actions
-执行，本地仅做静态格式化与差异检查。
+实现提交为 `df1e7e5dc7f8250780e4be89f7e8f5592babc80d`
+（`feat(traffic): accept gzip-compressed capture inputs`，北京时间
+2027-01-01 00:02:40）。其 main 上
+[Test #52995793984](https://github.com/LegspCpd/lc/actions/runs/52995793984)
+3/3（北京时间 00:02:47–00:04:39）、
+[Build #52995794030](https://github.com/LegspCpd/lc/actions/runs/52995794030)
+18/18（00:02:47–00:04:18）；非标签
+[Acceptance and Release #52996033577](https://github.com/LegspCpd/lc/actions/runs/52996033577)
+（00:04:21–00:07:02）完成暂存以及默认/rootless 两条真实 Chromium 验收，
+按设计跳过发布与公开下载作业，不能当作正式发布证据。所有编译、竞态、
+测试、真实安装验收与构建只在 GitHub Actions 执行，本地仅做 `gofmt` 与
+`git diff --check` 静态格式化/差异检查。
 
 ### 正式标签与公开产物
 
-正式标签 `v2.48.0` 的 Test/Build/Acceptance、Release ID、资产数与字节数、
-独立下载核验与 SHA-256 定位值待发布后回填。
+附注标签 `v2.48.0`（对象 `60ed8cf6f33d670fc0dad13a1e87b1e9e11185cd`）
+指向上述 `df1e7e5`。正式标签触发的
+[Test #52996511806](https://github.com/LegspCpd/lc/actions/runs/52996511806)
+于北京时间 00:07:30 开始、00:09:23 完成，三个作业全部成功：
+Dashboard 类型检查/Vite（00:07:37–00:07:50）、Linux amd64 测试
+（00:07:55–00:08:39）以及 Race/格式化/shell/浏览器测试语法
+（00:07:52–00:09:22）。其中 Linux amd64 测试编译并运行新增 gzip 合成夹具
+单测（五个顶层测试）与全部既有 classic pcap、pcapng、比较及回归测试。
+[Build #52996511871](https://github.com/LegspCpd/lc/actions/runs/52996511871)
+于 00:07:30 开始、00:08:42 完成，18 个作业全部成功。
+
+[Acceptance and Release #52996693989](https://github.com/LegspCpd/lc/actions/runs/52996693989)
+于 00:08:43 开始、00:13:18 完成，六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 00:08:46–00:10:00 | 核对测试结果并暂存发布制品 |
+| Default install + real Chromium acceptance | 00:10:03–00:11:43 | 默认/root 安装与真实浏览器既有验收，`4 passed (43.2s)` |
+| Rootless user install + real Chromium acceptance | 00:10:03–00:11:53 | 普通用户安装与真实浏览器既有验收，`4 passed (42.6s)` |
+| Publish tagged release assets | 00:12:00–00:12:53 | 发布正式标签资产 |
+| Download published Linux release and smoke-test install | 00:12:56–00:13:18 | 下载公开 Linux 产物并实装、卸载 |
+| Download published Linux release and smoke-test rootless install | 00:12:56–00:13:08 | 无 sudo 下载、安装并卸载 |
+
+公开 Release [lc v2.48.0](https://github.com/LegspCpd/lc/releases/tag/v2.48.0)
+（ID `505573238`）于北京时间 00:12:50 发布
+（GitHub API `published_at` 为 `2026-12-31T16:12:50Z`），非草稿、非预发布。
+GitHub API 报告 **36 个资产、273317180 字节**：17 个 Linux/Android 目标
+压缩包、对应的 17 个独立 `.sha256`、总表 `SHA256SUMS` 与 `install.sh`，全部
+为已上传状态且均带 `sha256:` 摘要。本次另行从公开 Release 下载全部 36 个
+文件（273317180 字节）：17 个压缩包的 SHA-256 与 `SHA256SUMS` 逐项匹配，
+17 个独立 `.sha256` 与总表一致；再将每个本地文件的 SHA-256 与 GitHub API
+的 `digest` 逐一比较，36 项全部一致、零不匹配。作为定位值，公开
+`lc-linux-amd64.tar.gz`（16787775 字节）的 SHA-256 是
+`2aed830803b6d5e4bd6ce61589a4ce7314255d7e0b727314897a850cb7043f49`，
+`install.sh`（7862 字节）是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS`（1506 字节）是
+`9902c388f8734d0f36dbb82e1e9a5ba9c834a8fe0b5e2523a777dabde4564594`。
+这些证据确认本版 gzip 输入单测、既有回归、构建、安装、公开下载与校验链
+通过；真实浏览器验收运行的是既有控制台用例，不是 gzip 界面（本版无界面
+改动），也不构成真实压缩抓包、抗解压炸弹压测或抗探测证明。
