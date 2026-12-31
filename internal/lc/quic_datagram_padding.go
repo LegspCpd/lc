@@ -3,7 +3,7 @@ package lc
 import "encoding/binary"
 
 // LC1P is an opt-in, fixed-length envelope around one complete native
-// datagram (LC1D or LC1F). It does not encrypt: QUIC already protects the
+// datagram (LC1D, LC1F or LC1E). It does not encrypt: QUIC already protects the
 // datagram. Padding only removes length variation among this peer's outbound
 // native datagrams; it does not hide timing, direction, counts, reliable
 // streams, or outer QUIC packet sizes.
@@ -16,7 +16,7 @@ const (
 	MinQUICDatagramPaddingSize = MinQUICDatagramFragmentSize + nativeDatagramPaddingHeaderSize
 )
 
-// padNativeDatagram wraps one complete LC1D or LC1F message and pads it with
+// padNativeDatagram wraps one complete LC1D, LC1F or LC1E message and pads it with
 // zero bytes to exactly target bytes. The inner length is explicit, so an
 // inner message ending in zero bytes is preserved. Callers own both slices.
 func padNativeDatagram(inner []byte, target int) ([]byte, error) {
@@ -30,7 +30,7 @@ func padNativeDatagram(inner []byte, target int) ([]byte, error) {
 	return wire, nil
 }
 
-// unpadNativeDatagram returns a view of the inner LC1D or LC1F bytes. It
+// unpadNativeDatagram returns a view of the inner LC1D, LC1F or LC1E bytes. It
 // rejects malformed lengths and non-zero padding. The caller still validates
 // the inner message, including whether this receiver enabled LC1F handling.
 func unpadNativeDatagram(wire []byte) ([]byte, error) {

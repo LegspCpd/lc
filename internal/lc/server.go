@@ -472,6 +472,7 @@ func (s *Server) serveCarrierCounted(records *countingReadWriteCloser, mode stri
 			transport := s.transportSnapshot()
 			conn.nativeFragmentSize = transport.QUICDatagramFragmentSize
 			conn.nativeFragmentRedundancy = transport.QUICDatagramFragmentRedundancy
+			conn.nativeDatagramFEC = transport.QUICDatagramFEC
 			conn.nativeDatagramPadding = transport.QUICDatagramPadding
 			conn.nativeDatagramJitter = time.Duration(transport.QUICDatagramJitterMS) * time.Millisecond
 		}

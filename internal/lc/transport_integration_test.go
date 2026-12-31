@@ -36,7 +36,7 @@ func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string,
 	}
 	sc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: FingerprintGo, TLSHybridPQ: shapingConfig.TLSHybridPQ, InnerHybridPQ: shapingConfig.InnerHybridPQ, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
 		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount,
-		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword, QUICDatagrams: shapingConfig.QUICDatagrams, QUICDatagramFragmentSize: shapingConfig.QUICDatagramFragmentSize, QUICDatagramFragmentRedundancy: shapingConfig.QUICDatagramFragmentRedundancy, QUICDatagramPadding: shapingConfig.QUICDatagramPadding, QUICDatagramJitterMS: shapingConfig.QUICDatagramJitterMS}
+		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword, QUICDatagrams: shapingConfig.QUICDatagrams, QUICDatagramFragmentSize: shapingConfig.QUICDatagramFragmentSize, QUICDatagramFragmentRedundancy: shapingConfig.QUICDatagramFragmentRedundancy, QUICDatagramFEC: shapingConfig.QUICDatagramFEC, QUICDatagramPadding: shapingConfig.QUICDatagramPadding, QUICDatagramJitterMS: shapingConfig.QUICDatagramJitterMS}
 	relay, err := NewServer(sc)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
@@ -77,7 +77,7 @@ func startTransportIntegrationWithClient(t *testing.T, mode, fingerprint string,
 	cc.CAFile = filepath.Join(dir, "test-ca.pem")
 	cc.Transport = TransportConfig{Mode: mode, Path: StreamPath, Fingerprint: fingerprint, TLSHybridPQ: shapingConfig.TLSHybridPQ, InnerHybridPQ: shapingConfig.InnerHybridPQ, PaddingBlocks: shapingConfig.PaddingBlocks, IdleCoverMS: shapingConfig.IdleCoverMS,
 		TrafficProfile: shapingConfig.TrafficProfile, JitterMS: shapingConfig.JitterMS, ChaffBurst: shapingConfig.ChaffBurst, OpeningPadCount: shapingConfig.OpeningPadCount,
-		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword, QUICDatagrams: shapingConfig.QUICDatagrams, QUICDatagramFragmentSize: shapingConfig.QUICDatagramFragmentSize, QUICDatagramFragmentRedundancy: shapingConfig.QUICDatagramFragmentRedundancy, QUICDatagramPadding: shapingConfig.QUICDatagramPadding, QUICDatagramJitterMS: shapingConfig.QUICDatagramJitterMS}
+		QUICPacketObfuscation: shapingConfig.QUICPacketObfuscation, QUICPacketPassword: shapingConfig.QUICPacketPassword, QUICDatagrams: shapingConfig.QUICDatagrams, QUICDatagramFragmentSize: shapingConfig.QUICDatagramFragmentSize, QUICDatagramFragmentRedundancy: shapingConfig.QUICDatagramFragmentRedundancy, QUICDatagramFEC: shapingConfig.QUICDatagramFEC, QUICDatagramPadding: shapingConfig.QUICDatagramPadding, QUICDatagramJitterMS: shapingConfig.QUICDatagramJitterMS}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
 	if err := os.WriteFile(cc.CAFile, certPEM, 0o600); err != nil {
 		t.Fatalf("write test CA: %v", err)

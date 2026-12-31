@@ -127,6 +127,13 @@ type TransportConfig struct {
 	// require fragmentation and trade extra unreliable traffic for tolerance
 	// of isolated datagram loss. There is no acknowledgement or retransmission.
 	QUICDatagramFragmentRedundancy int `json:"lc_quic_datagram_fragment_redundancy,omitempty"`
+	// QUICDatagramFEC adds one experimental LC1E XOR parity frame per
+	// fragmented native datagram. Together with all but one LC1F data frame
+	// it reconstructs one missing data frame within the reassembly window.
+	// It requires LC1F fragmentation; zero/false preserves the old sender
+	// format. This is single-erasure FEC, not retransmission or a general
+	// packet-loss guarantee.
+	QUICDatagramFEC bool `json:"lc_quic_datagram_fec,omitempty"`
 	// QUICDatagramPadding opt-ins an LC1P envelope that zero-pads every native
 	// datagram to exactly QUICDatagramFragmentSize bytes. It is deterministic
 	// length padding inside QUIC protection, not encryption or timing cover.
@@ -160,6 +167,7 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		QUICDatagrams:                  in.QUICDatagrams,
 		QUICDatagramFragmentSize:       in.QUICDatagramFragmentSize,
 		QUICDatagramFragmentRedundancy: in.QUICDatagramFragmentRedundancy,
+		QUICDatagramFEC:                in.QUICDatagramFEC,
 		QUICDatagramPadding:            in.QUICDatagramPadding,
 		QUICDatagramJitterMS:           in.QUICDatagramJitterMS,
 	}
@@ -230,6 +238,11 @@ func NormalizeTransport(in TransportConfig, legacyPath string) (TransportConfig,
 		}
 		if out.QUICDatagramFragmentRedundancy < 1 || out.QUICDatagramFragmentRedundancy > MaxQUICDatagramFragmentRedundancy {
 			return TransportConfig{}, fmt.Errorf("lc: lc_quic_datagram_fragment_redundancy must be 1-%d extra copies per fragment", MaxQUICDatagramFragmentRedundancy)
+		}
+	}
+	if out.QUICDatagramFEC {
+		if !out.QUICDatagrams || out.Mode != TransportQUIC || out.QUICDatagramFragmentSize == 0 {
+			return TransportConfig{}, errors.New("lc: lc_quic_datagram_fec requires enabled LC1F fragmentation on the QUIC carrier")
 		}
 	}
 	if out.QUICDatagramPadding {

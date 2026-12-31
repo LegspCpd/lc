@@ -57,9 +57,11 @@ func fragmentNativeDatagram(raw []byte, maxFragment int, messageID uint64) ([][]
 }
 
 type pendingNativeDatagram struct {
-	parts    [][]byte
-	received int
-	created  time.Time
+	parts         [][]byte
+	received      int
+	parity        []byte
+	parityLastLen int
+	created       time.Time
 }
 
 // nativeDatagramReassembler is owned by one session's native read loop; it is
@@ -78,7 +80,7 @@ func newNativeDatagramReassembler() *nativeDatagramReassembler {
 }
 
 func (r *nativeDatagramReassembler) add(raw []byte, now time.Time) []byte {
-	if len(raw) <= nativeDatagramFragmentHeaderSize || binary.BigEndian.Uint32(raw[:4]) != nativeDatagramFragmentMagic {
+	if len(raw) <= nativeDatagramFragmentHeaderSize {
 		return nil
 	}
 	for id, entry := range r.pending {
@@ -90,6 +92,13 @@ func (r *nativeDatagramReassembler) add(raw []byte, now time.Time) []byte {
 		if now.Sub(completedAt) > nativeDatagramFragmentLifetime {
 			delete(r.completed, id)
 		}
+	}
+	magic := binary.BigEndian.Uint32(raw[:4])
+	if magic == nativeDatagramParityMagic {
+		return r.addParity(raw, now)
+	}
+	if magic != nativeDatagramFragmentMagic {
+		return nil
 	}
 	messageID := binary.BigEndian.Uint64(raw[4:12])
 	index := int(binary.BigEndian.Uint16(raw[12:14]))
@@ -126,6 +135,65 @@ func (r *nativeDatagramReassembler) add(raw []byte, now time.Time) []byte {
 	}
 	entry.parts[index] = append([]byte(nil), payload...)
 	entry.received++
+	return r.maybeComplete(entry, messageID, now)
+}
+
+// addParity validates and stores one LC1E frame. Invalid parity never creates
+// or mutates a pending message. A parity frame may arrive before or after any
+// of its data frames; completion happens when only one data frame is absent.
+func (r *nativeDatagramReassembler) addParity(raw []byte, now time.Time) []byte {
+	messageID, count, lastLength, parity, ok := parseNativeDatagramParity(raw)
+	if !ok {
+		return nil
+	}
+	entry := r.pending[messageID]
+	if entry == nil {
+		if _, done := r.completed[messageID]; done {
+			return nil
+		}
+		if len(r.pending) >= nativeDatagramFragmentMaxPending {
+			var oldestID uint64
+			var oldest time.Time
+			first := true
+			for id, candidate := range r.pending {
+				if first || candidate.created.Before(oldest) {
+					oldestID, oldest, first = id, candidate.created, false
+				}
+			}
+			delete(r.pending, oldestID)
+		}
+		entry = &pendingNativeDatagram{parts: make([][]byte, count), created: now}
+		r.pending[messageID] = entry
+	}
+	if len(entry.parts) != count {
+		delete(r.pending, messageID)
+		return nil
+	}
+	if entry.parity != nil {
+		return nil
+	}
+	entry.parity = append([]byte(nil), parity...)
+	entry.parityLastLen = lastLength
+	return r.maybeComplete(entry, messageID, now)
+}
+
+// maybeComplete attempts one-erasure recovery when exactly one data frame is
+// missing, then returns the original LC1D bytes only when every LC1F position
+// is present. The recovered frame uses the same header format as the sender.
+func (r *nativeDatagramReassembler) maybeComplete(entry *pendingNativeDatagram, messageID uint64, now time.Time) []byte {
+	count := len(entry.parts)
+	if entry.received == count-1 && entry.parity != nil {
+		missing := -1
+		for index, part := range entry.parts {
+			if part == nil {
+				missing = index
+				break
+			}
+		}
+		if missing >= 0 && recoverNativeDatagramParity(entry.parts, messageID, count, entry.parity, entry.parityLastLen, missing) {
+			entry.received++
+		}
+	}
 	if entry.received != count {
 		return nil
 	}

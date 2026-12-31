@@ -92,6 +92,9 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 	if c.nativeFragmentRedundancy > 0 && c.nativeFragmentSize == 0 {
 		return false, errors.New("lc: native datagram fragment redundancy requires fragmentation")
 	}
+	if c.nativeDatagramFEC && c.nativeFragmentSize == 0 {
+		return false, errors.New("lc: native datagram FEC requires fragmentation")
+	}
 	if c.nativeDatagramPadding && (c.nativeFragmentSize < MinQUICDatagramPaddingSize || c.nativeFragmentSize > MaxQUICDatagramFragmentSize) {
 		return false, errors.New("lc: native datagram padding requires a fragment size of 134-1200 bytes")
 	}
@@ -103,9 +106,17 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 		innerLimit -= nativeDatagramPaddingHeaderSize
 	}
 	if c.nativeFragmentSize > 0 && len(raw) > innerLimit {
-		fragments, err := fragmentNativeDatagram(raw, innerLimit, c.fragmentSeq.Add(1))
+		messageID := c.fragmentSeq.Add(1)
+		fragments, err := fragmentNativeDatagram(raw, innerLimit, messageID)
 		if err != nil {
 			return false, err
+		}
+		var parity []byte
+		if c.nativeDatagramFEC {
+			parity, err = nativeDatagramParityFrame(fragments)
+			if err != nil {
+				return false, err
+			}
 		}
 		if err := c.waitNativeDatagramJitter(); err != nil {
 			return false, err
@@ -132,6 +143,22 @@ func (c *Conn) writeNativeDatagram(id uint64, payload []byte) (bool, error) {
 					}
 					return false, err
 				}
+			}
+		}
+		if parity != nil {
+			wire := parity
+			if c.nativeDatagramPadding {
+				wire, err = padNativeDatagram(parity, c.nativeFragmentSize)
+				if err != nil {
+					return false, err
+				}
+			}
+			if err := c.native.SendDatagram(wire); err != nil {
+				var tooLarge *quic.DatagramTooLargeError
+				if errors.As(err, &tooLarge) {
+					return false, nil
+				}
+				return false, err
 			}
 		}
 		return true, nil

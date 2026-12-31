@@ -136,11 +136,17 @@ func (s *Session) acceptNativeDatagram(raw []byte, now time.Time) []byte {
 		}
 		raw = inner
 	}
-	if len(raw) >= 4 && binary.BigEndian.Uint32(raw[:4]) == nativeDatagramFragmentMagic {
-		if s.nativeFragments == nil {
+	if len(raw) >= 4 {
+		magic := binary.BigEndian.Uint32(raw[:4])
+		if magic == nativeDatagramParityMagic && !s.conn.nativeDatagramFEC {
 			return nil
 		}
-		raw = s.nativeFragments.add(raw, now)
+		if magic == nativeDatagramFragmentMagic || magic == nativeDatagramParityMagic {
+			if s.nativeFragments == nil {
+				return nil
+			}
+			raw = s.nativeFragments.add(raw, now)
+		}
 	}
 	return raw
 }
