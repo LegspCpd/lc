@@ -63,4 +63,56 @@
 
 ## 候选与正式证据
 
-正式标签与公开资产证据待发布后回填。
+实现提交为 `940a3e9db6e04c2db8f81ecbf86d08d57e7715c8`
+（`feat(panel): expose QUIC datagram parity recovery in dashboard and
+bundles`）。其 main 上
+[Test #52970777067](https://github.com/LegspCpd/lc/actions/runs/52970777067)
+3/3（北京时间 21:11:53–21:13:27）、
+[Build #52970777028](https://github.com/LegspCpd/lc/actions/runs/52970777028)
+18/18（21:11:53–21:13:02）；非标签
+[Acceptance and Release #52970947919](https://github.com/LegspCpd/lc/actions/runs/52970947919)
+（21:13:04–21:16:01）完成暂存以及默认/rootless 两条真实 Chromium 验收，
+按设计跳过发布与公开下载作业，不能当作正式发布证据。所有编译、竞态、
+测试、真实安装验收与构建只在 GitHub Actions 执行，本地仅做静态格式化与
+差异检查。
+
+### 正式标签与公开产物
+
+附注标签 `v2.46.0`（对象 `ec7b1ffe7b744129cc2c923ed1d92e92e66dce22`）
+指向上述 `940a3e9`。正式标签触发的
+[Test #52971762072](https://github.com/LegspCpd/lc/actions/runs/52971762072)
+于北京时间 21:18:49 开始、21:20:26 完成，三个作业全部成功：
+Dashboard 类型检查/Vite（21:18:54–21:19:05）、Linux amd64 测试
+（21:19:12–21:19:59）以及 Race/格式化/shell/浏览器测试语法
+（21:19:11–21:20:26）。
+[Build #52971762083](https://github.com/LegspCpd/lc/actions/runs/52971762083)
+于 21:18:49 开始、21:20:12 完成，18 个作业全部成功。
+
+[Acceptance and Release #52971963703](https://github.com/LegspCpd/lc/actions/runs/52971963703)
+于 21:20:13 开始、21:24:14 完成，六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 21:20:20–21:21:05 | 核对测试结果并暂存发布制品 |
+| Default install + real Chromium acceptance | 21:21:07–21:22:49 | 默认/root 安装与真实浏览器验收，`4 passed (41.2s)` |
+| Rootless user install + real Chromium acceptance | 21:21:07–21:22:33 | 普通用户安装与真实浏览器验收，`4 passed (47.3s)` |
+| Publish tagged release assets | 21:23:06–21:23:53 | 发布正式标签资产 |
+| Download published Linux release and smoke-test install | 21:23:55–21:24:13 | 下载公开 Linux 产物并实装、卸载 |
+| Download published Linux release and smoke-test rootless install | 21:23:55–21:24:01 | 无 sudo 下载、安装并卸载 |
+
+公开 Release [lc v2.46.0](https://github.com/LegspCpd/lc/releases/tag/v2.46.0)
+（ID `505391023`）于 21:23:51 发布，非草稿、非预发布。GitHub API 报告
+**36 个资产、272867037 字节**：17 个 Linux/Android 目标压缩包、对应的
+17 个独立 `.sha256`、总表 `SHA256SUMS` 与 `install.sh`，全部为已上传状态
+且均带 SHA-256 摘要。本次另行从公开 Release 下载全部 36 个文件：17 个
+压缩包的 SHA-256 与 `SHA256SUMS` 逐项匹配，17 个独立 `.sha256` 与总表
+一致；再将每个本地文件的 SHA-256 与 GitHub API 的 `digest` 逐一比较，
+36 项全部一致、零不匹配。作为定位值，公开 `lc-linux-amd64.tar.gz` 的
+SHA-256 是
+`1981f285f117242f6971a3d9345958bf4a6a4da68bfeba8c7d1979106fab449c`，
+`install.sh` 是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS` 是
+`fa139197f9ada30178eed76ecac3ae3869de537c6e35c8de9ff5681f246f4452`。
+这些证据确认面板接线、测试、安装、公开下载与校验链通过；不改变上文
+实验范围和旧客户端兼容边界。
