@@ -126,6 +126,15 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.38.0` 为 `lc probe` 增加默认关闭、仅显式启用的排序候选导出：
+`-rank -save-ranked NEW_FILE`（不能再指定 `-node`）先按原规则探测全部启用
+节点并写出报告；只有全部成功才把排序后的启用节点排在新候选前面，原样保留
+禁用节点在末尾及其余 fleet 字段，排他创建 `0600` 新文件。它不覆盖源
+`fleet.json`、不热加载运行中的 fleet、不改策略、SOCKS 凭据、子配置或服务端；
+候选仍是实验性人工审阅材料，`round-robin` 不会变为 `priority`，之后须由
+操作者另行启动，且可能含本地明文凭据。用法、路径转换及失败边界见
+[docs/PROBE.md](docs/PROBE.md#导出排序后的候选配置v2380实验性)。
+
 `v2.37.0` 为上述实验性原生 QUIC 数据报增加默认关闭的发送前随机延迟：
 `lc_quic_datagram_jitter_ms` 取整数 `0..500`，`0` 保持旧行为；非零须为
 `quic` 载体且启用 `lc_quic_datagrams`，不要求启用分片、冗余或填充。
@@ -254,7 +263,9 @@ UDP，不是 Hysteria/其它 QUIC 客户端兼容层，也未为本机 TUN、第
 辅助。单轮按 `latency_ms`、多轮按 `rtt_median_ms` 将成功节点从低到高排列，
 失败节点统一置后；同分及失败节点保留原配置中的相对顺序。它只重排本次
 诊断报告，显式指定时 JSON 顶层才增加 `ranked_by`，不写回 `fleet.json`，
-不改变运行中 fleet 的优先级、冷却、轮转或已有连接。排序不是自动选路、
+不改变运行中 fleet 的优先级、冷却、轮转或已有连接。`v2.38.0` 允许在同一
+显式排序且全部成功时另存新候选文件，仍不改源配置或运行实例；导出边界见
+[docs/PROBE.md](docs/PROBE.md#导出排序后的候选配置v2380实验性)。排序不是自动选路、
 吞吐测速、丢包测量或长期服务质量结论；口径与示例见
 [docs/PROBE.md](docs/PROBE.md)，发布证据见
 [v2.33.0 发布说明](docs/RELEASE_v2.33.0.md)。
@@ -365,7 +376,7 @@ LC-1 中继，不提供自动登录、管理员身份映射/RBAC、CRL/OCSP 或�
 范围见 [v2.19.1 发布说明](docs/RELEASE_v2.19.1.md)。
 
 **`v2.18.0` 的实验增量**是面向 fleet 节点的主动存活探测
-`lc probe -config fleet.json [-node NAME] [-timeout 5s] [-json]`。它按顺序
+`lc probe -config fleet.json [-node NAME] [-timeout 5s] [-samples N] [-rank] [-save-ranked NEW_FILE] [-json]`。它按顺序
 对启用的节点发起真实 LC-1 会话，并在服务器完成认证准入后，通过新的加密
 16 字节 nonce `PING` / `PONG` 控制帧确认双向存活，报告向上取整的握手总耗时
 或失败原因。它不打开 SOCKS 目标流，不测网站、DNS、带宽或纯网络 RTT，也不

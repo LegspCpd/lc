@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -285,5 +287,119 @@ func TestRankedProbeReportAdvertisesBasisOnlyWhenRequested(t *testing.T) {
 	}
 	if !strings.HasPrefix(human.String(), "node \"slow-setup\"") {
 		t.Fatalf("human output was not reordered: %s", human.String())
+	}
+}
+
+func TestProbeSaveRankedRejectsInvalidCombinationsBeforeLoadingFleet(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "does-not-exist.json")
+	output := filepath.Join(dir, "candidate.json")
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "requires rank",
+			args: []string{"-config", missing, "-save-ranked", output},
+			want: "probe -save-ranked requires -rank",
+		},
+		{
+			name: "blank destination",
+			args: []string{"-config", missing, "-rank", "-save-ranked", "   "},
+			want: "path must not be blank",
+		},
+		{
+			name: "rejects partial node selection",
+			args: []string{"-config", missing, "-rank", "-node", "alpha", "-save-ranked", output},
+			want: "requires probing all enabled nodes",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := runProbe(tc.args)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("runProbe error = %v, want substring %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "does-not-exist") {
+				t.Fatalf("flag validation occurred after loading the fleet: %v", err)
+			}
+			if _, statErr := os.Stat(output); !os.IsNotExist(statErr) {
+				t.Fatalf("rejected flags created output: %v", statErr)
+			}
+		})
+	}
+}
+
+func decodeProbeSnapshotNodeNames(t *testing.T, raw []byte) []string {
+	t.Helper()
+	var snapshot struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatalf("decode candidate fleet: %v", err)
+	}
+	names := make([]string, len(snapshot.Nodes))
+	for i := range snapshot.Nodes {
+		names[i] = snapshot.Nodes[i].Name
+	}
+	return names
+}
+
+func TestSaveRankedProbeFleetWritesOnlyCompleteSuccessfulRanking(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "fleet.json")
+	sourceRaw := []byte(`{"listen":"127.0.0.1:1080","strategy":"round-robin","nodes":[
+		{"name":"alpha","config_file":"alpha.json"},
+		{"name":"off","config_file":"off.json","disabled":true},
+		{"name":"beta","config_file":"beta.json"}
+	]}`)
+	if err := os.WriteFile(source, sourceRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	results := []probeNodeResult{
+		{Node: "beta", Transport: "quic", OK: true, LatencyMS: 8},
+		{Node: "alpha", Transport: "https", OK: true, LatencyMS: 15},
+	}
+	output := filepath.Join(dir, "candidate.json")
+	if err := saveRankedProbeFleet(source, output, results); err != nil {
+		t.Fatalf("saveRankedProbeFleet: %v", err)
+	}
+	written, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(decodeProbeSnapshotNodeNames(t, written), ","), "beta,alpha,off"; got != want {
+		t.Fatalf("candidate order = %q, want %q", got, want)
+	}
+	if after, err := os.ReadFile(source); err != nil || !bytes.Equal(after, sourceRaw) {
+		t.Fatalf("source fleet changed: %q, %v", after, err)
+	}
+
+	// A second export must not overwrite the first reviewed candidate.
+	if err := saveRankedProbeFleet(source, output, []probeNodeResult{results[1], results[0]}); err == nil {
+		t.Fatal("existing candidate was overwritten")
+	}
+	if after, err := os.ReadFile(output); err != nil || !bytes.Equal(after, written) {
+		t.Fatalf("existing candidate changed after rejected write: %q, %v", after, err)
+	}
+
+	failedOutput := filepath.Join(dir, "failed.json")
+	failed := []probeNodeResult{results[0], {Node: "alpha", Transport: "https", Error: "timeout"}}
+	if err := saveRankedProbeFleet(source, failedOutput, failed); err == nil || !strings.Contains(err.Error(), `probe failed for node "alpha"`) {
+		t.Fatalf("failed probe error = %v", err)
+	}
+	if _, err := os.Stat(failedOutput); !os.IsNotExist(err) {
+		t.Fatalf("failed probe left a candidate: %v", err)
+	}
+
+	incompleteOutput := filepath.Join(dir, "incomplete.json")
+	if err := saveRankedProbeFleet(source, incompleteOutput, results[:1]); err == nil || !strings.Contains(err.Error(), "need exactly all 2 enabled nodes") {
+		t.Fatalf("incomplete ranking error = %v", err)
+	}
+	if _, err := os.Stat(incompleteOutput); !os.IsNotExist(err) {
+		t.Fatalf("incomplete ranking left a candidate: %v", err)
 	}
 }

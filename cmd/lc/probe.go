@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -189,6 +190,27 @@ func probeFleetNode(parent context.Context, timeout time.Duration, samples int, 
 	return result
 }
 
+// saveRankedProbeFleet writes a new, manually reviewed candidate fleet only
+// after every selected node has passed this probe. It never edits the source
+// fleet and does not hot-reload or otherwise affect a running lc fleet.
+func saveRankedProbeFleet(configPath, outputPath string, results []probeNodeResult) error {
+	names := make([]string, len(results))
+	for i, result := range results {
+		if !result.OK {
+			return fmt.Errorf("ranked fleet snapshot not written: probe failed for node %q", result.Node)
+		}
+		names[i] = result.Node
+	}
+	data, err := lc.EncodeRankedFleet(configPath, outputPath, names)
+	if err != nil {
+		return fmt.Errorf("ranked fleet snapshot not written: %w", err)
+	}
+	if err = lc.WriteRankedFleetFile(outputPath, data); err != nil {
+		return fmt.Errorf("ranked fleet snapshot not written: %w", err)
+	}
+	return nil
+}
+
 func runProbe(args []string) error {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	configPath := fs.String("config", "fleet.json", "path to experimental fleet configuration")
@@ -196,12 +218,22 @@ func runProbe(args []string) error {
 	timeout := fs.Duration("timeout", defaultProbeTimeout, "per-node handshake timeout (100ms..30s)")
 	samples := fs.Int("samples", defaultProbeSamples, "sequential authenticated control round trips per node (1..10)")
 	rank := fs.Bool("rank", false, "sort successful nodes fastest first, failed nodes last (manual ordering aid only)")
+	saveRanked := fs.String("save-ranked", "", "with -rank and no -node, write a new candidate fleet file in ranked order; never changes the source or running fleet")
 	asJSON := fs.Bool("json", false, "write stable JSON report to stdout")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: lc probe -config fleet.json [-node NAME] [-timeout 5s] [-samples N] [-rank] [-json]")
+		return errors.New("usage: lc probe -config fleet.json [-node NAME] [-timeout 5s] [-samples N] [-rank] [-save-ranked NEW_FILE] [-json]")
+	}
+	if *saveRanked != "" && !*rank {
+		return errors.New("probe -save-ranked requires -rank")
+	}
+	if *saveRanked != "" && strings.TrimSpace(*saveRanked) == "" {
+		return errors.New("probe -save-ranked path must not be blank")
+	}
+	if *saveRanked != "" && *nodeName != "" {
+		return errors.New("probe -save-ranked requires probing all enabled nodes; do not combine it with -node")
 	}
 	if *timeout < minProbeTimeout || *timeout > maxProbeTimeout {
 		return fmt.Errorf("probe timeout %s is outside %s..%s", *timeout, minProbeTimeout, maxProbeTimeout)
@@ -244,7 +276,15 @@ func runProbe(args []string) error {
 		return err
 	}
 	if failed != 0 {
+		if *saveRanked != "" {
+			return fmt.Errorf("%w (%d/%d failed); ranked snapshot was not written", errProbeNodeFailed, failed, len(nodes))
+		}
 		return fmt.Errorf("%w (%d/%d failed)", errProbeNodeFailed, failed, len(nodes))
+	}
+	if *saveRanked != "" {
+		if err := saveRankedProbeFleet(*configPath, *saveRanked, report.Results); err != nil {
+			return err
+		}
 	}
 	return nil
 }
