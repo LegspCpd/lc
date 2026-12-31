@@ -456,7 +456,7 @@ export function TransportPanel({ locale, transport, usage, t, onUpdated, onUnaut
               <label className="transport-control">
                 <span className="field-label">{t("shapingProfile")}</span>
                 <select
-                  className="text-input transport-select shaping-profile-select"
+                  className="text-input shaping-profile-select"
                   value={shapingProfile}
                   onChange={event => chooseShapingProfile(event.target.value as TrafficProfile)}
                   disabled={busy}

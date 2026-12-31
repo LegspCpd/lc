@@ -63,8 +63,10 @@
   `lc_chaff_burst`、`lc_opening_padding` 的类型。`webui/src/TransportPanel.tsx`
   在 `draftFromTransport`、dirty 比较与 `useEffect` 依赖中纳入四项；新增档位
   选择处理与 Browser 本地校验；五个字段随 `TransportUpdate` 一起提交。
-  `webui/src/i18n.ts` 同步英文与简体中文标签、提示、错误与保存通知。后端、
-  CLI 与 API 形态未改，bundle 仍由既有序列化回显这些字段。
+  `webui/src/i18n.ts` 同步英文与简体中文标签、提示、错误与保存通知；
+  `webui/src/styles.css` 为新档位下拉框复用既有选择框外观但不占用旧
+  `.transport-select` 选择器。后端、CLI 与 API 形态未改，bundle 仍由既有
+  序列化回显这些字段。
 - `internal/panel/transport_api_test.go` 新增
   `TestBrowserShapingProfilePersistsAndExportsBundles`：校验 Browser 只写
   `lc_traffic_profile` 时归一化为 12/1800/4/3/3 并持久化到概览与 bundle；
