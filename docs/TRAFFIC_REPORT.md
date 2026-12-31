@@ -1,13 +1,14 @@
-# 离线流量元数据报告与比较（v2.16.0 / v2.28.0，实验性诊断）
+# 离线流量元数据报告与比较（v2.16.0 / v2.28.0 / v2.47.0，实验性诊断）
 
-`lc traffic-report` 读取已经捕获的 **classic pcap** 文件，输出 TCP/UDP
-单向流的长度和到达间隔描述统计。它是整形实验的离线分析工具，不是抓包器、
-流量生成器、浏览器仿真器或抗探测证明；不读取业务内容，不执行其中数据，也
-不建立网络连接。没有真实浏览器捕获拟合或独立审计结论。
+`lc traffic-report` 读取已经捕获的 **classic pcap 或 pcapng** 文件，输出
+TCP/UDP 单向流的长度和到达间隔描述统计。它是整形实验的离线分析工具，不是
+抓包器、流量生成器、浏览器仿真器或抗探测证明；不读取业务内容，不执行其中
+数据，也不建立网络连接。没有真实浏览器捕获拟合或独立审计结论。
 
 ## 使用
 
 ```sh
+lc traffic-report -pcap capture.pcapng
 lc traffic-report -pcap capture.pcap
 lc traffic-report -pcap capture.pcap -json > report.json
 lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
@@ -17,12 +18,13 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
 `-pcap` 必填，不接受额外位置参数。命令只读输入，不写抓包或报告文件，标准
 输出由调用者自行重定向。工具不要求 root；在隔离实验环境中抓包后，可以把
 文件交给 `lc`。Linux/Android 的 `lc` 二进制包含此离线命令，不依赖 libpcap。
+两种输入格式都由内置只读解析器处理，按文件起始 magic 识别，不以扩展名判断。
 
 ## 输入与资源边界
 
-- 输入是 classic pcap（微秒/纳秒、大端/小端），不是 pcapng。遇到 pcapng
-  magic 明确报错，可先在隔离分析机用抓包工具导出 classic pcap，例如
-  `editcap -F pcap input.pcapng capture.pcap`。本工具本身不调用该命令。
+- 输入可以是 classic pcap（微秒/纳秒、大端/小端），也可以是 `v2.47.0` 起的
+  pcapng（见下文子节）；两者都不是抓包、解密或内容还原。classic pcap 的
+  magic、全局头与记录校验、统计口径保持原样。
 - 支持链路封装：Ethernet（含最多两层常见 802.1Q/QinQ 标签）、Linux cooked
   SLL/SLL2、BSD null/loopback（IPv4/IPv6 地址族）和 raw IP（link type
   12/101/228/229）。其他链路类型在读取记录前拒绝。未知以太类型、ARP 和非
@@ -31,8 +33,8 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
   （IPv4 带 MF 或非零偏移、IPv6 Fragment 头）整包跳过，不从第一片推算
   数据报长度。IPv6 jumbogram、未知扩展头和过短/不一致的头部计入忽略。
   TCP/UDP 端口和头部长度必须自洽；ICMP 等其他协议不进入流表。
-- pcap 记录声明的 captured length 大于 original length、captured length
-  超过 1 MiB、时间分数不合法或记录头/数据被截断，均返回错误，不静默修补。
+- 记录声明的 captured length 大于 original length、captured length 超过
+  1 MiB、时间戳不合法或记录头/数据被截断，均返回错误，不静默修补。
   `original_len > captured_len` 的 snaplen 截断记录计入
   `truncated_packets` 并跳过流分析，其原始线上字节仍计入全局 `wire_bytes`。
 - 默认最多 1,000,000 条记录、65,536 个不同单向流；可通过 `-max-packets`
@@ -41,14 +43,56 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
   增长；这个诊断工具面向隔离实验的有限捕获，不承诺处理任意大文件或实时
   线速。它不写 pcap，因此没有防火墙绕过、协议欺骗或流量识别能力。
 
+### pcapng 输入（`v2.47.0`，实验性）
+
+- `traffic-report` 与 `traffic-compare` 从 `v2.47.0` 起也接受 pcapng。解析器
+  按前四字节 magic `0a0d0d0a` 识别 pcapng，不依赖扩展名；classic pcap 路径、
+  JSON schema 与统计口径不变。pcapng 仍只在本机读取，不抓包、不解密、不执行
+  内容，也不建立网络连接。
+- 支持 Section Header Block（`0x0A0D0D0A`）、Interface Description Block
+  （`0x00000001`）、Enhanced Packet Block（`0x00000006`）和已废弃但仍可能
+  出现在旧捕获中的 Packet Block（`0x00000002`）。每个 section 可声明自己的
+  字节序（大端或小端），新 section 重置接口表；同一文件的多个 section 可混合
+  字节序。每个包按所属接口的 link type 解析。报告顶层的 `capture.link_type`
+  只回显全文件第一个 IDB 的链路类型；不按接口拆分统计，也不校准跨接口或跨
+  section 的真实时钟差。
+- Interface Description Block 的选项只解释 `if_tsresol`（code 9）和
+  `if_tsoffset`（code 14），其余已知或未知选项（例如 `if_name`、
+  `opt_comment`）按长度跳过；遇到 `opt_endofopt` 后同块的多余字节忽略。
+  缺省 `if_tsresol` 为 `10^-6` 秒（微秒）。支持十进制 `10^-n`（`n` ≤ 19）
+  与二进制 `2^-n`（`n` ≤ 63）分辨率；时间戳为 `high<<32 | low`，换算为 Unix
+  纳秒，细于 1 纳秒的结果向零截断。`if_tsoffset` 是有符号 64 位秒偏移，加到
+  换算后的时间戳上；偏移溢出或加上负偏移后早于 Unix epoch 均报错。
+  `if_tzone` 等其它选项不参与计算，也不修正时钟域差异。不同接口的时间戳
+  各自换算后直接比较和排序，不保证反映同一真实时刻。
+- 每个块的总长度字段必须为 4 的倍数、至少 12 字节且不超过 16 MiB，头尾长度
+  必须一致，否则报错。单包 captured length 不得超过 original length 或
+  1 MiB；超过即报错。未知块类型（例如名称解析块 NRB、接口统计块 ISB 和
+  自定义块）按声明长度整体跳过；跳过不表示校验其内部结构。Simple Packet
+  Block（type 3）因不携带时间戳而明确拒绝，可先用抓包工具将其重新导出为
+  Enhanced Packet Block 或 classic pcap（例如 `editcap -F pcapng input.pcap`
+  或 `editcap -F pcap input.pcapng output.pcap`，本工具不调用这些命令）。
+- pcapng 下 `original > captured` 的记录与 classic 相同：计入
+  `truncated_packets` 与全局 `wire_bytes`，跳过流分析。无效字节序 magic、
+  不支持的 pcapng 主版本（只接受 1）、`if_tsresol` / `if_tsoffset` 选项长度
+  错误、未知 interface ID、截断的块或选项、时间戳溢出、负时间戳等均返回
+  非零错误，不输出部分报告，不静默修补。每个 section 最多 4096 个 IDB；
+  包数与流数沿用 `-max-packets` / `-max-flows` 的同一默认值与硬上限，到达
+  任一限制立即报错，不输出部分报告。
+- 这是对常见 pcapng 捕获子集的实验性只读支持，不是完整的 pcapng 生态兼容
+  声明：不支持抓包、解密、名称解析、接口统计解读、每接口报告或 Simple
+  Packet Block，也不保证处理任意第三方扩展块的语义。其隐私边界与 classic
+  pcap 相同：只减少输出字段，不代表抓包文件本身已脱敏。
+
 ## 统计口径
 
 每个单向流由 `(transport, source, source_port, destination, destination_port)`
 确定，因此同一条 TCP 连接的两个方向分别列出。未按双向连接合并，也不根据
 端口推断客户端或服务器。流按 `wire_bytes`、包数降序，再按稳定键排序。
 
-- `packets`：该方向进入统计的记录数；`wire_bytes` 使用 pcap 声明的原始
-  线上长度，可能含 padding/FCS 等链路级字节。`payload_bytes` 使用 IP 声明
+- `packets`：该方向进入统计的记录数；`wire_bytes` 使用记录声明的原始
+  线上长度（classic pcap 的 original length 或 pcapng 数据包的原始长度），
+  可能含 padding/FCS 等链路级字节。`payload_bytes` 使用 IP 声明
   的总长度减去 IP 头和 TCP/UDP 头，包含加密后的 TCP 载荷或 UDP 载荷；
   它不是应用明文量、LC 帧数、整形填充量或计费额。
 - `wire_length`、`payload_length` 以字节为单位；`inter_packet_gaps_ns`
@@ -59,9 +103,10 @@ lc traffic-report -pcap capture.pcap -max-packets 100000 -max-flows 4096
 - 每个分布包含 `samples/min/max/mean/p50/p90/p99`；均值是普通算术平均，
   分位数是 nearest-rank（排序后第 `ceil(p/100 × samples)` 个，向下取整
   为下标）。空样本集所有字段为零。忽略包不计入任一流分布。
-- 全局时间戳是所读记录的最小/最大 pcap 时间戳之差，包含被忽略/截断记录；
-  `duration_ns` 不是流量活跃时长，也不是性能延迟。JSON 中 `first_timestamp_ns`
-  相对 Unix epoch（随抓包时钟），只是输入值，不能用于定位用户。
+- 全局时间戳是所读记录换算后的最小/最大 Unix 纳秒时间戳之差，包含被忽略/
+  截断记录；`duration_ns` 不是流量活跃时长，也不是性能延迟。JSON 中
+  `first_timestamp_ns` 相对 Unix epoch（随抓包时钟与接口声明的偏移），只是
+  输入值，不能用于定位用户。
 
 JSON 字段示例（数值仅示意）：
 
@@ -103,22 +148,25 @@ JSON 字段示例（数值仅示意）：
 
 报告不含载荷内容或 MAC 地址，但源/目的 IP、端口、包长和时间戳是元数据，
 可能仍能识别设备、实验时间和网络路径。JSON/文本报告应按受保护诊断数据处理；
-本工具不匿名化、不提供保留期限、访问控制或加密。上游 pcap 仍是更敏感的原始
-材料。命令是纯本地读取器，没有在线遥测、自动上传或对现有配置/传输的修改。
+本工具不匿名化、不提供保留期限、访问控制或加密。上游 pcap/pcapng 仍是更
+敏感的原始材料。命令是纯本地读取器，没有在线遥测、自动上传或对现有配置/
+传输的修改。
 
 此增量只提供可重复的观测口径，不改变 LC-1 线协议、握手、加密、填充、抖动、
 QUIC 信封、fleet、配额或面板；`lc://`/`lc1://` 格式不变。它不能说明两个
 分布来自同一应用，也不能证明抗封锁、抗分类、性能提升或“强随机”。真实
-pcap 驱动的参数评估、对照组设计、LC-REALITY 兼容子集和独立审计均未由本
-工具交付。自动化验收仅用合成的 pcap 夹具验证字节序、链路封装、过滤、统计
-和拒绝边界；未声称在真实浏览器或真实受限网络抓包拟合。
+pcap/pcapng 驱动的参数评估、对照组设计、LC-REALITY 兼容子集和独立审计均
+未由本工具交付。自动化验收仅用合成的 pcap/pcapng 夹具验证字节序、链路封装、
+过滤、统计、pcapng 块/选项/时间戳解析、与 classic 报告的一致性及拒绝边界；
+未声称在真实浏览器或真实受限网络抓包拟合。
 
 ## 离线比较：`lc traffic-compare`（v2.28.0，实验性）
 
 `v2.16.0` 的 `traffic-report` 面向单个捕获给出每流明细。`v2.28.0` 在同一
-只读 classic pcap 解析器上增加第二个离线诊断命令：比较两份捕获的包长与
-单向流内到达间隔的**量化分布**，用总体变差距离（total variation distance，
-TV）给出一个无阈值描述量。它不是流量分类器、统计假设检验、自动调参器或
+只读解析器上增加第二个离线诊断命令：比较两份捕获的包长与单向流内到达间隔
+的**量化分布**，用总体变差距离（total variation distance，TV）给出一个
+无阈值描述量；`v2.47.0` 起该解析器同时接受 classic pcap 与 pcapng，两条
+命令共享同一支持范围。它不是流量分类器、统计假设检验、自动调参器或
 “看起来像目标应用”的结论；执行比较不发送、生成、修改或执行任何抓包。
 
 ```sh
@@ -129,16 +177,19 @@ lc traffic-compare -baseline baseline.pcap -candidate candidate.pcap -max-packet
 
 `-baseline` 与 `-candidate` 都必填，不接受额外位置参数。`-json` 使用独立
 schema `lc-traffic-compare/v1`；省略时输出文本。与 `traffic-report` 一样，
-支持 classic pcap 的微秒/纳秒、大端/小端以及此前列出的链路封装、IP/TCP/UDP
-过滤、截断与分片口径，不依赖 libpcap，不读取 pcapng。两个捕获分别使用同一
-组 `-max-packets` / `-max-flows` 给定或默认上限；任一解析、限额或读取错误
-立即返回非零错误，不写出部分比较。标准输出由调用者自行重定向，不写文件。
+两份输入各自可以是 classic pcap 或 pcapng（可混用），共享前述字节序、时间戳
+分辨率/偏移、链路封装、接口表、未知块跳过、IP/TCP/UDP 过滤、截断与分片口径，
+不依赖 libpcap。两侧各自按自己的捕获格式与接口声明换算时间戳与链路类型；
+`baseline` / `candidate` 回显各自首个 IDB 或 classic 全局头的 `link_type`，
+不要求两份文件链路类型相同。两个捕获分别使用同一组 `-max-packets` /
+`-max-flows` 给定或默认上限；任一解析、限额或读取错误立即返回非零错误，
+不写出部分比较。标准输出由调用者自行重定向，不写文件。
 
 ### 三个指标
 
 | JSON 字段 | 样本单位与来源 |
 | --- | --- |
-| `wire_length` | 字节；每个被分析包贡献一次，取 pcap 声明的原始线上长度。 |
+| `wire_length` | 字节；每个被分析包贡献一次，取记录声明的原始线上长度（classic pcap 或 pcapng）。 |
 | `payload_length` | 字节；每个被分析包贡献一次，取 IP 总长度减 IP 头和 TCP/UDP 头，口径与同名报告字段相同。 |
 | `inter_packet_gaps_ns` | 纳秒；同一单向流内相邻且时间不倒退的记录，口径与报告的间隙字段相同。每个流的首个包没有间隙；乱序记录不计间隙；零间隔合法。 |
 
@@ -199,4 +250,5 @@ TV = (1 / (2 * A * B)) * sum_i |a_i * B - b_i * A|
 回流到任何发送参数；不能据此宣称“强随机”、拟合完成、抗分类或抗封锁。
 后续仍需独立设计对照组、真实捕获拟合和审计，尤其需要把采样/捕获点偏差
 与实现差异分开。基于合成夹具的自动化只证明列出的分桶、算术、输出、限额与
-错误传播边界。
+错误传播边界。`v2.47.0` 的 pcapng 读取扩展只改变离线输入格式支持，不改变
+上述分桶、TV、限额或结论边界。

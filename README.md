@@ -126,6 +126,22 @@ QUIC 原生数据报及 `128..1200` 字节分片已启用，不作用于未分�
 [docs/TRANSPORTS.md](docs/TRANSPORTS.md#实验性原生-quic-数据报分片v2300) 与
 [v2.36.0 发布说明](docs/RELEASE_v2.36.0.md)。
 
+`v2.47.0` 为离线诊断 `lc traffic-report` 与 `lc traffic-compare` 增加实验性
+pcapng 只读输入支持，同时保留原 classic pcap 路径、JSON schema
+（`lc-traffic-report/v1`、`lc-traffic-compare/v1`）与统计口径。解析器按文件
+起始 magic 识别格式，不依赖扩展名；pcapng 支持 Section Header Block、
+Interface Description Block、Enhanced Packet Block 与已废弃的 Packet Block，
+按 section 声明的字节序、接口 link type 及 `if_tsresol` / `if_tsoffset` 换算
+Unix 纳秒时间戳（缺省微秒，细于纳秒向零截断）。每个 section 可声明多个
+接口，每个包按所属接口的链路类型解析；未知块按长度整体跳过，不带时间戳的 Simple Packet Block
+明确拒绝。块长须为 4 的倍数、12 字节至 16 MiB 且头尾一致；不支持的格式或
+主版本、未知接口、选项长度错误、溢出或负时间戳、截断、超限额均报错且不
+输出部分报告。`capture.link_type` 只回显首个接口类型，跨接口或跨 section
+不校准时钟、不拆分统计；仍不抓包、不解密、不执行内容、不联网，也未做真实
+浏览器或受限网络抓包拟合。字段、格式、示例与边界见
+[docs/TRAFFIC_REPORT.md](docs/TRAFFIC_REPORT.md#pcapng-输入v2470实验性) 与
+[v2.47.0 发布说明](docs/RELEASE_v2.47.0.md)。
+
 `v2.46.0` 为 `v2.45.0` 的单擦除异或校验 `lc_quic_datagram_fec` 增加 Web 控制台
 控件与 bundle 下发：在 QUIC 原生数据报分片阈值下新增默认未勾选的“单擦除
 异或校验帧 · 实验性”复选框，仅在原生数据报启用且分片阈值非零时可用；阈值
@@ -438,7 +454,8 @@ Brutal。默认配置、未启用时的线上字节、可靠 UDP、其它载体�
 
 **`v2.28.0` 的实验增量**是离线诊断命令
 `lc traffic-compare -baseline FILE -candidate FILE [-json] [-max-packets N] [-max-flows N]`。
-它沿用 `traffic-report` 的只读 classic pcap 解析与限额，分别统计两份捕获的
+它沿用 `traffic-report` 的只读捕获解析与限额（`v2.47.0` 起两者均接受
+classic pcap 与 pcapng），分别统计两份捕获的
 原始线上包长、有效载荷包长与单向流内到达间隔；长度低于 2048 的样本精确
 分桶，更大的值按二次幂区间量化，再输出三个可解释的总体变差距离及两侧样本
 数。它只给出无阈值、无显著性的描述量，不做逐包配对、不生成流量、不自动
@@ -510,7 +527,8 @@ PACK -dir NEW_DIR [-listen 127.0.0.1:1080]` 将其物化到新目录，生成可
 
 **`v2.16.0` 的实验增量**是离线流量元数据报告
 `lc traffic-report -pcap FILE [-json] [-max-packets N] [-max-flows N]`。
-它只读取 classic pcap，不联网、不执行抓包内容、不解密也不改写文件；汇总
+它只读取本地捕获文件（`v2.16.0` 起为 classic pcap，`v2.47.0` 起也接受
+pcapng），不联网、不执行抓包内容、不解密也不改写文件；汇总
 IPv4/IPv6 TCP、UDP 单向流的线上字节数、有效载荷字节数和包长/到达间隔
 分布，供整形实验做可重复的抓包后分析。它不产生流量、不改变任何发送参数，
 也不把分布差异归因成抗探测效果；真实浏览器拟合、LC-REALITY 和独立审计仍

@@ -64,7 +64,7 @@ type TrafficHistogramDistance struct {
 }
 
 // TrafficComparison is an offline comparison of packet-length
-// and per-unidirectional-flow gap histograms in two classic pcap files. It is a
+// and per-unidirectional-flow gap histograms in two classic pcap or pcapng files. It is a
 // descriptive diagnostic, not a classifier, hypothesis test, similarity
 // threshold or proof that a capture is indistinguishable from another.
 type TrafficComparison struct {
@@ -124,7 +124,7 @@ func analyzeTrafficForComparison(r io.Reader, label string, options TrafficRepor
 	return report, samples, nil
 }
 
-// CompareTrafficFiles reads two classic pcap files sequentially and returns
+// CompareTrafficFiles reads two classic pcap or pcapng files sequentially and returns
 // only aggregate metadata. Both sides use the same packet/flow limits and bin
 // definitions. Files are never modified, transmitted or executed.
 func CompareTrafficFiles(baselinePath, candidatePath string, options TrafficReportOptions) (TrafficComparison, error) {

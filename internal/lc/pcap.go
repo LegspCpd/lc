@@ -1,10 +1,12 @@
 package lc
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"net/netip"
 	"os"
 	"sort"
@@ -20,6 +22,20 @@ const (
 	maxTrafficPacketLimit     = 10_000_000
 	maxTrafficFlowLimit       = 262_144
 	maxPCAPCapturedLength     = 1 << 20
+	maxPCAPNGBlockLength      = 16 << 20
+	maxPCAPNGInterfaces       = 4096
+)
+
+const (
+	pcapngBlockSectionHeader         = 0x0a0d0d0a
+	pcapngBlockInterfaceDescription  = 0x00000001
+	pcapngBlockPacket                = 0x00000002
+	pcapngBlockSimplePacket          = 0x00000003
+	pcapngBlockEnhancedPacket        = 0x00000006
+	pcapngOptionEndOfOptions         = 0
+	pcapngOptionTimestampResolution  = 9
+	pcapngOptionTimestampOffset      = 14
+	pcapngDefaultTimestampResolution = 6
 )
 
 // TrafficReportOptions bounds the work and memory used on an untrusted file.
@@ -46,8 +62,8 @@ type TrafficDistribution struct {
 	P99     uint64  `json:"p99"`
 }
 
-// TrafficCaptureStats describes classic-pcap records, including records that
-// could not be analyzed. WireBytes is the sum of original on-wire lengths.
+// TrafficCaptureStats describes capture records, including records that could
+// not be analyzed. WireBytes is the sum of original on-wire lengths.
 type TrafficCaptureStats struct {
 	LinkType         uint32 `json:"link_type"`
 	Packets          uint64 `json:"packets"`
@@ -81,7 +97,8 @@ type TrafficFlowReport struct {
 	OutOfOrder      uint64              `json:"out_of_order"`
 }
 
-// TrafficReport is an offline, content-free summary of a classic pcap file.
+// TrafficReport is an offline, content-free summary of a classic pcap or
+// pcapng capture.
 type TrafficReport struct {
 	Schema  string              `json:"schema"`
 	Capture TrafficCaptureStats `json:"capture"`
@@ -121,7 +138,7 @@ type trafficFlowAccumulator struct {
 	samples        *trafficSamples
 }
 
-// AnalyzePCAPFile reads a classic pcap file without executing or transmitting
+// AnalyzePCAPFile reads a classic pcap or pcapng file without executing or transmitting
 // any captured data. Only Ethernet, Linux cooked, BSD loopback and raw-IP
 // link types are accepted; IPv4/IPv6 TCP and UDP are summarized.
 func AnalyzePCAPFile(path string, options TrafficReportOptions) (TrafficReport, error) {
@@ -136,9 +153,9 @@ func AnalyzePCAPFile(path string, options TrafficReportOptions) (TrafficReport, 
 	return AnalyzePCAP(file, options)
 }
 
-// AnalyzePCAP streams classic pcap records from r. It never follows pointers
-// or paths from the capture format and never retains packet payloads. The
-// caller remains responsible for closing r. pcapng is rejected explicitly.
+// AnalyzePCAP streams classic pcap or pcapng records from r. It never follows
+// pointers or paths from the capture format and never retains packet payloads.
+// The caller remains responsible for closing r.
 func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, error) {
 	if r == nil {
 		return TrafficReport{}, errors.New("lc traffic: nil capture reader")
@@ -151,8 +168,19 @@ func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, erro
 	if err != nil {
 		return TrafficReport{}, err
 	}
+	var magic [4]byte
+	if _, err = io.ReadFull(r, magic[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return TrafficReport{}, errors.New("lc traffic: capture is shorter than the pcap global header")
+		}
+		return TrafficReport{}, fmt.Errorf("lc traffic: read global header: %w", err)
+	}
+	if binary.LittleEndian.Uint32(magic[:]) == pcapngBlockSectionHeader {
+		return analyzePCAPNG(io.MultiReader(bytes.NewReader(magic[:]), r), options, packetLimit, flowLimit)
+	}
 	var global [24]byte
-	if _, err = io.ReadFull(r, global[:]); err != nil {
+	copy(global[0:4], magic[:])
+	if _, err = io.ReadFull(r, global[4:]); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return TrafficReport{}, errors.New("lc traffic: capture is shorter than the pcap global header")
 		}
@@ -168,14 +196,11 @@ func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, erro
 	if snap := encoding.order.Uint32(global[16:20]); snap == 0 || snap > maxPCAPCapturedLength {
 		return TrafficReport{}, fmt.Errorf("lc traffic: pcap snapshot length %d is unsupported", snap)
 	}
-	report := TrafficReport{
-		Schema:  TrafficReportSchema,
-		Capture: TrafficCaptureStats{LinkType: encoding.order.Uint32(global[20:24])},
+	linkType := encoding.order.Uint32(global[20:24])
+	if !supportedPCAPLinkType(linkType) {
+		return TrafficReport{}, fmt.Errorf("lc traffic: unsupported pcap link type %d", linkType)
 	}
-	if !supportedPCAPLinkType(report.Capture.LinkType) {
-		return TrafficReport{}, fmt.Errorf("lc traffic: unsupported pcap link type %d", report.Capture.LinkType)
-	}
-	flows := make(map[trafficFlowKey]*trafficFlowAccumulator)
+	analyzer := newPCAPAnalyzer(linkType, options, packetLimit, flowLimit)
 	var record [16]byte
 	for {
 		_, err = io.ReadFull(r, record[:])
@@ -184,73 +209,111 @@ func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, erro
 		}
 		if err != nil {
 			if errors.Is(err, io.ErrUnexpectedEOF) {
-				return TrafficReport{}, fmt.Errorf("lc traffic: truncated record header after %d packets", report.Capture.Packets)
+				return TrafficReport{}, fmt.Errorf("lc traffic: truncated record header after %d packets", analyzer.report.Capture.Packets)
 			}
 			return TrafficReport{}, fmt.Errorf("lc traffic: read record header: %w", err)
 		}
-		if report.Capture.Packets >= uint64(packetLimit) {
+		if analyzer.report.Capture.Packets >= uint64(packetLimit) {
 			return TrafficReport{}, fmt.Errorf("lc traffic: packet limit %d exceeded", packetLimit)
 		}
 		seconds := encoding.order.Uint32(record[0:4])
 		fraction := encoding.order.Uint32(record[4:8])
 		timestampNS, err := pcapTimestamp(encoding, seconds, fraction)
 		if err != nil {
-			return TrafficReport{}, fmt.Errorf("lc traffic: packet %d: %w", report.Capture.Packets+1, err)
+			return TrafficReport{}, fmt.Errorf("lc traffic: packet %d: %w", analyzer.report.Capture.Packets+1, err)
 		}
 		captured := encoding.order.Uint32(record[8:12])
 		original := encoding.order.Uint32(record[12:16])
 		if captured > original {
-			return TrafficReport{}, fmt.Errorf("lc traffic: packet %d captured length exceeds original length", report.Capture.Packets+1)
+			return TrafficReport{}, fmt.Errorf("lc traffic: packet %d captured length exceeds original length", analyzer.report.Capture.Packets+1)
 		}
 		if captured > maxPCAPCapturedLength {
-			return TrafficReport{}, fmt.Errorf("lc traffic: packet %d captured length %d exceeds safety limit", report.Capture.Packets+1, captured)
+			return TrafficReport{}, fmt.Errorf("lc traffic: packet %d captured length %d exceeds safety limit", analyzer.report.Capture.Packets+1, captured)
 		}
 		frame := make([]byte, int(captured))
 		if _, err = io.ReadFull(r, frame); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				return TrafficReport{}, fmt.Errorf("lc traffic: packet %d data is truncated", report.Capture.Packets+1)
+				return TrafficReport{}, fmt.Errorf("lc traffic: packet %d data is truncated", analyzer.report.Capture.Packets+1)
 			}
-			return TrafficReport{}, fmt.Errorf("lc traffic: read packet %d: %w", report.Capture.Packets+1, err)
+			return TrafficReport{}, fmt.Errorf("lc traffic: read packet %d: %w", analyzer.report.Capture.Packets+1, err)
 		}
-		capture := &report.Capture
-		capture.Packets++
-		capture.WireBytes += uint64(original)
-		if capture.Packets == 1 || timestampNS < capture.FirstTimestampNS {
-			capture.FirstTimestampNS = timestampNS
-		}
-		if capture.Packets == 1 || timestampNS > capture.LastTimestampNS {
-			capture.LastTimestampNS = timestampNS
-		}
-		if original > captured {
-			capture.TruncatedPackets++
-			continue
-		}
-		packet, status := inspectPCAPFrame(frame, report.Capture.LinkType, encoding)
-		switch status {
-		case packetAnalyzed:
-			capture.AnalyzedPackets++
-			packet.wireLength = uint64(original)
-			packet.timestampNS = timestampNS
-			accumulator := flows[packet.key]
-			if accumulator == nil {
-				if len(flows) >= flowLimit {
-					return TrafficReport{}, fmt.Errorf("lc traffic: flow limit %d exceeded", flowLimit)
-				}
-				accumulator = &trafficFlowAccumulator{key: packet.key, samples: options.samples}
-				flows[packet.key] = accumulator
-			}
-			accumulator.add(packet)
-		case packetFragment:
-			capture.FragmentPackets++
-		default:
-			capture.IgnoredPackets++
+		if err := analyzer.addPacket(frame, captured, original, timestampNS, linkType, encoding); err != nil {
+			return TrafficReport{}, err
 		}
 	}
+	return analyzer.finish(), nil
+}
+
+// pcapAnalyzer accumulates flow statistics shared by the classic pcap and
+// pcapng readers.
+type pcapAnalyzer struct {
+	report      TrafficReport
+	flows       map[trafficFlowKey]*trafficFlowAccumulator
+	packetLimit int
+	flowLimit   int
+	samples     *trafficSamples
+}
+
+func newPCAPAnalyzer(linkType uint32, options TrafficReportOptions, packetLimit, flowLimit int) *pcapAnalyzer {
+	return &pcapAnalyzer{
+		report: TrafficReport{
+			Schema:  TrafficReportSchema,
+			Capture: TrafficCaptureStats{LinkType: linkType},
+		},
+		flows:       make(map[trafficFlowKey]*trafficFlowAccumulator),
+		packetLimit: packetLimit,
+		flowLimit:   flowLimit,
+		samples:     options.samples,
+	}
+}
+
+func (a *pcapAnalyzer) addPacket(frame []byte, captured, original uint32, timestampNS uint64, linkType uint32, encoding pcapEncoding) error {
+	capture := &a.report.Capture
+	if capture.Packets >= uint64(a.packetLimit) {
+		return fmt.Errorf("lc traffic: packet limit %d exceeded", a.packetLimit)
+	}
+	capture.Packets++
+	capture.WireBytes += uint64(original)
+	if capture.Packets == 1 || timestampNS < capture.FirstTimestampNS {
+		capture.FirstTimestampNS = timestampNS
+	}
+	if capture.Packets == 1 || timestampNS > capture.LastTimestampNS {
+		capture.LastTimestampNS = timestampNS
+	}
+	if original > captured {
+		capture.TruncatedPackets++
+		return nil
+	}
+	packet, status := inspectPCAPFrame(frame, linkType, encoding)
+	switch status {
+	case packetAnalyzed:
+		capture.AnalyzedPackets++
+		packet.wireLength = uint64(original)
+		packet.timestampNS = timestampNS
+		accumulator := a.flows[packet.key]
+		if accumulator == nil {
+			if len(a.flows) >= a.flowLimit {
+				return fmt.Errorf("lc traffic: flow limit %d exceeded", a.flowLimit)
+			}
+			accumulator = &trafficFlowAccumulator{key: packet.key, samples: a.samples}
+			a.flows[packet.key] = accumulator
+		}
+		accumulator.add(packet)
+	case packetFragment:
+		capture.FragmentPackets++
+	default:
+		capture.IgnoredPackets++
+	}
+	return nil
+}
+
+func (a *pcapAnalyzer) finish() TrafficReport {
+	report := a.report
 	if report.Capture.Packets > 0 {
 		report.Capture.DurationNS = report.Capture.LastTimestampNS - report.Capture.FirstTimestampNS
 	}
-	report.Flows = make([]TrafficFlowReport, 0, len(flows))
-	for _, accumulator := range flows {
+	report.Flows = make([]TrafficFlowReport, 0, len(a.flows))
+	for _, accumulator := range a.flows {
 		report.Flows = append(report.Flows, accumulator.report())
 	}
 	sort.Slice(report.Flows, func(i, j int) bool {
@@ -275,7 +338,282 @@ func AnalyzePCAP(r io.Reader, options TrafficReportOptions) (TrafficReport, erro
 		}
 		return a.DestinationPort < b.DestinationPort
 	})
-	return report, nil
+	return report
+}
+
+type pcapngInterface struct {
+	linkType        uint32
+	tsResolution    uint8
+	tsOffsetSeconds int64
+}
+
+type pcapngPacket struct {
+	interfaceID uint32
+	timestamp   uint64
+	captured    uint32
+	original    uint32
+	frame       []byte
+}
+
+// analyzePCAPNG reads a sectioned pcapng capture. Supported blocks are section
+// headers, interface descriptions, enhanced packet blocks and the obsolete
+// packet block. Unknown block types are skipped by their declared length;
+// simple packet blocks are rejected because they carry no timestamp.
+func analyzePCAPNG(r io.Reader, options TrafficReportOptions, packetLimit, flowLimit int) (TrafficReport, error) {
+	analyzer := newPCAPAnalyzer(0, options, packetLimit, flowLimit)
+	var order binary.ByteOrder
+	var interfaces []pcapngInterface
+	var haveSection, reportedLinkType bool
+	var header [8]byte
+	for {
+		_, err := io.ReadFull(r, header[:])
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return TrafficReport{}, fmt.Errorf("lc traffic: truncated pcapng block header after %d packets", analyzer.report.Capture.Packets)
+			}
+			return TrafficReport{}, fmt.Errorf("lc traffic: read pcapng block header: %w", err)
+		}
+		if binary.LittleEndian.Uint32(header[0:4]) == pcapngBlockSectionHeader {
+			sectionOrder, err := readPCAPNGSectionHeader(r, header[4:8], analyzer.report.Capture.Packets)
+			if err != nil {
+				return TrafficReport{}, err
+			}
+			order = sectionOrder
+			interfaces = nil
+			haveSection = true
+			continue
+		}
+		if !haveSection {
+			return TrafficReport{}, errors.New("lc traffic: pcapng block appears before the section header block")
+		}
+		blockType := order.Uint32(header[0:4])
+		totalLength := order.Uint32(header[4:8])
+		if err := validatePCAPNGBlockLength(totalLength); err != nil {
+			return TrafficReport{}, err
+		}
+		bodyLength := int(totalLength) - 12
+		buffer := make([]byte, bodyLength+4)
+		if _, err := io.ReadFull(r, buffer); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return TrafficReport{}, fmt.Errorf("lc traffic: pcapng block is truncated after %d packets", analyzer.report.Capture.Packets)
+			}
+			return TrafficReport{}, fmt.Errorf("lc traffic: read pcapng block: %w", err)
+		}
+		if order.Uint32(buffer[bodyLength:]) != totalLength {
+			return TrafficReport{}, errors.New("lc traffic: pcapng block length trailer mismatch")
+		}
+		body := buffer[:bodyLength]
+		switch blockType {
+		case pcapngBlockInterfaceDescription:
+			iface, err := parsePCAPNGInterface(body, order)
+			if err != nil {
+				return TrafficReport{}, fmt.Errorf("lc traffic: pcapng interface description block: %w", err)
+			}
+			if !supportedPCAPLinkType(iface.linkType) {
+				return TrafficReport{}, fmt.Errorf("lc traffic: unsupported pcapng link type %d", iface.linkType)
+			}
+			if len(interfaces) >= maxPCAPNGInterfaces {
+				return TrafficReport{}, fmt.Errorf("lc traffic: pcapng interface limit %d exceeded", maxPCAPNGInterfaces)
+			}
+			if !reportedLinkType {
+				analyzer.report.Capture.LinkType = iface.linkType
+				reportedLinkType = true
+			}
+			interfaces = append(interfaces, iface)
+		case pcapngBlockEnhancedPacket, pcapngBlockPacket:
+			packet, err := parsePCAPNGPacketBlock(body, order, blockType == pcapngBlockEnhancedPacket)
+			if err != nil {
+				return TrafficReport{}, fmt.Errorf("lc traffic: pcapng packet block: %w", err)
+			}
+			if uint64(packet.interfaceID) >= uint64(len(interfaces)) {
+				return TrafficReport{}, fmt.Errorf("lc traffic: pcapng packet references unknown interface %d", packet.interfaceID)
+			}
+			iface := interfaces[packet.interfaceID]
+			timestampNS, err := pcapngTimestamp(packet.timestamp, iface)
+			if err != nil {
+				return TrafficReport{}, fmt.Errorf("lc traffic: pcapng packet timestamp: %w", err)
+			}
+			if err := analyzer.addPacket(packet.frame, packet.captured, packet.original, timestampNS, iface.linkType, pcapEncoding{order: order}); err != nil {
+				return TrafficReport{}, err
+			}
+		case pcapngBlockSimplePacket:
+			return TrafficReport{}, errors.New("lc traffic: pcapng Simple Packet Block is not supported because it has no timestamp")
+		}
+	}
+	return analyzer.finish(), nil
+}
+
+func readPCAPNGSectionHeader(r io.Reader, lengthBytes []byte, packets uint64) (binary.ByteOrder, error) {
+	var magic [4]byte
+	if _, err := io.ReadFull(r, magic[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("lc traffic: pcapng section header block is truncated after %d packets", packets)
+		}
+		return nil, fmt.Errorf("lc traffic: read pcapng section header: %w", err)
+	}
+	var order binary.ByteOrder
+	switch {
+	case magic == [4]byte{0x1a, 0x2b, 0x3c, 0x4d}:
+		order = binary.BigEndian
+	case magic == [4]byte{0x4d, 0x3c, 0x2b, 0x1a}:
+		order = binary.LittleEndian
+	default:
+		return nil, errors.New("lc traffic: pcapng section header has an invalid byte-order magic")
+	}
+	totalLength := order.Uint32(lengthBytes)
+	if err := validatePCAPNGBlockLength(totalLength); err != nil {
+		return nil, err
+	}
+	bodyLength := int(totalLength) - 12
+	if bodyLength < 16 {
+		return nil, errors.New("lc traffic: pcapng section header block is too short")
+	}
+	buffer := make([]byte, bodyLength)
+	if _, err := io.ReadFull(r, buffer); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("lc traffic: pcapng section header block is truncated after %d packets", packets)
+		}
+		return nil, fmt.Errorf("lc traffic: read pcapng section header: %w", err)
+	}
+	if order.Uint32(buffer[bodyLength-4:]) != totalLength {
+		return nil, errors.New("lc traffic: pcapng block length trailer mismatch")
+	}
+	body := buffer[:bodyLength-4]
+	if major := order.Uint16(body[0:2]); major != 1 {
+		return nil, fmt.Errorf("lc traffic: unsupported pcapng major version %d", major)
+	}
+	return order, nil
+}
+
+func validatePCAPNGBlockLength(total uint32) error {
+	if total < 12 || total%4 != 0 {
+		return fmt.Errorf("lc traffic: invalid pcapng block total length %d", total)
+	}
+	if total > maxPCAPNGBlockLength {
+		return fmt.Errorf("lc traffic: pcapng block length %d exceeds safety limit", total)
+	}
+	return nil
+}
+
+func parsePCAPNGInterface(body []byte, order binary.ByteOrder) (pcapngInterface, error) {
+	iface := pcapngInterface{tsResolution: pcapngDefaultTimestampResolution}
+	if len(body) < 8 {
+		return iface, errors.New("block is shorter than 8 bytes")
+	}
+	iface.linkType = uint32(order.Uint16(body[0:2]))
+	options := body[8:]
+	for len(options) >= 4 {
+		code := order.Uint16(options[0:2])
+		length := int(order.Uint16(options[2:4]))
+		options = options[4:]
+		if code == pcapngOptionEndOfOptions {
+			if length != 0 {
+				return iface, errors.New("end-of-options marker has a nonzero length")
+			}
+			break
+		}
+		if length > len(options) {
+			return iface, errors.New("option value exceeds the interface block")
+		}
+		padded := (length + 3) &^ 3
+		if padded > len(options) {
+			return iface, errors.New("option padding exceeds the interface block")
+		}
+		value := options[:length]
+		options = options[padded:]
+		switch code {
+		case pcapngOptionTimestampResolution:
+			if length != 1 {
+				return iface, errors.New("if_tsresol option must contain exactly one byte")
+			}
+			iface.tsResolution = value[0]
+		case pcapngOptionTimestampOffset:
+			if length != 8 {
+				return iface, errors.New("if_tsoffset option must contain exactly eight bytes")
+			}
+			iface.tsOffsetSeconds = int64(order.Uint64(value))
+		}
+	}
+	return iface, nil
+}
+
+func parsePCAPNGPacketBlock(body []byte, order binary.ByteOrder, enhanced bool) (pcapngPacket, error) {
+	var packet pcapngPacket
+	if len(body) < 20 {
+		return packet, errors.New("packet block is shorter than 20 bytes")
+	}
+	if enhanced {
+		packet.interfaceID = order.Uint32(body[0:4])
+	} else {
+		packet.interfaceID = uint32(order.Uint16(body[0:2]))
+	}
+	packet.timestamp = uint64(order.Uint32(body[4:8]))<<32 | uint64(order.Uint32(body[8:12]))
+	packet.captured = order.Uint32(body[12:16])
+	packet.original = order.Uint32(body[16:20])
+	if packet.captured > packet.original {
+		return packet, errors.New("captured length exceeds original length")
+	}
+	if packet.captured > maxPCAPCapturedLength {
+		return packet, fmt.Errorf("captured length %d exceeds safety limit", packet.captured)
+	}
+	padded := (int(packet.captured) + 3) &^ 3
+	if 20+padded > len(body) {
+		return packet, errors.New("packet data is truncated")
+	}
+	packet.frame = body[20 : 20+int(packet.captured)]
+	return packet, nil
+}
+
+// pcapngTimestamp converts an interface timestamp to Unix nanoseconds. The
+// result is truncated toward zero when the interface resolution is finer than
+// one nanosecond.
+func pcapngTimestamp(raw uint64, iface pcapngInterface) (uint64, error) {
+	const nanosecondsPerSecond = uint64(1_000_000_000)
+	var denominator uint64
+	resolution := iface.tsResolution
+	if resolution&0x80 != 0 {
+		exponent := uint(resolution & 0x7f)
+		if exponent > 63 {
+			return 0, errors.New("binary timestamp resolution exponent exceeds 63")
+		}
+		denominator = uint64(1) << exponent
+	} else {
+		if resolution > 19 {
+			return 0, fmt.Errorf("decimal timestamp resolution exponent %d is unsupported", resolution)
+		}
+		denominator = 1
+		for i := uint8(0); i < resolution; i++ {
+			denominator *= 10
+		}
+	}
+	high, low := bits.Mul64(raw, nanosecondsPerSecond)
+	if high >= denominator {
+		return 0, errors.New("timestamp overflows nanoseconds")
+	}
+	value, _ := bits.Div64(high, low, denominator)
+	if iface.tsOffsetSeconds > 0 {
+		offset, ok := mulUint64(uint64(iface.tsOffsetSeconds), nanosecondsPerSecond)
+		if !ok || value > ^uint64(0)-offset {
+			return 0, errors.New("timestamp offset overflows nanoseconds")
+		}
+		value += offset
+	} else if iface.tsOffsetSeconds < 0 {
+		magnitude := uint64(-(iface.tsOffsetSeconds + 1)) + 1
+		offset, ok := mulUint64(magnitude, nanosecondsPerSecond)
+		if !ok || value < offset {
+			return 0, errors.New("negative timestamp offset precedes the Unix epoch")
+		}
+		value -= offset
+	}
+	return value, nil
+}
+
+func mulUint64(a, b uint64) (uint64, bool) {
+	high, low := bits.Mul64(a, b)
+	return low, high == 0
 }
 
 func trafficLimit(name string, value, fallback, maximum int) (int, error) {
@@ -298,10 +636,8 @@ func decodePCAPMagic(magic []byte) (pcapEncoding, error) {
 		return pcapEncoding{order: binary.LittleEndian, nanosecond: true}, nil
 	case magic[0] == 0xa1 && magic[1] == 0xb2 && magic[2] == 0x3c && magic[3] == 0x4d:
 		return pcapEncoding{order: binary.BigEndian, nanosecond: true}, nil
-	case magic[0] == 0x0a && magic[1] == 0x0d && magic[2] == 0x0d && magic[3] == 0x0a:
-		return pcapEncoding{}, errors.New("lc traffic: pcapng is not supported; convert the capture to classic pcap first")
 	default:
-		return pcapEncoding{}, errors.New("lc traffic: not a classic pcap capture")
+		return pcapEncoding{}, errors.New("lc traffic: not a classic pcap or pcapng capture")
 	}
 }
 

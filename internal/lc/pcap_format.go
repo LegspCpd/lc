@@ -14,7 +14,7 @@ func WriteTrafficReport(w io.Writer, report TrafficReport) error {
 	}
 	capture := report.Capture
 	if _, err := fmt.Fprintf(w,
-		"LC traffic report (%s; offline classic pcap; packet metadata only)\n"+
+		"LC traffic report (%s; offline classic pcap or pcapng; packet metadata only)\n"+
 			"link_type=%d packets=%d analyzed=%d ignored=%d truncated=%d fragments=%d wire_bytes=%d duration_ms=%.3f\n",
 		report.Schema, capture.LinkType, capture.Packets, capture.AnalyzedPackets, capture.IgnoredPackets,
 		capture.TruncatedPackets, capture.FragmentPackets, capture.WireBytes, float64(capture.DurationNS)/1e6,
@@ -22,7 +22,7 @@ func WriteTrafficReport(w io.Writer, report TrafficReport) error {
 		return err
 	}
 	if len(report.Flows) == 0 {
-		_, err := fmt.Fprintln(w, "No complete TCP/UDP flows were analyzed. Wire values concern classic-pcap records only; this is not an anti-detection verdict.")
+		_, err := fmt.Fprintln(w, "No complete TCP/UDP flows were analyzed. Wire values concern capture records only; this is not an anti-detection verdict.")
 		return err
 	}
 	if _, err := fmt.Fprintln(w, "Unidirectional flows (descending wire bytes; wire/payload sizes in bytes, gaps in milliseconds):"); err != nil {

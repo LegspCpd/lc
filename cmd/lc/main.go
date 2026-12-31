@@ -120,14 +120,14 @@ fleet node and closes it immediately. Its latency covers only relay control-
 plane setup. It sends no SOCKS request or payload and does not measure a
 website, DNS, throughput, packet loss, or censorship resistance. Timeouts are
 100ms..30s per node; enabled nodes are attempted sequentially.
-traffic-report reads a classic pcap file offline and prints TCP/UDP packet
-length and timing distributions. It never transmits captured data and does
-not establish that traffic is indistinguishable from another application.
-traffic-compare reads two classic pcap files and reports descriptive total-
-variation distances for quantized wire length, payload length and per-flow
-inter-packet gaps. It applies no similarity threshold and proves nothing about
-detectability, censorship resistance or a particular observer. Both captures
-are untrusted offline input and are never transmitted or executed.
+traffic-report reads a classic pcap or pcapng file offline and prints TCP/UDP
+packet length and timing distributions. It never transmits captured data and
+does not establish that traffic is indistinguishable from another application.
+traffic-compare reads two classic pcap or pcapng files and reports descriptive
+total-variation distances for quantized wire length, payload length and
+per-flow inter-packet gaps. It applies no similarity threshold and proves
+nothing about detectability, censorship resistance or a particular observer.
+Both captures are untrusted offline input and are never transmitted or executed.
 
 mldsa-keygen creates a new experimental ML-DSA-65 seed file with exclusive
 0600 permissions and prints only its base64 public key. It does not alter an
@@ -542,7 +542,7 @@ func runClient(args []string) error {
 
 func runTrafficReport(args []string) error {
 	fs := flag.NewFlagSet("traffic-report", flag.ContinueOnError)
-	capturePath := fs.String("pcap", "", "classic pcap capture to inspect offline")
+	capturePath := fs.String("pcap", "", "classic pcap or pcapng capture to inspect offline")
 	asJSON := fs.Bool("json", false, "write the stable metadata report as JSON")
 	packetLimit := fs.Int("max-packets", lc.DefaultTrafficPacketLimit, "reject captures with more records than this")
 	flowLimit := fs.Int("max-flows", lc.DefaultTrafficFlowLimit, "reject captures with more distinct unidirectional flows than this")
@@ -566,8 +566,8 @@ func runTrafficReport(args []string) error {
 
 func runTrafficCompare(args []string) error {
 	fs := flag.NewFlagSet("traffic-compare", flag.ContinueOnError)
-	baselinePath := fs.String("baseline", "", "classic pcap capture used as the descriptive baseline")
-	candidatePath := fs.String("candidate", "", "classic pcap capture to compare against the baseline")
+	baselinePath := fs.String("baseline", "", "classic pcap or pcapng capture used as the descriptive baseline")
+	candidatePath := fs.String("candidate", "", "classic pcap or pcapng capture to compare against the baseline")
 	asJSON := fs.Bool("json", false, "write the stable comparison as JSON")
 	packetLimit := fs.Int("max-packets", lc.DefaultTrafficPacketLimit, "reject either capture with more records than this")
 	flowLimit := fs.Int("max-flows", lc.DefaultTrafficFlowLimit, "reject either capture with more distinct unidirectional flows than this")

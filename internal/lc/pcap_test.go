@@ -100,7 +100,7 @@ func testIPv6Packet(nextHeader byte, source, destination [16]byte, payload []byt
 	return packet
 }
 
-func testMixedPCAP(t *testing.T) ([]byte, TrafficReport) {
+func testMixedRecords(t *testing.T) []pcapTestRecord {
 	t.Helper()
 	source4, destination4 := [4]byte{10, 0, 0, 1}, [4]byte{198, 51, 100, 2}
 	tcp := testEthernetFrame(0x0800, testIPv4Packet(6, source4, destination4, 0x4000, testTCPSegment(40000, 443, 20, bytes.Repeat([]byte{'a'}, 100))))
@@ -126,7 +126,7 @@ func testMixedPCAP(t *testing.T) ([]byte, TrafficReport) {
 	icmp := testEthernetFrame(0x0800, testIPv4Packet(1, source4, destination4, 0, make([]byte, 8)))
 	fragment := testEthernetFrame(0x0800, testIPv4Packet(17, source4, destination4, 0x2000, make([]byte, 8)))
 	truncated := testEthernetFrame(0x0800, testIPv4Packet(6, source4, destination4, 0, testTCPSegment(1234, 443, 20, nil)))
-	records := []pcapTestRecord{
+	return []pcapTestRecord{
 		{seconds: 10, frame: tcp},
 		{seconds: 10, fraction: 250000, frame: tcpLarger},
 		{seconds: 10, fraction: 100000, frame: tcpOutOfOrder},
@@ -137,7 +137,11 @@ func testMixedPCAP(t *testing.T) ([]byte, TrafficReport) {
 		{seconds: 11, fraction: 4000, frame: fragment},
 		{seconds: 11, fraction: 999999, frame: truncated, original: uint32(len(truncated) + 32)},
 	}
-	capture := testPCAP(binary.LittleEndian, false, 1, records...)
+}
+
+func testMixedPCAP(t *testing.T) ([]byte, TrafficReport) {
+	t.Helper()
+	capture := testPCAP(binary.LittleEndian, false, 1, testMixedRecords(t)...)
 	report, err := AnalyzePCAP(bytes.NewReader(capture), TrafficReportOptions{})
 	if err != nil {
 		t.Fatalf("AnalyzePCAP: %v", err)
@@ -284,8 +288,8 @@ func TestTrafficReportRejectsUnsafeOrUnsupportedInput(t *testing.T) {
 	}{
 		{name: "empty", capture: nil, contains: "global header"},
 		{name: "short-global", capture: make([]byte, 23), contains: "global header"},
-		{name: "pcapng", capture: append([]byte{0x0a, 0x0d, 0x0d, 0x0a}, make([]byte, 20)...), contains: "pcapng is not supported"},
-		{name: "bad-magic", capture: bytes.Repeat([]byte{0x42}, 24), contains: "not a classic pcap"},
+		{name: "pcapng-invalid-magic", capture: append([]byte{0x0a, 0x0d, 0x0d, 0x0a}, make([]byte, 20)...), contains: "invalid byte-order magic"},
+		{name: "bad-magic", capture: bytes.Repeat([]byte{0x42}, 24), contains: "not a classic pcap or pcapng capture"},
 		{name: "negative-packets", capture: valid, options: TrafficReportOptions{PacketLimit: -1}, contains: "packet limit"},
 		{name: "excessive-packets", capture: valid, options: TrafficReportOptions{PacketLimit: maxTrafficPacketLimit + 1}, contains: "packet limit"},
 		{name: "negative-flows", capture: valid, options: TrafficReportOptions{FlowLimit: -1}, contains: "flow limit"},
