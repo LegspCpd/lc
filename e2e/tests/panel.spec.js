@@ -462,6 +462,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   const fragmentSize = persistedNative.locator("input.quic-datagram-fragment");
   const redundancy = persistedNative.locator("select.quic-datagram-redundancy");
   const datagramPadding = persistedNative.locator("input.quic-datagram-padding-toggle");
+  const datagramFEC = persistedNative.locator("input.quic-datagram-fec-toggle");
   const datagramJitter = persistedNative.locator("input.quic-datagram-jitter");
   await expect(nativeDatagrams).not.toBeChecked();
   await expect(fragmentSize).toBeDisabled();
@@ -470,6 +471,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(redundancy).toHaveValue("0");
   await expect(datagramPadding).not.toBeChecked();
   await expect(datagramPadding).toBeDisabled();
+  await expect(datagramFEC).not.toBeChecked();
+  await expect(datagramFEC).toBeDisabled();
   await expect(datagramJitter).toBeDisabled();
   await expect(datagramJitter).toHaveValue("0");
   await nativeDatagrams.check();
@@ -477,6 +480,7 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(fragmentSize).toBeEnabled();
   await expect(redundancy).toBeDisabled();
   await expect(datagramPadding).toBeDisabled();
+  await expect(datagramFEC).toBeDisabled();
   await datagramJitter.fill("501");
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("alert")).toContainText("0 (off) or a whole number from 1–500 ms");
@@ -484,6 +488,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await fragmentSize.fill("64");
   await expect(redundancy).toBeEnabled();
   await expect(datagramPadding).toBeDisabled();
+  await expect(datagramFEC).toBeEnabled();
+  await expect(datagramFEC).not.toBeChecked();
   await redundancy.selectOption("1");
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("alert")).toContainText("0 (off) or 128–1200 bytes");
@@ -491,6 +497,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(redundancy).toHaveValue("1");
   await expect(datagramPadding).toBeEnabled();
   await expect(datagramPadding).not.toBeChecked();
+  await expect(datagramFEC).toBeEnabled();
+  await expect(datagramFEC).not.toBeChecked();
   // LC1P needs six bytes inside the configured wire target. A 512-byte target
   // can be selected, but lowering it to 133 clears the dependent padding
   // choice; restoring 512 does not silently re-enable it.
@@ -498,24 +506,34 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await fragmentSize.fill("133");
   await expect(datagramPadding).not.toBeChecked();
   await expect(datagramPadding).toBeDisabled();
+  // Single-erasure parity only needs a non-zero fragment limit, so lowering
+  // the limit to 133 clears padding but leaves the parity toggle available.
+  await expect(datagramFEC).toBeEnabled();
   await fragmentSize.fill("512");
   await expect(datagramPadding).toBeEnabled();
   await expect(datagramPadding).not.toBeChecked();
+  await expect(datagramFEC).toBeEnabled();
   await datagramPadding.check();
+  await datagramFEC.check();
   // Turning fragmentation off clears extra copies in the draft; selecting a
-  // valid size again must not silently restore redundancy or padding.
+  // valid size again must not silently restore redundancy, padding or parity.
   await fragmentSize.fill("0");
   await expect(redundancy).toBeDisabled();
   await expect(redundancy).toHaveValue("0");
   await expect(datagramPadding).not.toBeChecked();
   await expect(datagramPadding).toBeDisabled();
+  await expect(datagramFEC).not.toBeChecked();
+  await expect(datagramFEC).toBeDisabled();
   await fragmentSize.fill("512");
   await expect(redundancy).toBeEnabled();
   await expect(redundancy).toHaveValue("0");
   await expect(datagramPadding).toBeEnabled();
   await expect(datagramPadding).not.toBeChecked();
+  await expect(datagramFEC).toBeEnabled();
+  await expect(datagramFEC).not.toBeChecked();
   await redundancy.selectOption("2");
   await datagramPadding.check();
+  await datagramFEC.check();
   await persistedNative.getByRole("button", { name: "Apply carrier" }).click();
   await expect(persistedNative.getByRole("status")).toContainText("Enabling, disabling or changing the QUIC packet envelope closes old QUIC sessions");
   await expect(persistedNative.getByRole("alert")).toHaveCount(0);
@@ -527,6 +545,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(persistedFragments.locator("select.quic-datagram-redundancy")).toBeEnabled();
   await expect(persistedFragments.locator("input.quic-datagram-padding-toggle")).toBeChecked();
   await expect(persistedFragments.locator("input.quic-datagram-padding-toggle")).toBeEnabled();
+  await expect(persistedFragments.locator("input.quic-datagram-fec-toggle")).toBeChecked();
+  await expect(persistedFragments.locator("input.quic-datagram-fec-toggle")).toBeEnabled();
   await expect(persistedFragments.locator("input.quic-datagram-jitter")).toHaveValue("45");
   await expect(persistedFragments.locator("input.quic-datagram-jitter")).toBeEnabled();
   await expect(persistedFragments.locator(".transport-dirty")).toHaveCount(0);
@@ -537,6 +557,8 @@ test("default-installed relay: real browser setup, identity lifecycle, bundle, c
   await expect(transport.locator("input.quic-datagram-toggle")).not.toBeChecked();
   await expect(transport.locator("input.quic-datagram-padding-toggle")).not.toBeChecked();
   await expect(transport.locator("input.quic-datagram-padding-toggle")).toBeDisabled();
+  await expect(transport.locator("input.quic-datagram-fec-toggle")).not.toBeChecked();
+  await expect(transport.locator("input.quic-datagram-fec-toggle")).toBeDisabled();
   await expect(transport.locator("input.quic-datagram-jitter")).toHaveValue("0");
   await expect(transport.locator("input.quic-datagram-jitter")).toBeDisabled();
   // Opt into both experimental hybrid handshakes through the real dashboard.

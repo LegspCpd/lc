@@ -331,4 +331,87 @@ func TestTransportSelectionPersistsAndExportsBundles(t *testing.T) {
 	if sc.Transport != paddedSelection {
 		t.Fatalf("standalone relay config did not persist padding: %+v", sc.Transport)
 	}
+
+	fecSelection := paddedSelection
+	fecSelection.QUICDatagramFEC = true
+	status, _, body = afterPadded.request(http.MethodPut, "/api/transport", map[string]any{"transport": fecSelection})
+	if status != http.StatusOK {
+		t.Fatalf("select single-erasure parity: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != fecSelection {
+		t.Fatalf("parity native datagram update = %+v, want %+v", got.Transport, fecSelection)
+	}
+	for _, invalid := range []map[string]any{
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fec": true}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagram_fragment_size": 512, "lc_quic_datagram_fec": true}},
+		{"transport": map[string]any{"mode": "https", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fragment_size": 512, "lc_quic_datagram_fec": true}},
+		{"transport": map[string]any{"mode": "quic", "path": "/x", "fingerprint": "golang", "lc_quic_datagrams": true, "lc_quic_datagram_fec": "yes"}},
+	} {
+		if status, _, _ = afterPadded.request(http.MethodPut, "/api/transport", invalid); status != http.StatusBadRequest {
+			t.Fatalf("invalid parity selection status = %d", status)
+		}
+	}
+	status, _, body = afterPadded.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != fecSelection {
+		t.Fatalf("invalid parity updates changed live transport: %d %s", status, body)
+	}
+	status, _, bundle = afterPadded.request(http.MethodGet, "/api/clients/"+created.Client.ID+"/bundle", nil)
+	if status != http.StatusOK {
+		t.Fatalf("parity native datagram bundle: %d", status)
+	}
+	zr, err = zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundledFEC := false
+	for _, f := range zr.File {
+		if f.Name != "client.json" {
+			continue
+		}
+		rc, openErr := f.Open()
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		var decoded lc.ClientConfig
+		decodeErr := json.NewDecoder(rc).Decode(&decoded)
+		_ = rc.Close()
+		if decodeErr != nil {
+			t.Fatalf("decode bundled parity client.json: %v", decodeErr)
+		}
+		bundledFEC = decoded.Transport == fecSelection && decoded.ServerURL == "https://relay.example.test"+fecSelection.Path
+	}
+	if !bundledFEC {
+		t.Fatal("single-erasure parity setting was not exported unchanged in client bundle")
+	}
+	afterFEC := newTestAPI(t, dir)
+	if status, _, body = afterFEC.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: "correct horse battery staple"}); status != http.StatusOK {
+		t.Fatalf("login after parity restart: %d %s", status, body)
+	}
+	status, _, body = afterFEC.request(http.MethodGet, "/api/overview", nil)
+	if status != http.StatusOK || decodeBody[overviewResponse](t, body).Transport != fecSelection {
+		t.Fatalf("parity native datagram transport not persisted: %d %s", status, body)
+	}
+	sc, err = lc.LoadServerConfig(filepath.Join(dir, "server.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.Transport != fecSelection {
+		t.Fatalf("standalone relay config did not persist parity: %+v", sc.Transport)
+	}
+
+	// Parity does not require the 134-byte padding floor: the 128-byte
+	// fragment limit is valid with FEC alone, without padding or redundancy.
+	parityMinimum := lc.TransportConfig{Mode: lc.TransportQUIC, Path: "/v2/parity-min-session", Fingerprint: lc.FingerprintGo,
+		QUICDatagrams: true, QUICDatagramFragmentSize: lc.MinQUICDatagramFragmentSize, QUICDatagramFEC: true}
+	status, _, body = afterFEC.request(http.MethodPut, "/api/transport", map[string]any{"transport": parityMinimum})
+	if status != http.StatusOK {
+		t.Fatalf("select minimum parity: %d %s", status, body)
+	}
+	if got := decodeBody[struct {
+		Transport lc.TransportConfig `json:"transport"`
+	}](t, body); got.Transport != parityMinimum {
+		t.Fatalf("minimum parity update = %+v, want %+v", got.Transport, parityMinimum)
+	}
 }
