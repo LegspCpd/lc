@@ -95,9 +95,10 @@ func parseNativeDatagramParity(raw []byte) (messageID uint64, count, lastLength 
 }
 
 // recoverNativeDatagramParity reconstructs parts[missing] in place. Like the
-// reassembler, parts holds LC1F payloads without their sixteen-byte headers.
-// Existing payloads must fit the parity chunk; the missing payload is rebuilt
-// and returned with a fresh LC1F header and exact original payload length.
+// reassembler, parts holds only LC1F payload bytes, not their wire headers.
+// Existing payloads must fit the parity chunk. The recovered entry is trimmed
+// to the exact original payload length; the reassembler concatenates these
+// payloads back into one LC1D message without adding any per-fragment header.
 func recoverNativeDatagramParity(parts [][]byte, messageID uint64, count int, parity []byte, lastLength, missing int) bool {
 	if messageID == 0 || count != len(parts) || missing < 0 || missing >= count || parts[missing] != nil || len(parity) == 0 {
 		return false
@@ -121,12 +122,6 @@ func recoverNativeDatagramParity(parts [][]byte, messageID uint64, count int, pa
 		}
 		length = lastLength
 	}
-	wire := make([]byte, nativeDatagramFragmentHeaderSize+length)
-	binary.BigEndian.PutUint32(wire[:4], nativeDatagramFragmentMagic)
-	binary.BigEndian.PutUint64(wire[4:12], messageID)
-	binary.BigEndian.PutUint16(wire[12:14], uint16(missing))
-	binary.BigEndian.PutUint16(wire[14:16], uint16(count))
-	copy(wire[nativeDatagramFragmentHeaderSize:], recovered[:length])
-	parts[missing] = wire
+	parts[missing] = recovered[:length]
 	return true
 }
