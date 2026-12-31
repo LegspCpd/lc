@@ -294,7 +294,7 @@ func TestWriteRankedFleetFileIsExclusiveAndValidatesSize(t *testing.T) {
 func TestRankedFleetEncodingKeepsJSONStringsLiteral(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "fleet.json")
-	raw := `{"listen":"127.0.0.1:1080","lc_socks_username":"a<b>&c","nodes":[{"name":"one","config_file":"a&b.json"}]}`
+	raw := `{"listen":"127.0.0.1:1080","lc_socks_username":"a<b>&c","lc_socks_password":"d>e&f","nodes":[{"name":"one","config_file":"a&b.json"}]}`
 	// The fixture itself is valid strict JSON; preserve literal characters in
 	// the generated snapshot instead of HTML-escaping them.
 	writeRankedFleetFixture(t, source, raw, 0o600)
@@ -311,5 +311,8 @@ func TestRankedFleetEncodingKeepsJSONStringsLiteral(t *testing.T) {
 	}
 	if decoded.SocksUsername != "a<b>&c" || decoded.Nodes[0].ConfigFile != "a&b.json" {
 		t.Fatalf("literal strings changed: %+v", decoded)
+	}
+	if decoded.SocksPassword != "d>e&f" {
+		t.Fatalf("literal password changed: %+v", decoded)
 	}
 }
