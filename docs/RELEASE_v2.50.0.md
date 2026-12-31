@@ -85,8 +85,52 @@ LC-1 线协议、传输、配置字段默认值或数据面。
 
 ## 候选与正式证据
 
-待 GitHub Actions 托管运行结果回填。
+功能提交 `7f9e1c40a3c8ab89dca37e06238d7230809db9ce` 在 `main` 上的候选运行
+[Test 53012411300](https://github.com/LegspCpd/lc/actions/runs/53012411300)
+3/3 成功、
+[Build 53012411296](https://github.com/LegspCpd/lc/actions/runs/53012411296)
+18/18 成功；非标签验收
+[Acceptance 53012577266](https://github.com/LegspCpd/lc/actions/runs/53012577266)
+的暂存产物核验及默认/rootless 两档真实 Chromium 共三个适用作业成功，发布与
+公开下载冒烟作业按事件设计跳过。
+
+在该提交上创建并推送附注标签 `v2.50.0`（标签对象
+`4d15c6419006813c8942fca37a2d4f72c81b790b`）。正式
+[Test 53013216800](https://github.com/LegspCpd/lc/actions/runs/53013216800)
+与 [Build 53013216808](https://github.com/LegspCpd/lc/actions/runs/53013216808)
+成功；正式验收
+[Acceptance and Release 53013404123](https://github.com/LegspCpd/lc/actions/runs/53013404123)
+**整体失败**：六个作业中 `Verify tests and stage artifacts`、
+`Default install + real Chromium acceptance`、
+`Rootless user install + real Chromium acceptance`、
+`Publish tagged release assets` 与
+`Download published Linux release and smoke-test rootless install` 成功，
+仅 `Download published Linux release and smoke-test install`（作业
+`164150541662`）在 `Install the actual GitHub Release with systemd and clean up`
+失败（exit 1）。
 
 ### 正式标签与公开产物
 
-正式标签与公开资产证据待发布后回填。
+发布作业已经创建公开的
+[GitHub Release v2.50.0](https://github.com/LegspCpd/lc/releases/tag/v2.50.0)
+（Release ID `505685795`，非草稿、非预发布，2026-12-31T18:06:57Z 发布，36 个
+资产共 273787946 字节）。从公开 Release 下载到隔离目录的
+`lc-linux-amd64.tar.gz`（16818465 字节）实测 SHA-256 为
+`3df12bdf5d31d30268a40bae2028a76c8f3f182515c5adb63925347218736ba5`，与公开
+`SHA256SUMS` 的同名条目一致；这里只记录该已下载文件的核对，不把未逐一下载的
+其余资产记为已独立复算。
+
+公开的默认安装、登录、systemd 健康检查与真实 Chromium 场景成功；失败发生在
+随后对已安装的 `v2.50.0` 验证公开 Release 自更新时：脚本用公开的 `v2.6.0`
+初始化隔离的目标目录，再由刚安装的 `v2.50.0` 二进制执行
+`lc update -version v2.50.0 -force -bin-dir …`，该命令读取正式 Release
+归档时报告 `lc: error: release archive has too many entries`。原因是本版公开的 Linux
+amd64 归档实际含 65 个 tar 成员（2 个目录、`lc`/`lcd`/`lc-user` 3 个可执行
+文件及 60 个普通文件，其中 `docs/*.md` 58 个、含 42 个历史
+`RELEASE_*.md`），而 `internal/selfupdate/update.go` 的
+`maxArchiveEntries` 仍为 64；随每版累积的发布说明终于越过旧上限。
+
+因此 **`v2.50.0` 不计作通过完整正式验收的版本**；它的标签与公开资产作为
+不可变历史保留，不撤销、不重写同标签。修复由维护补丁
+[v2.50.1](RELEASE_v2.50.1.md) 交付：提高新读取端上限、为边界补单测，并让
+打包脚本只装入当前版本说明且强制新归档不超过旧客户端可读的 64 项。

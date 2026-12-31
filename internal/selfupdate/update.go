@@ -28,13 +28,18 @@ import (
 )
 
 const (
-	DefaultRepo           = "LegspCpd/lc"
-	maxMetadataBytes      = 4 << 20
-	maxChecksumBytes      = 64 << 10
-	maxArchiveBytes       = 160 << 20
-	maxBinaryBytes        = 96 << 20
-	maxUnpackedBytes      = 256 << 20
-	maxArchiveEntries     = 64
+	DefaultRepo      = "LegspCpd/lc"
+	maxMetadataBytes = 4 << 20
+	maxChecksumBytes = 64 << 10
+	maxArchiveBytes  = 160 << 20
+	maxBinaryBytes   = 96 << 20
+	maxUnpackedBytes = 256 << 20
+	// Release archives also carry operator documentation. Keep generous
+	// headroom over the current packaging ceiling so adding a runbook does not
+	// strand installed clients, while still bounding untrusted tar headers.
+	// scripts/package-release.sh independently keeps published archives at or
+	// below 64 entries so v2.50.0 clients can upgrade to them.
+	maxArchiveEntries     = 512
 	verifyTimeout         = 15 * time.Second
 	defaultRequestTimeout = 2 * time.Minute
 )

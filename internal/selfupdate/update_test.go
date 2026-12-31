@@ -68,18 +68,32 @@ func newReleaseFixture(t *testing.T, tag string) *releaseFixture {
 
 func releaseArchive(t *testing.T, tag, lcBody, lcdBody string) []byte {
 	t.Helper()
+	return releaseArchiveWithExtraMembers(t, tag, lcBody, lcdBody, 0)
+}
+
+// releaseArchiveWithExtraMembers adds benign documentation members after the
+// four baseline entries (root directory, lc, lcd and README.md).
+func releaseArchiveWithExtraMembers(t *testing.T, tag, lcBody, lcdBody string, extraMembers int) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	root := fmt.Sprintf("lc-%s-%s", runtime.GOOS, runtime.GOARCH)
-	entries := []struct {
+	type archiveEntry struct {
 		name string
 		body string
-	}{
+	}
+	entries := []archiveEntry{
 		{root + "/", ""},
 		{root + "/lc", lcBody + " " + tag},
 		{root + "/lcd", lcdBody + " " + tag},
 		{root + "/README.md", "release documentation"},
+	}
+	for i := 0; i < extraMembers; i++ {
+		entries = append(entries, archiveEntry{
+			name: fmt.Sprintf("%s/docs/runbook-%03d.md", root, i),
+			body: "operator documentation",
+		})
 	}
 	for _, entry := range entries {
 		kind := byte(tar.TypeReg)
@@ -103,6 +117,49 @@ func releaseArchive(t *testing.T, tag, lcBody, lcdBody string) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestExtractBinariesArchiveEntryCeiling(t *testing.T) {
+	const tag = "v3.1.0"
+	for _, tc := range []struct {
+		name    string
+		total   int
+		tooMany bool
+	}{
+		{name: "at ceiling", total: maxArchiveEntries},
+		{name: "one over ceiling", total: maxArchiveEntries + 1, tooMany: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := releaseArchiveWithExtraMembers(t, tag, "new-lc", "new-lcd", tc.total-4)
+			archivePath := filepath.Join(t.TempDir(), "release.tar.gz")
+			if err := os.WriteFile(archivePath, archive, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			stage := t.TempDir()
+			found, err := extractBinaries(archivePath, stage, tag)
+			if tc.tooMany {
+				if err == nil || !strings.Contains(err.Error(), "too many entries") {
+					t.Fatalf("extractBinaries error = %v, want too many entries", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("extractBinaries: %v", err)
+			}
+			for name, want := range map[string]string{"lc": "new-lc " + tag, "lcd": "new-lcd " + tag} {
+				if found[name] == "" {
+					t.Fatalf("%s was not extracted", name)
+				}
+				got, readErr := os.ReadFile(found[name])
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				if string(got) != want {
+					t.Fatalf("%s content = %q, want %q", name, got, want)
+				}
+			}
+		})
+	}
 }
 
 func writeInstalled(t *testing.T, dir, lcBody, lcdBody string, lcMode, lcdMode os.FileMode) {

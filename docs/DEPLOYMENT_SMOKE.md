@@ -29,7 +29,9 @@
 
 打包阶段产生 17 个 `lc-<os>-<arch>.tar.gz`、17 个同名独立 `.sha256` 和一个汇总
 `SHA256SUMS`，共 35 个受校验文件；自带 `lc`、`lcd`、`README.md`、`LICENSE`
-与 `docs/*.md` 的归档不包含安装脚本。暂存目录另放一份未经 `SHA256SUMS` 覆盖的
+与运维手册的归档不包含安装脚本。`v2.50.1` 起只附带与当前发布版本号精确对应
+的 `docs/RELEASE_<version>.md`，不装入历史发布说明；打包脚本强制归档成员不超过
+64 项，使已发布的 `v2.50.0` 自更新器也能读取更新的归档。暂存目录另放一份未经 `SHA256SUMS` 覆盖的
 `scripts/install.sh`，供浏览器验收的本地 HTTP 服务模拟自包含 Release 下载。
 
 `browser-e2e` 同时是标签发布前的门槛。它下载该标签的 staging artifact，以
