@@ -94,4 +94,94 @@
 
 ## 候选与正式证据
 
-（候选与正式运行完成后回填。）
+功能提交 `a63644c4d2c11a9f34500a4ca80012c78ba328d5`
+（`feat(panel): add opt-in per-account sign-in failure throttle`）在 `main`
+上的候选运行全部成功（以下时间为北京时间）：
+
+- [Test 53045701118](https://github.com/LegspCpd/lc/actions/runs/53045701118)
+  于 06:05:17–06:07:11 完成，三个作业成功：Dashboard（typecheck + Vite，
+  06:05:19–06:05:30）、Test（Linux amd64，06:05:35–06:06:24）与
+  Race/格式化/shell/浏览器测试语法（06:05:36–06:07:10）；常规测试与竞态
+  作业编译并运行全部既有 Go 测试及新增
+  `internal/panel/login_throttle_test.go`。
+- [Build 53045701123](https://github.com/LegspCpd/lc/actions/runs/53045701123)
+  于 06:05:17–06:06:24 完成，18 个作业全部成功。
+- [Acceptance and Release 53045849640](https://github.com/LegspCpd/lc/actions/runs/53045849640)
+  于 06:06:26–06:09:53 完成暂存产物核验与默认/rootless 两档真实 Chromium
+  验收，三个适用作业成功；发布与两档公开下载冒烟共三个作业因 `main`
+  非标签运行按设计跳过。打包阶段记录 `Packaged v0.0.0-edge.255: 36`，
+  amd64 归档摘要校验 `OK`。两档真实 Chromium 均通过 5 个场景（默认
+  `5 passed (53.5s)`、rootless `5 passed (57.1s)`），其中新增
+  `e2e/tests/login-throttle-panel.spec.js` 以刚安装的 `lcd` 显式开启节流并
+  验证独立锁定提示、`429`/`Retry-After`、到期恢复与登录结果审计。
+
+本地只执行 `gofmt`、`git diff --check`、`sh -n` 与 `node --check` 等静态
+检查；编译、测试、竞态检测、构建、安装、真实 Chromium 与公开下载证据均
+来自 GitHub Actions。
+
+### 正式标签与公开产物
+
+附注标签 `v2.51.0`（标签对象
+`3278fe21ec52a2822cf41401e41fd27689c7669c`）指向上述提交
+`a63644c4d2c11a9f34500a4ca80012c78ba328d5`。
+
+- [Test 53046558236](https://github.com/LegspCpd/lc/actions/runs/53046558236)
+  三个作业全部成功：Dashboard（06:12:10–06:12:20）、Linux amd64 测试
+  （06:12:22–06:13:22）与 Race/格式化/shell/浏览器测试语法
+  （06:12:23–06:14:03）。
+- [Build 53046558133](https://github.com/LegspCpd/lc/actions/runs/53046558133)
+  于 06:12:08–06:13:22 完成，18 个作业全部成功。
+- [Acceptance and Release 53046717877](https://github.com/LegspCpd/lc/actions/runs/53046717877)
+  attempt 1 的暂存核验与两档真实 Chromium（默认 `5 passed (55.2s)`、
+  rootless `5 passed (49.0s)`）均成功，但 `Publish tagged release assets`
+  在创建公开 Release 时收到 GitHub API
+  `HTTP 500 (https://api.github.com/repos/LegspCpd/lc/releases/505887087)`
+  而失败，两档公开下载作业随之跳过。对失败作业执行 attempt 2 重跑后整体
+  成功，六个作业全部成功（前三个沿用 attempt 1 的成功结果，发布与两档
+  公开下载在 attempt 2 执行）：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 06:13:26–06:14:46 | 核对测试、打包并校验暂存产物，`Packaged v2.51.0: 36`，`lc-linux-amd64.tar.gz: OK` |
+| Default install + real Chromium acceptance | 06:14:49–06:16:39 | 默认安装与真实 Chromium，`5 passed (55.2s)` |
+| Rootless user install + real Chromium acceptance | 06:14:48–06:16:05 | rootless 安装与真实 Chromium，`5 passed (49.0s)` |
+| Publish tagged release assets | 06:23:08–06:24:06 | 重跑后创建公开 Release 并上传正式资产 |
+| Download published Linux release and smoke-test install | 06:24:08–06:24:33 | 从公开 Release 安装、systemd 健康、自更新并清理 |
+| Download published Linux release and smoke-test rootless install | 06:24:08–06:24:20 | 无 sudo 公开下载、校验、启动并卸载 |
+
+两档安装验收的暂存 `lc-linux-amd64.tar.gz` 摘要均为
+`9d8c429ec702500b47cd6882730a51712a36c0f3951b76316eedd2ce43940b71`，与
+公开归档一致。公开下载默认安装作业先由安装器装入 `v2.51.0`，日志确认
+`lc is up to date (v2.51.0; checked v2.51.0)`，随后对以 `v2.6.0` 初始化的
+隔离目录执行公开 Release 自更新，报告
+`updated lc and lcd to v2.51.0; restart any running lcd service to use the new binaries`，
+最终输出 `Verified published v2.51.0: pinned binaries, first install, systemd
+startup, loopback auth boundary, health, idempotent redeploy and public-release
+self-update.`；rootless 作业输出 `Verified published v2.51.0 without root:
+public download, checksum, rootless startup, profile/version health, auth
+boundary and cleanup.`。
+
+公开 Release [lc v2.51.0](https://github.com/LegspCpd/lc/releases/tag/v2.51.0)
+（ID `505891557`，node `RE_kwDOWlC9dM4eJ0rl`）于北京时间 06:24:03 发布
+（`published_at` `2026-12-31T22:24:03Z`），非草稿、非预发布；GitHub
+`releases/latest` 此时返回 `v2.51.0`。API 报告 **36 个资产、271508165 字节**，
+全部带 `sha256:` 摘要。已从公开 Release 下载全部 36 个文件到隔离目录独立
+复算：本地 SHA-256 与 API `digest` 及大小逐项一致，36/36 无缺失、零不匹配；
+`SHA256SUMS` 的 17 条归档记录和 17 个独立 `.sha256` 均与 API 摘要一致；
+17 个归档均可读取，根目录与归档名匹配，每个都含 `lc`、`lcd`、Linux 的
+`lc-user`、`LICENSE`、`README.md` 与 `docs/RELEASE_v2.51.0.md`，不含历史
+`RELEASE_*.md`。各归档成员数为 **23–24 项**（`lc-linux-amd64.tar.gz` 为
+24 项），全部不高于旧读取端的 64 项上限。作为定位值，公开
+`lc-linux-amd64.tar.gz`（16688947 字节）SHA-256 是
+`9d8c429ec702500b47cd6882730a51712a36c0f3951b76316eedd2ce43940b71`，
+`install.sh`（7862 字节）是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS`（1506 字节）是
+`5218bfef2fbd72bcef8771f5cdf22b9ff9f770b79453cb090f8f72309f2656eb`。
+
+这些证据确认本版节流状态机、前端 `429` 提示、审计接入、回归、构建、
+两档安装与真实 Chromium、公开下载与自更新以及独立资产校验通过。归档内
+`docs/RELEASE_v2.51.0.md` 是发布时的版本，本节证据在发布后回填；回填提交
+只改文档，不改变已发布的二进制或资产。节流默认关闭且仅保存在进程内存，
+是针对在线口令猜测的低复杂度减速带，不是完整防护，也不把面板变成可安全
+暴露到公网的服务。
