@@ -418,7 +418,9 @@ test("optional TOTP for named operators: real Chromium enrolment, challenge, rep
     expect(listed).toMatchObject({ name: viewerName, role: "viewer", totp_enabled: false, totp_recovery_remaining: 0 });
     const authEvents = JSON.parse(auditCheck.authAudit.text).events.filter(event => event.name === viewerName);
     expect(authEvents.filter(event => event.outcome === "failure" && event.status === 401)).toHaveLength(6);
-    expect(authEvents.filter(event => event.outcome === "success" && event.status === 200)).toHaveLength(6);
+    // Five named-account sign-ins have succeeded so far; the sixth is the
+    // password-only sign-in after turning the factor off, asserted below.
+    expect(authEvents.filter(event => event.outcome === "success" && event.status === 200)).toHaveLength(5);
 
     await primaryNav.getByRole("button", { name: "Audit trail", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Audit trail", exact: true })).toBeVisible();
