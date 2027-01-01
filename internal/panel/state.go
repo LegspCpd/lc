@@ -90,18 +90,22 @@ type NotificationSettings struct {
 // not replace it, inherit its password, or grant relay identities any new
 // capability. Passwords are stored as salted hashes. The optional TOTP secret
 // is stored separately for named accounts and is never returned by read APIs;
-// it is disclosed once by the enrolment endpoint.
+// it is disclosed once by the enrolment endpoint. One-time recovery codes are
+// persisted only as keyed hashes under a per-set random salt; neither the
+// plaintext codes nor the salt are exposed by read APIs.
 type OperatorRecord struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Role         string    `json:"role"`
-	Enabled      bool      `json:"enabled"`
-	PasswordHash string    `json:"password_hash"`
-	PasswordSalt string    `json:"password_salt"`
-	TOTPSecret   string    `json:"totp_secret,omitempty"`
-	TOTPEnabled  bool      `json:"totp_enabled,omitempty"`
-	TOTPLastStep int64     `json:"totp_last_step,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID                 string    `json:"id"`
+	Name               string    `json:"name"`
+	Role               string    `json:"role"`
+	Enabled            bool      `json:"enabled"`
+	PasswordHash       string    `json:"password_hash"`
+	PasswordSalt       string    `json:"password_salt"`
+	TOTPSecret         string    `json:"totp_secret,omitempty"`
+	TOTPEnabled        bool      `json:"totp_enabled,omitempty"`
+	TOTPLastStep       int64     `json:"totp_last_step,omitempty"`
+	TOTPRecoverySalt   string    `json:"totp_recovery_salt,omitempty"`
+	TOTPRecoveryHashes []string  `json:"totp_recovery_hashes,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 // State is persisted as panel.json with mode 0600 inside the data directory.
@@ -329,6 +333,11 @@ func (s *Store) snapshot() State {
 
 func cloneOperatorRecord(rec OperatorRecord) OperatorRecord {
 	copyRec := rec
+	if len(rec.TOTPRecoveryHashes) > 0 {
+		copyRec.TOTPRecoveryHashes = append([]string(nil), rec.TOTPRecoveryHashes...)
+	} else {
+		copyRec.TOTPRecoveryHashes = nil
+	}
 	if !rec.CreatedAt.IsZero() {
 		copyRec.CreatedAt = rec.CreatedAt.UTC()
 	}

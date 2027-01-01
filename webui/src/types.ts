@@ -159,6 +159,7 @@ export interface Operator {
   role: OperatorRole;
   enabled: boolean;
   totp_enabled: boolean;
+  totp_recovery_remaining: number;
   created_at: string;
 }
 
@@ -175,6 +176,11 @@ export interface OperatorTOTPSetup {
 export interface OperatorTOTPBegin {
   operator: Operator;
   totp: OperatorTOTPSetup;
+}
+
+export interface OperatorTOTPRecovery {
+  operator: Operator;
+  recovery_codes: string[];
 }
 
 export interface OperatorCreate {

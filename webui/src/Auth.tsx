@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Locale } from "./types";
 import type { MessageKey } from "./i18n";
 import { ApiError } from "./api";
-import { IconArrow, IconCheck, IconEye, IconEyeOff, IconLock, IconShield, IconUsers, LogoMark } from "./icons";
+import { IconArrow, IconCheck, IconEye, IconEyeOff, IconKey, IconLock, IconShield, IconUsers, LogoMark } from "./icons";
 
 type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
@@ -12,7 +12,7 @@ interface Props {
   t: T;
   onToggleLocale: () => void;
   onSetup: (password: string) => Promise<void>;
-  onLogin: (username: string, password: string, totp: string) => Promise<void>;
+  onLogin: (username: string, password: string, totp: string, recoveryCode: string) => Promise<void>;
 }
 
 export function LanguageButton({ locale, onClick }: { locale: Locale; onClick: () => void }) {
@@ -28,6 +28,8 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
   const [confirm, setConfirm] = useState("");
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,17 +42,23 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
     if (isSetup) {
       if ([...password].length < 10) { setError(t("tooShort")); return; }
       if (password !== confirm) { setError(t("mismatch")); return; }
+    } else if (username.trim() !== "" && recoveryMode && recoveryCode.trim() === "") {
+      setError(t("recoveryRequired"));
+      return;
     }
     setBusy(true);
     try {
-      if (isSetup) await onSetup(password); else await onLogin(username.trim(), password, totp.trim());
+      if (isSetup) await onSetup(password);
+      else await onLogin(username.trim(), password, recoveryMode ? "" : totp.trim(), recoveryMode ? recoveryCode.trim() : "");
     } catch (err) {
       if (!isSetup && err instanceof ApiError && err.status === 429) {
         setError(t("loginThrottled"));
       } else if (!isSetup && err instanceof ApiError && err.code === "totp_required") {
-        setError(t("totpRequired"));
+        setError(t(recoveryMode ? "recoveryRequired" : "totpRequired"));
       } else if (!isSetup && err instanceof ApiError && err.code === "invalid_totp") {
         setError(t("totpInvalid"));
+      } else if (!isSetup && err instanceof ApiError && err.code === "invalid_recovery_code") {
+        setError(t("recoveryInvalid"));
       } else {
         setError(t(isSetup ? "setupFailed" : "loginFailed"));
       }
@@ -101,14 +109,27 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
                 </div>
                 <p className="input-hint">{t("usernameHint")}</p>
                 {username.trim() !== "" && <>
-                  <label htmlFor="operator-totp">{t("totpCode")}</label>
-                  <div className="input-wrap">
-                    <IconShield size={18} />
-                    <input id="operator-totp" name="totp" autoComplete="one-time-code" inputMode="numeric"
-                      type="text" value={totp} onChange={(e) => { setTotp(e.target.value); if (error) setError(""); }}
-                      placeholder={t("totpPlaceholder")} maxLength={7} spellCheck={false} disabled={busy} />
-                  </div>
-                  <p className="input-hint">{t("totpHint")}</p>
+                  {!recoveryMode ? <>
+                    <label htmlFor="operator-totp">{t("totpCode")}</label>
+                    <div className="input-wrap">
+                      <IconShield size={18} />
+                      <input id="operator-totp" name="totp" autoComplete="one-time-code" inputMode="numeric"
+                        type="text" value={totp} onChange={(e) => { setTotp(e.target.value); if (error) setError(""); }}
+                        placeholder={t("totpPlaceholder")} maxLength={7} spellCheck={false} disabled={busy} />
+                    </div>
+                    <p className="input-hint">{t("totpHint")}</p>
+                    <button type="button" className="auth-mode-toggle" onClick={() => { setRecoveryMode(true); setTotp(""); setError(""); }} disabled={busy}>{t("recoveryUse")}</button>
+                  </> : <>
+                    <label htmlFor="operator-recovery-code">{t("recoveryCode")}</label>
+                    <div className="input-wrap">
+                      <IconKey size={18} />
+                      <input id="operator-recovery-code" name="recovery_code" autoComplete="off" autoFocus
+                        type="text" value={recoveryCode} onChange={(e) => { setRecoveryCode(e.target.value); if (error) setError(""); }}
+                        placeholder={t("recoveryPlaceholder")} maxLength={16} spellCheck={false} disabled={busy} />
+                    </div>
+                    <p className="input-hint">{t("recoveryHint")}</p>
+                    <button type="button" className="auth-mode-toggle" onClick={() => { setRecoveryMode(false); setRecoveryCode(""); setError(""); }} disabled={busy}>{t("recoveryUseTotp")}</button>
+                  </>}
                 </>}
               </>}
               <label htmlFor="admin-password">{t("password")}</label>

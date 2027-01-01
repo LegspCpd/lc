@@ -10,16 +10,21 @@ import (
 // operatorDTO deliberately has no password hash, salt, verifier or session
 // token field. Credentials enter only through the create/update requests.
 type operatorDTO struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Role        string    `json:"role"`
-	Enabled     bool      `json:"enabled"`
-	TOTPEnabled bool      `json:"totp_enabled"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID                    string    `json:"id"`
+	Name                  string    `json:"name"`
+	Role                  string    `json:"role"`
+	Enabled               bool      `json:"enabled"`
+	TOTPEnabled           bool      `json:"totp_enabled"`
+	TOTPRecoveryRemaining int       `json:"totp_recovery_remaining"`
+	CreatedAt             time.Time `json:"created_at"`
 }
 
 func operatorView(rec OperatorRecord) operatorDTO {
-	return operatorDTO{ID: rec.ID, Name: rec.Name, Role: rec.Role, Enabled: rec.Enabled, TOTPEnabled: rec.TOTPEnabled, CreatedAt: rec.CreatedAt.UTC()}
+	remaining := 0
+	if rec.TOTPEnabled {
+		remaining = len(rec.TOTPRecoveryHashes)
+	}
+	return operatorDTO{ID: rec.ID, Name: rec.Name, Role: rec.Role, Enabled: rec.Enabled, TOTPEnabled: rec.TOTPEnabled, TOTPRecoveryRemaining: remaining, CreatedAt: rec.CreatedAt.UTC()}
 }
 
 type operatorTOTPSetup struct {
@@ -115,13 +120,46 @@ func (a *App) handleConfirmOperatorTOTP(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, errTOTPInvalidCode.Error())
 		return
 	}
-	updated, err := a.store.enableOperatorTOTP(id, rec.TOTPSecret)
+	recoverySalt, recoveryHashes, recoveryCodes, err := newTOTPRecoveryCodes()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not generate recovery codes")
+		return
+	}
+	updated, err := a.store.enableOperatorTOTP(id, rec.TOTPSecret, recoverySalt, recoveryHashes)
 	if err != nil {
 		writeOperatorTOTPStoreError(w, err)
 		return
 	}
 	a.sessions.revokeOperator(updated.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"operator": operatorView(updated)})
+	writeJSON(w, http.StatusOK, map[string]any{"operator": operatorView(updated), "recovery_codes": recoveryCodes})
+}
+
+// handleRegenerateOperatorTOTPRecoveryCodes replaces every unused recovery
+// code for an already enabled account. The fresh plaintext codes are returned
+// exactly once; only keyed hashes are persisted. Existing sessions remain
+// valid because neither the password nor the active TOTP secret changes.
+func (a *App) handleRegenerateOperatorTOTPRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rec, ok := a.store.operatorByID(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "operator not found")
+		return
+	}
+	if !rec.TOTPEnabled || rec.TOTPSecret == "" {
+		writeOperatorTOTPStoreError(w, errTOTPNotEnabled)
+		return
+	}
+	recoverySalt, recoveryHashes, recoveryCodes, err := newTOTPRecoveryCodes()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not generate recovery codes")
+		return
+	}
+	updated, err := a.store.replaceOperatorTOTPRecoveryCodes(id, recoverySalt, recoveryHashes)
+	if err != nil {
+		writeOperatorTOTPStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"operator": operatorView(updated), "recovery_codes": recoveryCodes})
 }
 
 // handleDisableOperatorTOTP removes an active factor. The account's sessions

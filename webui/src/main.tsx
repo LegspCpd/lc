@@ -50,8 +50,8 @@ function Root() {
     setPrincipal({ role: "admin", name: "Primary administrator" });
     setMode("ready");
   }, []);
-  const onLogin = useCallback(async (username: string, password: string, totp: string) => {
-    const session = await api.login(username, password, totp);
+  const onLogin = useCallback(async (username: string, password: string, totp: string, recoveryCode: string) => {
+    const session = await api.login(username, password, totp, recoveryCode);
     setPrincipal({ role: session.role === "admin" ? "admin" : "viewer", name: session.name || username || "Administrator" });
     setMode("ready");
   }, []);

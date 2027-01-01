@@ -168,6 +168,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/operators/{id}", a.audited("operator.delete", a.handleDeleteOperator))
 	mux.HandleFunc("POST /api/operators/{id}/totp", a.audited("operator.totp_begin", a.handleBeginOperatorTOTP))
 	mux.HandleFunc("POST /api/operators/{id}/totp/confirm", a.audited("operator.totp_confirm", a.handleConfirmOperatorTOTP))
+	mux.HandleFunc("POST /api/operators/{id}/totp/recovery-codes", a.audited("operator.totp_recovery_regenerate", a.handleRegenerateOperatorTOTPRecoveryCodes))
 	mux.HandleFunc("DELETE /api/operators/{id}/totp", a.audited("operator.totp_disable", a.handleDisableOperatorTOTP))
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "endpoint not found")

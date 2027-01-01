@@ -1,4 +1,4 @@
-import type { AuditHistory, AuthAuditHistory, AuthStatus, Operator, OperatorCreate, OperatorTOTPBegin, OperatorUpdate } from "./types";
+import type { AuditHistory, AuthAuditHistory, AuthStatus, Operator, OperatorCreate, OperatorTOTPBegin, OperatorTOTPRecovery, OperatorUpdate } from "./types";
 
 const MARKER = "dashboard";
 
@@ -49,10 +49,13 @@ export const api = {
     method: "POST", body: JSON.stringify({ password })
   }),
   // An empty username selects the built-in primary administrator login, which
-  // never uses TOTP. Named accounts may supply an optional 6-digit code.
-  login: (username: string, password: string, totp = "") => request<AuthStatus>("/api/auth/login", {
+  // never uses TOTP or recovery codes. Named accounts may supply either an
+  // optional 6-digit code or one unused recovery code.
+  login: (username: string, password: string, totp = "", recoveryCode = "") => request<AuthStatus>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify(username ? (totp ? { username, password, totp } : { username, password }) : { password })
+    body: JSON.stringify(username
+      ? (recoveryCode ? { username, password, recovery_code: recoveryCode } : totp ? { username, password, totp } : { username, password })
+      : { password })
   }),
   logout: () => request<void>("/api/auth/logout", { method: "POST", body: "{}" }),
   overview: () => request<import("./types").Overview>("/api/overview"),
@@ -99,10 +102,14 @@ export const api = {
   beginOperatorTOTP: (id: string) => request<OperatorTOTPBegin>(`/api/operators/${encodeURIComponent(id)}/totp`, {
     method: "POST", body: "{}"
   }),
-  confirmOperatorTOTP: async (id: string, code: string) =>
-    (await request<{ operator: Operator }>(`/api/operators/${encodeURIComponent(id)}/totp/confirm`, {
+  confirmOperatorTOTP: (id: string, code: string) =>
+    request<OperatorTOTPRecovery>(`/api/operators/${encodeURIComponent(id)}/totp/confirm`, {
       method: "POST", body: JSON.stringify({ code })
-    })).operator,
+    }),
+  regenerateOperatorTOTPRecoveryCodes: (id: string) =>
+    request<OperatorTOTPRecovery>(`/api/operators/${encodeURIComponent(id)}/totp/recovery-codes`, {
+      method: "POST", body: "{}"
+    }),
   disableOperatorTOTP: (id: string) => request<void>(`/api/operators/${encodeURIComponent(id)}/totp`, { method: "DELETE" }),
   bundle: async (id: string): Promise<Blob> => {
     const response = await fetch(`/api/clients/${encodeURIComponent(id)}/bundle`, {

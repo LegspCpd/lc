@@ -18,6 +18,11 @@ type totpBeginResponse struct {
 	TOTP     operatorTOTPSetup `json:"totp"`
 }
 
+type totpConfirmResponse struct {
+	Operator      operatorDTO `json:"operator"`
+	RecoveryCodes []string    `json:"recovery_codes"`
+}
+
 type totpAuthError struct {
 	Error string `json:"error"`
 	Code  string `json:"code"`
@@ -60,6 +65,35 @@ func totpLogin(t *testing.T, base *testAPI, username, password, code string) (*t
 	actor := operatorActor(t, base, "")
 	status, header, body := actor.request(http.MethodPost, "/api/auth/login", passwordRequest{Username: username, Password: password, TOTP: code})
 	return actor, status, header, body
+}
+
+func totpRecoveryLogin(t *testing.T, base *testAPI, username, password, recoveryCode string) (*testAPI, int, http.Header, []byte) {
+	t.Helper()
+	actor := operatorActor(t, base, "")
+	status, header, body := actor.request(http.MethodPost, "/api/auth/login", passwordRequest{Username: username, Password: password, RecoveryCode: recoveryCode})
+	return actor, status, header, body
+}
+
+func assertRecoveryCodes(t *testing.T, codes []string, excluded map[string]bool) map[string]bool {
+	t.Helper()
+	if len(codes) != totpRecoveryCodeCount {
+		t.Fatalf("recovery codes = %d, want %d", len(codes), totpRecoveryCodeCount)
+	}
+	seen := make(map[string]bool, len(codes))
+	for _, code := range codes {
+		normalized := normalizeTOTPRecoveryCode(code)
+		if normalized == "" || formatTOTPRecoveryCode(normalized) != code {
+			t.Fatalf("malformed recovery code %q", code)
+		}
+		if seen[code] {
+			t.Fatalf("duplicate recovery code %q", code)
+		}
+		if excluded[code] {
+			t.Fatalf("regenerated recovery code %q repeats an old code", code)
+		}
+		seen[code] = true
+	}
+	return seen
 }
 
 func totpCreateOperator(t *testing.T, root *testAPI, name, role, password string) operatorDTO {
@@ -260,7 +294,7 @@ func TestTOTPStoreTransitionsAndRollback(t *testing.T) {
 	if _, err := store.setPendingOperatorTOTP("missing", "SECRET-A"); !errors.Is(err, errNotFound) {
 		t.Fatalf("pending for missing operator: %v", err)
 	}
-	if _, err := store.enableOperatorTOTP("missing", "SECRET-A"); !errors.Is(err, errNotFound) {
+	if _, err := store.enableOperatorTOTP("missing", "SECRET-A", "", nil); !errors.Is(err, errNotFound) {
 		t.Fatalf("enable for missing operator: %v", err)
 	}
 	if _, err := store.disableOperatorTOTP("missing"); !errors.Is(err, errNotFound) {
@@ -270,7 +304,7 @@ func TestTOTPStoreTransitionsAndRollback(t *testing.T) {
 	if err != nil || pending.TOTPEnabled || pending.TOTPSecret != "SECRET-A" || pending.TOTPLastStep != 0 {
 		t.Fatalf("pending record = %+v, err=%v", pending, err)
 	}
-	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-B"); !errors.Is(err, errTOTPNotPending) {
+	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-B", "", nil); !errors.Is(err, errTOTPNotPending) {
 		t.Fatalf("enable with wrong pending secret: %v", err)
 	}
 	if err := store.consumeOperatorTOTPStep(viewer.ID, 10); !errors.Is(err, errTOTPNotEnabled) {
@@ -286,14 +320,14 @@ func TestTOTPStoreTransitionsAndRollback(t *testing.T) {
 	if err != nil || rotated.TOTPSecret != "SECRET-C" || rotated.TOTPEnabled {
 		t.Fatalf("rotate pending secret = %+v, err=%v", rotated, err)
 	}
-	enabled, err := store.enableOperatorTOTP(viewer.ID, "SECRET-C")
+	enabled, err := store.enableOperatorTOTP(viewer.ID, "SECRET-C", "", nil)
 	if err != nil || !enabled.TOTPEnabled || enabled.TOTPSecret != "SECRET-C" || enabled.TOTPLastStep != 0 {
 		t.Fatalf("enable record = %+v, err=%v", enabled, err)
 	}
 	if _, err := store.setPendingOperatorTOTP(viewer.ID, "SECRET-D"); !errors.Is(err, errTOTPAlreadyEnabled) {
 		t.Fatalf("begin while enabled: %v", err)
 	}
-	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-C"); !errors.Is(err, errTOTPAlreadyEnabled) {
+	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-C", "", nil); !errors.Is(err, errTOTPAlreadyEnabled) {
 		t.Fatalf("enable twice: %v", err)
 	}
 	if err := store.consumeOperatorTOTPStep(viewer.ID, 10); err != nil {
@@ -346,14 +380,14 @@ func TestTOTPStoreTransitionsAndRollback(t *testing.T) {
 		t.Fatalf("pending after restore: %v", err)
 	}
 	breakStore()
-	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-E"); err == nil {
+	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-E", "", nil); err == nil {
 		t.Fatal("enable TOTP succeeded with a failing store")
 	}
 	restoreStore()
 	if rec, _ := store.operatorByID(viewer.ID); rec.TOTPEnabled || rec.TOTPSecret != "SECRET-E" {
 		t.Fatalf("failed enable write leaked state: %+v", rec)
 	}
-	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-E"); err != nil {
+	if _, err := store.enableOperatorTOTP(viewer.ID, "SECRET-E", "", nil); err != nil {
 		t.Fatalf("enable after restore: %v", err)
 	}
 	breakStore()
@@ -437,12 +471,31 @@ func TestNamedOperatorTOTPLifecycle(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("confirm with valid code: %d %s", status, body)
 	}
-	confirmed := decodeBody[operatorEnvelope](t, body).Operator
+	confirmBody := decodeBody[totpConfirmResponse](t, body)
+	confirmed := confirmBody.Operator
 	if !confirmed.TOTPEnabled || confirmed.ID != viewer.ID {
 		t.Fatalf("confirmed operator = %+v", confirmed)
 	}
+	recoveryCodes := confirmBody.RecoveryCodes
+	assertRecoveryCodes(t, recoveryCodes, nil)
+	if confirmed.TOTPRecoveryRemaining != totpRecoveryCodeCount {
+		t.Fatalf("confirmed recovery remaining = %d, want %d", confirmed.TOTPRecoveryRemaining, totpRecoveryCodeCount)
+	}
 	if strings.Contains(string(body), secret) || strings.Contains(string(body), "totp_secret") {
 		t.Fatalf("confirm response exposed the secret: %s", body)
+	}
+	status, _, listBody = root.request(http.MethodGet, "/api/operators", nil)
+	if status != http.StatusOK || strings.Contains(string(listBody), secret) || strings.Contains(string(listBody), "totp_secret") ||
+		strings.Contains(string(listBody), "totp_recovery_hashes") || strings.Contains(string(listBody), "totp_recovery_salt") {
+		t.Fatalf("operator list after confirm exposed TOTP material: %d %s", status, listBody)
+	}
+	if !strings.Contains(string(listBody), `"totp_recovery_remaining":10`) {
+		t.Fatalf("operator list lacks the recovery remaining count: %s", listBody)
+	}
+	for _, code := range recoveryCodes {
+		if strings.Contains(string(listBody), code) {
+			t.Fatalf("operator list exposed recovery code %q", code)
+		}
 	}
 	if status, _, _ := preSession.request(http.MethodGet, "/api/overview", nil); status != http.StatusUnauthorized {
 		t.Fatalf("confirm did not revoke the existing session: %d", status)
@@ -504,6 +557,14 @@ func TestNamedOperatorTOTPLifecycle(t *testing.T) {
 	if strings.Contains(string(raw), viewerPassword) || strings.Contains(string(raw), rootPassword) {
 		t.Fatal("panel.json contains a plaintext password")
 	}
+	if !strings.Contains(string(raw), "totp_recovery_hashes") || !strings.Contains(string(raw), "totp_recovery_salt") {
+		t.Fatal("enabled TOTP recovery state was not persisted")
+	}
+	for _, code := range recoveryCodes {
+		if strings.Contains(string(raw), code) || strings.Contains(string(raw), normalizeTOTPRecoveryCode(code)) {
+			t.Fatalf("panel.json contains plaintext recovery code %q", code)
+		}
+	}
 
 	// Restart keeps the factor enforced and the consumed step remembered.
 	restarted := newTestAPI(t, dir)
@@ -555,6 +616,12 @@ func TestNamedOperatorTOTPLifecycle(t *testing.T) {
 	if !strings.Contains(string(listBody), `"totp_enabled":false`) {
 		t.Fatalf("operator list after disable lacks the TOTP state: %s", listBody)
 	}
+	if !strings.Contains(string(listBody), `"totp_recovery_remaining":0`) {
+		t.Fatalf("operator list after disable lacks the cleared recovery count: %s", listBody)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "panel.json")); err != nil || strings.Contains(string(raw), "totp_recovery_salt") || strings.Contains(string(raw), "totp_recovery_hashes") {
+		t.Fatalf("disabled TOTP kept recovery state: err=%v", err)
+	}
 	status, _, auditBody := restarted.request(http.MethodGet, "/api/audit", nil)
 	if status != http.StatusOK {
 		t.Fatalf("audit history: %d %s", status, auditBody)
@@ -582,6 +649,11 @@ func TestNamedOperatorTOTPLifecycle(t *testing.T) {
 	for _, secretValue := range []string{secret, viewerPassword, rootPassword, "totp_secret"} {
 		if strings.Contains(string(auditBody), secretValue) {
 			t.Fatalf("audit trail exposed %q", secretValue)
+		}
+	}
+	for _, code := range recoveryCodes {
+		if strings.Contains(string(auditBody), code) || strings.Contains(string(auditBody), normalizeTOTPRecoveryCode(code)) {
+			t.Fatalf("audit trail exposed recovery code %q", code)
 		}
 	}
 
@@ -614,6 +686,245 @@ func TestNamedOperatorTOTPLifecycle(t *testing.T) {
 	for _, secretValue := range []string{secret, viewerPassword, rootPassword} {
 		if strings.Contains(string(authBody), secretValue) {
 			t.Fatalf("auth audit exposed %q", secretValue)
+		}
+	}
+	for _, code := range recoveryCodes {
+		if strings.Contains(string(authBody), code) || strings.Contains(string(authBody), normalizeTOTPRecoveryCode(code)) {
+			t.Fatalf("auth audit exposed recovery code %q", code)
+		}
+	}
+}
+
+func TestTOTPRecoveryCodeLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	root := newTestAPI(t, dir)
+	clock := &loginThrottleClock{now: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	root.app.now = clock.Now
+	const (
+		rootPassword   = "correct horse battery staple"
+		viewerPassword = "Recovery Code Secret! 2026"
+	)
+	if status, _, body := root.request(http.MethodPost, "/api/setup", passwordRequest{Password: rootPassword}); status != http.StatusCreated {
+		t.Fatalf("setup: %d %s", status, body)
+	}
+	viewer := totpCreateOperator(t, root, "Recovery Viewer", operatorRoleViewer, viewerPassword)
+	started := totpBeginEnrolment(t, root, viewer.ID)
+	secret := started.TOTP.Secret
+	code := totpCodeFor(t, secret, clock.Now())
+	status, _, body := root.request(http.MethodPost, "/api/operators/"+viewer.ID+"/totp/confirm", operatorTOTPCodeRequest{Code: code})
+	if status != http.StatusOK {
+		t.Fatalf("confirm TOTP: %d %s", status, body)
+	}
+	oldCodes := decodeBody[totpConfirmResponse](t, body).RecoveryCodes
+	assertRecoveryCodes(t, oldCodes, nil)
+
+	// A hyphen-free lowercase spelling is accepted and consumes exactly one code.
+	firstLogin, status, header, body := totpRecoveryLogin(t, root, viewer.Name, viewerPassword, strings.ToLower(strings.ReplaceAll(oldCodes[0], "-", "")))
+	if status != http.StatusOK || firstLogin.token == "" || len(header.Values("Set-Cookie")) == 0 {
+		t.Fatalf("recovery login: status=%d token=%q body=%s", status, firstLogin.token, body)
+	}
+	if login := decodeBody[operatorLoginResponse](t, body); !login.Authenticated || login.Role != operatorRoleViewer || login.Name != viewer.Name {
+		t.Fatalf("recovery login response = %+v", login)
+	}
+	reuseActor, status, header, body := totpRecoveryLogin(t, root, viewer.Name, viewerPassword, oldCodes[0])
+	if status != http.StatusUnauthorized || reuseActor.token != "" || len(header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("recovery reuse: status=%d token=%q cookies=%q body=%s", status, reuseActor.token, header.Values("Set-Cookie"), body)
+	}
+	if got := decodeBody[totpAuthError](t, body); got.Code != authErrorCodeInvalidRecovery || got.Error != "invalid recovery code" {
+		t.Fatalf("recovery reuse error = %+v", got)
+	}
+	malformedActor, status, header, body := totpRecoveryLogin(t, root, viewer.Name, viewerPassword, "not-a-code")
+	if status != http.StatusUnauthorized || malformedActor.token != "" || len(header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("malformed recovery code: status=%d token=%q cookies=%q body=%s", status, malformedActor.token, header.Values("Set-Cookie"), body)
+	}
+	if got := decodeBody[totpAuthError](t, body); got.Code != authErrorCodeInvalidRecovery {
+		t.Fatalf("malformed recovery error = %+v", got)
+	}
+	status, _, listBody := root.request(http.MethodGet, "/api/operators", nil)
+	if status != http.StatusOK || !strings.Contains(string(listBody), `"totp_recovery_remaining":9`) {
+		t.Fatalf("operator list after one recovery login: %d %s", status, listBody)
+	}
+	for _, code := range oldCodes {
+		if strings.Contains(string(listBody), code) || strings.Contains(string(listBody), normalizeTOTPRecoveryCode(code)) {
+			t.Fatalf("operator list exposed recovery code %q", code)
+		}
+	}
+
+	if status, _, _ := operatorActor(t, root, "").request(http.MethodPost, "/api/operators/"+viewer.ID+"/totp/recovery-codes", map[string]any{}); status != http.StatusUnauthorized {
+		t.Fatalf("anonymous recovery regenerate status = %d", status)
+	}
+	if status, _, _ := firstLogin.request(http.MethodPost, "/api/operators/"+viewer.ID+"/totp/recovery-codes", map[string]any{}); status != http.StatusForbidden {
+		t.Fatalf("viewer recovery regenerate status = %d", status)
+	}
+
+	// A recovery sign-in leaves the authenticator path untouched.
+	clock.Advance(30 * time.Second)
+	nextCode := totpCodeFor(t, secret, clock.Now())
+	for nextCode == code {
+		clock.Advance(30 * time.Second)
+		nextCode = totpCodeFor(t, secret, clock.Now())
+	}
+	totpSession, status, _, body := totpLogin(t, root, viewer.Name, viewerPassword, nextCode)
+	if status != http.StatusOK || totpSession.token == "" {
+		t.Fatalf("TOTP login after recovery login: status=%d token=%q body=%s", status, totpSession.token, body)
+	}
+
+	status, _, body = root.request(http.MethodPost, "/api/operators/"+viewer.ID+"/totp/recovery-codes", map[string]any{})
+	if status != http.StatusOK {
+		t.Fatalf("regenerate recovery codes: %d %s", status, body)
+	}
+	regenerated := decodeBody[totpConfirmResponse](t, body)
+	newCodes := regenerated.RecoveryCodes
+	assertRecoveryCodes(t, newCodes, assertRecoveryCodes(t, oldCodes, nil))
+	if regenerated.Operator.TOTPRecoveryRemaining != totpRecoveryCodeCount {
+		t.Fatalf("regenerated recovery remaining = %d", regenerated.Operator.TOTPRecoveryRemaining)
+	}
+	if status, _, _ := firstLogin.request(http.MethodGet, "/api/overview", nil); status != http.StatusOK {
+		t.Fatalf("regenerate revoked the viewer session: %d", status)
+	}
+	staleActor, status, header, body := totpRecoveryLogin(t, root, viewer.Name, viewerPassword, oldCodes[1])
+	if status != http.StatusUnauthorized || staleActor.token != "" || len(header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("old recovery code after regenerate: status=%d token=%q cookies=%q body=%s", status, staleActor.token, header.Values("Set-Cookie"), body)
+	}
+	if got := decodeBody[totpAuthError](t, body); got.Code != authErrorCodeInvalidRecovery {
+		t.Fatalf("old recovery code error = %+v", got)
+	}
+	sessionA, status, _, body := totpRecoveryLogin(t, root, viewer.Name, viewerPassword, newCodes[0])
+	if status != http.StatusOK || sessionA.token == "" {
+		t.Fatalf("new recovery login: status=%d token=%q body=%s", status, sessionA.token, body)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "panel.json"))
+	if err != nil {
+		t.Fatalf("read persisted state: %v", err)
+	}
+	for _, persisted := range append(append([]string{}, oldCodes...), newCodes...) {
+		if strings.Contains(string(raw), persisted) || strings.Contains(string(raw), normalizeTOTPRecoveryCode(persisted)) {
+			t.Fatalf("panel.json contains plaintext recovery code %q", persisted)
+		}
+	}
+
+	restarted := newTestAPI(t, dir)
+	restarted.app.now = clock.Now
+	if status, _, body := restarted.request(http.MethodPost, "/api/auth/login", passwordRequest{Password: rootPassword}); status != http.StatusOK {
+		t.Fatalf("primary login after restart: %d %s", status, body)
+	}
+	replayActor, status, header, body := totpRecoveryLogin(t, restarted, viewer.Name, viewerPassword, newCodes[0])
+	if status != http.StatusUnauthorized || replayActor.token != "" || len(header.Values("Set-Cookie")) != 0 {
+		t.Fatalf("recovery replay after restart: status=%d token=%q cookies=%q body=%s", status, replayActor.token, header.Values("Set-Cookie"), body)
+	}
+	if got := decodeBody[totpAuthError](t, body); got.Code != authErrorCodeInvalidRecovery {
+		t.Fatalf("recovery replay after restart error = %+v", got)
+	}
+	if session, status, _, body := totpRecoveryLogin(t, restarted, viewer.Name, viewerPassword, newCodes[1]); status != http.StatusOK || session.token == "" {
+		t.Fatalf("recovery login after restart: status=%d token=%q body=%s", status, session.token, body)
+	}
+
+	store := restarted.app.store
+	goodPath := store.path
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	breakStore := func() {
+		store.mu.Lock()
+		store.path = filepath.Join(blocker, "panel.json")
+		store.mu.Unlock()
+	}
+	restoreStore := func() {
+		store.mu.Lock()
+		store.path = goodPath
+		store.mu.Unlock()
+	}
+
+	breakStore()
+	failedActor, status, header, body := totpRecoveryLogin(t, restarted, viewer.Name, viewerPassword, newCodes[2])
+	if status != http.StatusInternalServerError || failedActor.token != "" || len(header.Values("Set-Cookie")) != 0 || !strings.Contains(string(body), "could not save two-factor state") {
+		t.Fatalf("recovery login with failing store: status=%d token=%q cookies=%q body=%s", status, failedActor.token, header.Values("Set-Cookie"), body)
+	}
+	restoreStore()
+	if rec, _ := store.operatorByID(viewer.ID); len(rec.TOTPRecoveryHashes) != 8 {
+		t.Fatalf("failed recovery consume changed hashes: %d", len(rec.TOTPRecoveryHashes))
+	}
+	if session, status, _, body := totpRecoveryLogin(t, restarted, viewer.Name, viewerPassword, newCodes[2]); status != http.StatusOK || session.token == "" {
+		t.Fatalf("recovery login after store restore: status=%d token=%q body=%s", status, session.token, body)
+	}
+
+	breakStore()
+	status, _, body = restarted.request(http.MethodPost, "/api/operators/"+viewer.ID+"/totp/recovery-codes", map[string]any{})
+	if status != http.StatusInternalServerError || !strings.Contains(string(body), "could not save operator") {
+		t.Fatalf("regenerate with failing store: %d %s", status, body)
+	}
+	restoreStore()
+	status, _, listBody = restarted.request(http.MethodGet, "/api/operators", nil)
+	if status != http.StatusOK || !strings.Contains(string(listBody), `"totp_recovery_remaining":7`) {
+		t.Fatalf("operator list after failed regenerate: %d %s", status, listBody)
+	}
+
+	breakStore()
+	status, _, body = restarted.request(http.MethodDelete, "/api/operators/"+viewer.ID+"/totp", nil)
+	if status != http.StatusInternalServerError || !strings.Contains(string(body), "could not save operator") {
+		t.Fatalf("disable with failing store: %d %s", status, body)
+	}
+	restoreStore()
+	if rec, _ := store.operatorByID(viewer.ID); !rec.TOTPEnabled || len(rec.TOTPRecoveryHashes) != 7 || rec.TOTPRecoverySalt == "" {
+		t.Fatalf("failed disable leaked recovery state: enabled=%v hashes=%d", rec.TOTPEnabled, len(rec.TOTPRecoveryHashes))
+	}
+	sessionB, status, _, body := totpRecoveryLogin(t, restarted, viewer.Name, viewerPassword, newCodes[3])
+	if status != http.StatusOK || sessionB.token == "" {
+		t.Fatalf("recovery login after failed disable: status=%d token=%q body=%s", status, sessionB.token, body)
+	}
+
+	status, _, body = restarted.request(http.MethodDelete, "/api/operators/"+viewer.ID+"/totp", nil)
+	if status != http.StatusNoContent || len(body) != 0 {
+		t.Fatalf("disable TOTP: %d %s", status, body)
+	}
+	if status, _, _ := sessionB.request(http.MethodGet, "/api/overview", nil); status != http.StatusUnauthorized {
+		t.Fatalf("disable did not revoke the recovery session: %d", status)
+	}
+	if rec, _ := store.operatorByID(viewer.ID); rec.TOTPEnabled || rec.TOTPRecoverySalt != "" || len(rec.TOTPRecoveryHashes) != 0 {
+		t.Fatalf("disabled operator kept recovery state: %+v", rec)
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "panel.json"))
+	if err != nil {
+		t.Fatalf("read persisted state after disable: %v", err)
+	}
+	if strings.Contains(string(raw), "totp_recovery_salt") || strings.Contains(string(raw), "totp_recovery_hashes") {
+		t.Fatal("panel.json kept recovery state after disable")
+	}
+	if sessionC, status, _, body := totpRecoveryLogin(t, restarted, viewer.Name, viewerPassword, newCodes[4]); status != http.StatusOK || sessionC.token == "" {
+		t.Fatalf("password-only login after disable: status=%d token=%q body=%s", status, sessionC.token, body)
+	}
+	if status, _, body := restarted.request(http.MethodPost, "/api/operators/"+viewer.ID+"/totp/recovery-codes", map[string]any{}); status != http.StatusConflict {
+		t.Fatalf("regenerate while disabled: %d %s", status, body)
+	}
+
+	status, _, auditBody := restarted.request(http.MethodGet, "/api/audit", nil)
+	if status != http.StatusOK {
+		t.Fatalf("audit history: %d %s", status, auditBody)
+	}
+	history := decodeBody[auditHistoryResponse](t, auditBody)
+	var actions []string
+	for _, event := range history.Events {
+		if strings.HasPrefix(event.Action, "operator.totp_") {
+			actions = append(actions, event.Action)
+		}
+	}
+	wantActions := []string{"operator.totp_disable", "operator.totp_recovery_regenerate", "operator.totp_confirm", "operator.totp_begin"}
+	if len(actions) != len(wantActions) {
+		t.Fatalf("TOTP audit actions = %v, want %v", actions, wantActions)
+	}
+	for i, want := range wantActions {
+		if actions[i] != want {
+			t.Fatalf("TOTP audit actions = %v, want %v", actions, wantActions)
+		}
+	}
+	status, _, authBody := restarted.request(http.MethodGet, "/api/auth-audit", nil)
+	if status != http.StatusOK {
+		t.Fatalf("auth audit history: %d %s", status, authBody)
+	}
+	for _, exposed := range append(append([]string{secret, viewerPassword, rootPassword, "totp_secret", "totp_recovery_salt", "totp_recovery_hashes"}, oldCodes...), newCodes...) {
+		if strings.Contains(string(auditBody), exposed) || strings.Contains(string(authBody), exposed) {
+			t.Fatalf("audit history exposed %q", exposed)
 		}
 	}
 }

@@ -26,6 +26,7 @@ const ACTION_LABELS: Record<string, MessageKey> = {
   "operator.delete": "auditActionOperatorDelete",
   "operator.totp_begin": "auditActionOperatorTOTPBegin",
   "operator.totp_confirm": "auditActionOperatorTOTPConfirm",
+  "operator.totp_recovery_regenerate": "auditActionOperatorTOTPRecoveryRegenerate",
   "operator.totp_disable": "auditActionOperatorTOTPDisable"
 };
 

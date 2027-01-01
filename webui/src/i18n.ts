@@ -30,6 +30,13 @@ const en = {
   totpHint: "Only needed when two-factor authentication is enabled for this named account.",
   totpRequired: "Enter the current verification code for this account.",
   totpInvalid: "That verification code was not accepted.",
+  recoveryCode: "Recovery code",
+  recoveryPlaceholder: "XXXXX-XXXXX",
+  recoveryHint: "Use one unused recovery code if your authenticator is unavailable. Each code works once.",
+  recoveryUse: "Use a recovery code instead",
+  recoveryUseTotp: "Use an authenticator code instead",
+  recoveryRequired: "Enter an unused recovery code for this account.",
+  recoveryInvalid: "That recovery code was not accepted or was already used.",
   setupNoteTitle: "A quiet place to manage private access.",
   setupNote1: "Ed25519 identities are generated locally on your relay.",
   setupNote2: "Traffic is carried inside a single TLS 1.3 stream.",
@@ -450,7 +457,19 @@ const en = {
   ,operatorsTOTPBeginFailed: "Could not start two-factor enrolment. Please try again."
   ,operatorsTOTPConfirmFailed: "Could not confirm two-factor authentication. Please try again."
   ,operatorsTOTPDisableFailed: "Could not turn off two-factor authentication. Please try again."
-  ,operatorsTOTPSelfNote: "You are changing your own two-factor state. Confirming or turning it off revokes your sessions and returns you to sign-in."
+  ,operatorsTOTPRecoveryTitle: "Save your recovery codes"
+  ,operatorsTOTPRecoveryDesc: "If {name} cannot use the authenticator, each code below signs in once."
+  ,operatorsTOTPRecoveryCount: "{count} one-time codes"
+  ,operatorsTOTPRecoveryCopyAll: "Copy all codes"
+  ,operatorsTOTPRecoveryOnce: "Shown once only. These codes are stored hashed, never in plain text, and each one works a single time."
+  ,operatorsTOTPRecoverySaved: "I have saved these codes"
+  ,operatorsTOTPRecoveryClose: "Done"
+  ,operatorsTOTPRecoveryRemaining: "{remaining} unused recovery codes remain"
+  ,operatorsTOTPRecoveryRegenerateNote: "Regenerating replaces all unused codes immediately. Existing sessions and the authenticator keep working."
+  ,operatorsTOTPRecoveryRegenerate: "Regenerate recovery codes"
+  ,operatorsTOTPRecoveryRegenerating: "Regenerating…"
+  ,operatorsTOTPRecoveryRegenerateFailed: "Could not regenerate recovery codes. Please try again."
+  ,operatorsTOTPSelfNote: "You are changing your own two-factor state. Confirming or turning it off revokes your sessions and returns you to sign-in; regenerating recovery codes keeps your current session."
   ,navAudit: "Audit trail"
   ,auditEyebrow: "GOVERNANCE & ACCOUNTABILITY"
   ,auditTitle: "Audit trail"
@@ -489,6 +508,7 @@ const en = {
   ,auditActionOperatorDelete: "Delete operator"
   ,auditActionOperatorTOTPBegin: "Start two-factor enrolment"
   ,auditActionOperatorTOTPConfirm: "Enable two-factor authentication"
+  ,auditActionOperatorTOTPRecoveryRegenerate: "Regenerate two-factor recovery codes"
   ,auditActionOperatorTOTPDisable: "Disable two-factor authentication"
   ,authAuditTitle: "Administrator sign-in outcomes"
   ,authAuditDesc: "Successful and failed administrator sign-ins are recorded in a separate bounded window. Passwords, cookies, request bodies and network addresses are never stored."
@@ -546,6 +566,13 @@ const zh: Record<MessageKey, string> = {
   totpHint: "仅当该命名账户启用两步验证时才需要填写。",
   totpRequired: "请输入该账户当前的动态验证码。",
   totpInvalid: "动态验证码未通过。",
+  recoveryCode: "恢复码",
+  recoveryPlaceholder: "XXXXX-XXXXX",
+  recoveryHint: "无法使用验证器应用时，可改用一枚尚未使用的恢复码；每枚恢复码只能使用一次。",
+  recoveryUse: "改用恢复码",
+  recoveryUseTotp: "改用动态验证码",
+  recoveryRequired: "请输入该账户尚未使用的恢复码。",
+  recoveryInvalid: "恢复码未通过或已被使用。",
   setupNoteTitle: "安静地管理私有接入。",
   setupNote1: "Ed25519 身份密钥在你的节点本地生成。",
   setupNote2: "流量封装在单条 TLS 1.3 流中传输。",
@@ -966,7 +993,19 @@ const zh: Record<MessageKey, string> = {
   ,operatorsTOTPBeginFailed: "无法开始两步验证登记，请重试。"
   ,operatorsTOTPConfirmFailed: "无法确认两步验证，请重试。"
   ,operatorsTOTPDisableFailed: "无法关闭两步验证，请重试。"
-  ,operatorsTOTPSelfNote: "你正在修改自己的两步验证。确认或关闭都会撤销你的会话并回到登录页。"
+  ,operatorsTOTPRecoveryTitle: "保存恢复码"
+  ,operatorsTOTPRecoveryDesc: "{name} 无法使用验证器时，可用下方每枚恢复码分别登录一次。"
+  ,operatorsTOTPRecoveryCount: "{count} 枚一次性恢复码"
+  ,operatorsTOTPRecoveryCopyAll: "复制全部恢复码"
+  ,operatorsTOTPRecoveryOnce: "只显示一次。系统仅保存哈希而非明文，每枚恢复码只能使用一次。"
+  ,operatorsTOTPRecoverySaved: "我已保存这些恢复码"
+  ,operatorsTOTPRecoveryClose: "完成"
+  ,operatorsTOTPRecoveryRemaining: "剩余 {remaining} 枚未使用的恢复码"
+  ,operatorsTOTPRecoveryRegenerateNote: "重新生成会立即替换全部未使用的恢复码；当前会话与验证器不受影响。"
+  ,operatorsTOTPRecoveryRegenerate: "重新生成恢复码"
+  ,operatorsTOTPRecoveryRegenerating: "正在重新生成…"
+  ,operatorsTOTPRecoveryRegenerateFailed: "无法重新生成恢复码，请重试。"
+  ,operatorsTOTPSelfNote: "你正在修改自己的两步验证。确认启用或关闭都会撤销你的会话并回到登录页；重新生成恢复码不会撤销当前会话。"
   ,navAudit: "操作审计"
   ,auditEyebrow: "治理与问责"
   ,auditTitle: "操作审计"
@@ -1005,6 +1044,7 @@ const zh: Record<MessageKey, string> = {
   ,auditActionOperatorDelete: "删除运维账户"
   ,auditActionOperatorTOTPBegin: "开始两步验证登记"
   ,auditActionOperatorTOTPConfirm: "启用两步验证"
+  ,auditActionOperatorTOTPRecoveryRegenerate: "重新生成两步验证恢复码"
   ,auditActionOperatorTOTPDisable: "关闭两步验证"
   ,authAuditTitle: "管理员登录结果"
   ,authAuditDesc: "管理员登录的成功与失败记录保存在独立的有界窗口中。系统不会保存密码、Cookie、请求体或网络地址。"

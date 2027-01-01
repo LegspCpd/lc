@@ -207,6 +207,22 @@ test("optional TOTP for named operators: real Chromium enrolment, challenge, rep
     const confirmCode = await freshTotp(secret, "");
     await dialog.locator("#operator-totp-code").fill(confirmCode);
     await dialog.getByRole("button", { name: "Confirm and enable" }).click();
+    // Recovery codes are disclosed exactly once in a locked dialog; the Done
+    // button stays disabled until the operator confirms they were saved.
+    await expect(dialog.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+    await expect(dialog).toContainText("10 one-time codes");
+    await expect(dialog).not.toContainText(secret);
+    const recoveryCodes = (await dialog.locator(".recovery-grid code").allTextContents()).map(code => code.trim());
+    expect(recoveryCodes).toHaveLength(10);
+    expect(new Set(recoveryCodes).size).toBe(10);
+    for (const code of recoveryCodes) expect(code).toMatch(/^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+    const doneButton = dialog.getByRole("button", { name: "Done", exact: true });
+    await expect(doneButton).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "I have saved these codes" }).check();
+    await expect(doneButton).toBeEnabled();
+    await doneButton.click();
     await expect(dialog).toHaveCount(0);
     await expect(viewerRow.locator(".totp-badge")).toHaveText("2FA");
 
@@ -261,6 +277,47 @@ test("optional TOTP for named operators: real Chromium enrolment, challenge, rep
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
 
+    // Recovery codes sign the account in once each, accept pasted lowercase
+    // codes without the dash, and never create a session when rejected.
+    await page.locator("#operator-username").fill(viewerName);
+    await page.locator("#admin-password").fill(viewerPassword);
+    await expect(page.locator("#operator-totp")).toBeVisible();
+    await page.getByRole("button", { name: "Use a recovery code instead" }).click();
+    await expect(page.locator("#operator-recovery-code")).toBeVisible();
+    await expect(page.locator("#operator-totp")).toHaveCount(0);
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Enter an unused recovery code for this account.");
+    expect(await sessionCookiePresent()).toBe(false);
+
+    await page.locator("#operator-recovery-code").fill("BAD-CODE");
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That recovery code was not accepted or was already used.");
+    expect(await sessionCookiePresent()).toBe(false);
+
+    const firstRecovery = recoveryCodes[0];
+    await page.locator("#operator-recovery-code").fill(firstRecovery.replace("-", "").toLowerCase());
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await expect(page.locator(".admin-chip small")).toHaveText(viewerName);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+
+    // A spent recovery code is rejected on replay, while the next unused code
+    // still signs in.
+    await page.locator("#operator-username").fill(viewerName);
+    await page.locator("#admin-password").fill(viewerPassword);
+    await page.getByRole("button", { name: "Use a recovery code instead" }).click();
+    await page.locator("#operator-recovery-code").fill(firstRecovery);
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That recovery code was not accepted or was already used.");
+    expect(await sessionCookiePresent()).toBe(false);
+    await page.locator("#operator-recovery-code").fill(recoveryCodes[1]);
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await expect(page.locator(".admin-chip small")).toHaveText(viewerName);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+
     // The primary administrator keeps password-only access and can inspect or
     // turn off the named account's factor.
     await page.locator("#admin-password").fill(password);
@@ -273,6 +330,59 @@ test("optional TOTP for named operators: real Chromium enrolment, challenge, rep
     dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Two-factor authentication is on" })).toBeVisible();
     await expect(dialog).not.toContainText(secret);
+    await expect(dialog).toContainText("8 unused recovery codes remain");
+
+    // Regenerating replaces every unused code; the fresh set is disclosed once
+    // behind the same locked acknowledgement step.
+    await dialog.getByRole("button", { name: "Regenerate recovery codes" }).click();
+    await expect(dialog.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+    const regeneratedCodes = (await dialog.locator(".recovery-grid code").allTextContents()).map(code => code.trim());
+    expect(regeneratedCodes).toHaveLength(10);
+    expect(new Set(regeneratedCodes).size).toBe(10);
+    for (const code of regeneratedCodes) {
+      expect(code).toMatch(/^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+      expect(recoveryCodes).not.toContain(code);
+    }
+    const doneAfterRegenerate = dialog.getByRole("button", { name: "Done", exact: true });
+    await expect(doneAfterRegenerate).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "I have saved these codes" }).check();
+    await expect(doneAfterRegenerate).toBeEnabled();
+    await doneAfterRegenerate.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Operators", exact: true })).toBeVisible();
+    await expect(viewerRow.locator(".totp-badge")).toHaveText("2FA");
+
+    // Regeneration keeps the administrator's session, yet every old unused
+    // code stops working immediately; only the fresh set signs in.
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+    await page.locator("#operator-username").fill(viewerName);
+    await page.locator("#admin-password").fill(viewerPassword);
+    await page.getByRole("button", { name: "Use a recovery code instead" }).click();
+    await page.locator("#operator-recovery-code").fill(recoveryCodes[2]);
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That recovery code was not accepted or was already used.");
+    expect(await sessionCookiePresent()).toBe(false);
+    await page.locator("#operator-recovery-code").fill(regeneratedCodes[0]);
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await expect(page.locator(".admin-chip small")).toHaveText(viewerName);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+
+    // The primary administrator signs back in with the password alone and
+    // turns the factor off; the remaining unused codes disappear with it.
+    await page.locator("#admin-password").fill(password);
+    await page.getByRole("button", { name: "Unlock dashboard" }).click();
+    await expect(page.getByRole("heading", { name: "Your relay, at a glance." })).toBeVisible();
+    await primaryNav.getByRole("button", { name: "Operators", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Operators", exact: true })).toBeVisible();
+    await viewerRow.getByRole("button", { name: `Two-factor authentication — ${viewerName}` }).click();
+    dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: "Two-factor authentication is on" })).toBeVisible();
+    await expect(dialog).toContainText("9 unused recovery codes remain");
+    await expect(dialog).not.toContainText(secret);
+    for (const code of [...recoveryCodes, ...regeneratedCodes]) await expect(dialog).not.toContainText(code);
     await dialog.getByRole("button", { name: "Turn off two-factor" }).click();
     await expect(dialog).toHaveCount(0);
     await expect(viewerRow.locator(".totp-badge")).toHaveCount(0);
@@ -292,28 +402,32 @@ test("optional TOTP for named operators: real Chromium enrolment, challenge, rep
     expect(auditCheck.operators.status).toBe(200);
     const auditData = JSON.parse(auditCheck.audit.text);
     const actions = auditData.events.map(event => event.action);
-    for (const action of ["operator.totp_begin", "operator.totp_confirm", "operator.totp_disable"]) {
+    for (const action of ["operator.totp_begin", "operator.totp_confirm", "operator.totp_recovery_regenerate", "operator.totp_disable"]) {
       expect(actions).toContain(action);
     }
     for (const text of [auditCheck.audit.text, auditCheck.authAudit.text, auditCheck.operators.text]) {
       expect(text).not.toContain(secret);
       expect(text).not.toContain("totp_secret");
+      expect(text).not.toContain("totp_recovery_hashes");
+      expect(text).not.toContain("totp_recovery_salt");
       expect(text).not.toContain(password);
       expect(text).not.toContain(viewerPassword);
+      for (const code of [...recoveryCodes, ...regeneratedCodes]) expect(text).not.toContain(code);
     }
     const listed = JSON.parse(auditCheck.operators.text).operators.find(item => item.name === viewerName);
-    expect(listed).toMatchObject({ name: viewerName, role: "viewer", totp_enabled: false });
+    expect(listed).toMatchObject({ name: viewerName, role: "viewer", totp_enabled: false, totp_recovery_remaining: 0 });
     const authEvents = JSON.parse(auditCheck.authAudit.text).events.filter(event => event.name === viewerName);
-    expect(authEvents.filter(event => event.outcome === "failure" && event.status === 401)).toHaveLength(3);
-    expect(authEvents.filter(event => event.outcome === "success" && event.status === 200)).toHaveLength(2);
+    expect(authEvents.filter(event => event.outcome === "failure" && event.status === 401)).toHaveLength(6);
+    expect(authEvents.filter(event => event.outcome === "success" && event.status === 200)).toHaveLength(6);
 
     await primaryNav.getByRole("button", { name: "Audit trail", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Audit trail", exact: true })).toBeVisible();
     const auditPage = page.locator(".audit-page");
-    for (const label of ["Start two-factor enrolment", "Enable two-factor authentication", "Disable two-factor authentication"]) {
+    for (const label of ["Start two-factor enrolment", "Enable two-factor authentication", "Regenerate two-factor recovery codes", "Disable two-factor authentication"]) {
       await expect(auditPage).toContainText(label);
     }
     await expect(auditPage).not.toContainText(secret);
+    for (const code of [...recoveryCodes, ...regeneratedCodes]) await expect(auditPage).not.toContainText(code);
     await expect(page.locator('[data-auth-audit-section="sign-ins"]')).toBeVisible();
 
     // Turning the factor off restores password-only sign-in for that account.

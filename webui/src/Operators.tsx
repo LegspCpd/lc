@@ -73,9 +73,10 @@ export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Prop
 
   useEffect(() => {
     void load();
+    if (dialog !== null) return;
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 15000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, dialog]);
 
   function report(err: unknown, fallback: string) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) { onUnauthorized(); return; }
@@ -171,7 +172,7 @@ export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Prop
       {dialog?.kind === "create" && <OperatorEditor t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, false)} />}
       {dialog?.kind === "edit" && <OperatorEditor operator={dialog.operator} self={sameName(dialog.operator.name, principalName)} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, sameName(dialog.operator.name, principalName))} />}
       {dialog?.kind === "delete" && <OperatorDeleteDialog operator={dialog.operator} busy={busyId === dialog.operator.id} t={t} onClose={() => { if (busyId === null) setDialog(null); }} onConfirm={() => void confirmDelete(dialog.operator)} />}
-      {dialog?.kind === "totp" && <OperatorTOTPDialog operator={dialog.operator} self={sameName(dialog.operator.name, principalName)} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, sameName(dialog.operator.name, principalName))} />}
+      {dialog?.kind === "totp" && <OperatorTOTPDialog operator={dialog.operator} self={sameName(dialog.operator.name, principalName)} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={(updated, sessionRevoked) => onSaved(updated, sameName(dialog.operator.name, principalName) && sessionRevoked)} />}
     </div>
   );
 }
@@ -288,13 +289,15 @@ function OperatorDeleteDialog({ operator, busy, t, onClose, onConfirm }: { opera
 }
 
 function OperatorTOTPDialog({ operator, self, t, onClose, onSaved, onUnauthorized }: {
-  operator: Operator; self: boolean; t: T; onClose: () => void; onSaved: (updated: Operator) => void; onUnauthorized: () => void;
+  operator: Operator; self: boolean; t: T; onClose: () => void; onSaved: (updated: Operator, sessionRevoked: boolean) => void; onUnauthorized: () => void;
 }) {
   const [setup, setSetup] = useState<OperatorTOTPSetup | null>(null);
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState<"begin" | "confirm" | "disable" | null>(null);
+  const [busy, setBusy] = useState<"begin" | "confirm" | "disable" | "regenerate" | null>(null);
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState<"" | "secret" | "uri">("");
+  const [copied, setCopied] = useState<"" | "secret" | "uri" | "recovery">("");
+  const [recovery, setRecovery] = useState<{ operator: Operator; codes: string[]; sessionRevoked: boolean } | null>(null);
+  const [saved, setSaved] = useState(false);
   const titleId = "operator-totp-title";
   const enabled = operator.totp_enabled;
 
@@ -304,7 +307,7 @@ function OperatorTOTPDialog({ operator, self, t, onClose, onSaved, onUnauthorize
     setError(fallback);
   }
 
-  async function copy(field: "secret" | "uri", value: string) {
+  async function copy(field: "secret" | "uri" | "recovery", value: string) {
     try {
       await copyText(value);
       setCopied(field);
@@ -329,8 +332,9 @@ function OperatorTOTPDialog({ operator, self, t, onClose, onSaved, onUnauthorize
     if (busy !== null || setup === null) return;
     setBusy("confirm"); setError("");
     try {
-      const updated = await api.confirmOperatorTOTP(operator.id, code.trim());
-      onSaved(updated);
+      const result = await api.confirmOperatorTOTP(operator.id, code.trim());
+      setRecovery({ operator: result.operator, codes: result.recovery_codes, sessionRevoked: self });
+      setSaved(false);
     } catch (err) {
       if (err instanceof ApiError && err.status === 400 && err.message.toLowerCase().includes("verification code")) {
         setError(t("operatorsTOTPInvalidCode"));
@@ -345,10 +349,44 @@ function OperatorTOTPDialog({ operator, self, t, onClose, onSaved, onUnauthorize
     setBusy("disable"); setError("");
     try {
       await api.disableOperatorTOTP(operator.id);
-      onSaved({ ...operator, totp_enabled: false });
+      onSaved({ ...operator, totp_enabled: false, totp_recovery_remaining: 0 }, true);
     } catch (err) {
       fail(err, t("operatorsTOTPDisableFailed"));
     } finally { setBusy(null); }
+  }
+
+  async function regenerate() {
+    if (busy !== null) return;
+    setBusy("regenerate"); setError("");
+    try {
+      const result = await api.regenerateOperatorTOTPRecoveryCodes(operator.id);
+      setRecovery({ operator: result.operator, codes: result.recovery_codes, sessionRevoked: false });
+      setSaved(false);
+    } catch (err) {
+      fail(err, t("operatorsTOTPRecoveryRegenerateFailed"));
+    } finally { setBusy(null); }
+  }
+
+  if (recovery !== null) {
+    return (
+      <OperatorModal onClose={() => undefined} labelledBy={titleId} locked>
+        <div className="modal-head"><div className="modal-icon"><IconKey size={21} /></div><div><h2 id={titleId}>{t("operatorsTOTPRecoveryTitle")}</h2><p>{t("operatorsTOTPRecoveryDesc", { name: recovery.operator.name })}</p></div></div>
+        <div className="secret-card totp-recovery-card">
+          <div className="secret-head"><div><strong>{recovery.operator.name}</strong><span className="status-inline">{t("operatorsTOTPRecoveryCount", { count: recovery.codes.length })}</span></div></div>
+          <div className="recovery-grid" role="list" aria-label={t("operatorsTOTPRecoveryTitle")}>
+            {recovery.codes.map(item => <code key={item} role="listitem">{item}</code>)}
+          </div>
+          <div className="recovery-actions">
+            <button type="button" className="btn ghost" onClick={() => void copy("recovery", recovery.codes.join("\n"))}>{copied === "recovery" ? <IconCheck size={15} /> : <IconCopy size={15} />}{t(copied === "recovery" ? "copied" : "operatorsTOTPRecoveryCopyAll")}</button>
+          </div>
+        </div>
+        <div className="access-note">{t("operatorsTOTPRecoveryOnce")}</div>
+        <label className="recovery-saved"><input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} /><span>{t("operatorsTOTPRecoverySaved")}</span></label>
+        <div className="modal-actions">
+          <button type="button" className="btn primary" disabled={!saved} onClick={() => onSaved(recovery.operator, recovery.sessionRevoked)}>{t("operatorsTOTPRecoveryClose")}</button>
+        </div>
+      </OperatorModal>
+    );
   }
 
   if (enabled) {
@@ -356,6 +394,10 @@ function OperatorTOTPDialog({ operator, self, t, onClose, onSaved, onUnauthorize
       <OperatorModal onClose={onClose} labelledBy={titleId} locked={busy !== null}>
         <div className="modal-head"><div className="modal-icon"><IconLock size={21} /></div><div><h2 id={titleId}>{t("operatorsTOTPEnabledTitle")}</h2><p>{t("operatorsTOTPEnabledDesc", { name: operator.name })}</p></div></div>
         <div className="access-note">{t("operatorsTOTPDisableNote")}</div>
+        <div className="totp-recovery-status">
+          <div><strong>{t("operatorsTOTPRecoveryRemaining", { remaining: operator.totp_recovery_remaining })}</strong><p>{t("operatorsTOTPRecoveryRegenerateNote")}</p></div>
+          <button type="button" className="btn ghost" onClick={() => void regenerate()} disabled={busy !== null}>{busy === "regenerate" ? <span className="spinner small" /> : <IconRefresh size={16} />}{t(busy === "regenerate" ? "operatorsTOTPRecoveryRegenerating" : "operatorsTOTPRecoveryRegenerate")}</button>
+        </div>
         {self && <div className="access-note operator-self-note">{t("operatorsTOTPSelfNote")}</div>}
         {error && <div className="form-error" role="alert">{error}</div>}
         <div className="modal-actions">

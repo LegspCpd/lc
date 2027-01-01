@@ -109,9 +109,10 @@ func (a *App) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 type passwordRequest struct {
-	Username string `json:"username,omitempty"`
-	Password string `json:"password"`
-	TOTP     string `json:"totp,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Password     string `json:"password"`
+	TOTP         string `json:"totp,omitempty"`
+	RecoveryCode string `json:"recovery_code,omitempty"`
 }
 
 func writeAuthError(w http.ResponseWriter, status int, message, code string) {
@@ -341,32 +342,61 @@ func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req pa
 		return
 	}
 	if rec.TOTPEnabled {
-		if normalizeTOTPCode(req.TOTP) == "" {
-			a.failOperatorLogin(w, throttleKey, attemptName, "verification code required", authErrorCodeTOTPRequired)
-			return
-		}
-		step, validCode := verifyTOTP(rec.TOTPSecret, req.TOTP, a.totpNow())
-		if !validCode {
-			a.failOperatorLogin(w, throttleKey, attemptName, "invalid verification code", authErrorCodeInvalidTOTP)
-			return
-		}
-		if err := a.store.consumeOperatorTOTPStep(rec.ID, step); err != nil {
-			switch {
-			case errors.Is(err, errTOTPStepReused):
-				a.failOperatorLogin(w, throttleKey, attemptName, "invalid verification code", authErrorCodeInvalidTOTP)
-			case errors.Is(err, errNotFound), errors.Is(err, errTOTPNotEnabled):
-				a.failOperatorLogin(w, throttleKey, attemptName, "invalid credentials", "")
-			default:
-				_ = a.recordAuthAudit(AuthAuditEvent{
-					Outcome: authAuditOutcomeFailure,
-					Name:    rec.Name,
-					Method:  http.MethodPost,
-					Path:    authAuditLoginPath,
-					Status:  http.StatusInternalServerError,
-				})
-				writeError(w, http.StatusInternalServerError, "could not save two-factor state")
+		if strings.TrimSpace(req.RecoveryCode) != "" {
+			// A non-empty recovery_code selects the one-time-code path. The
+			// code is matched against salted keyed hashes and consumed on disk
+			// before any session is created.
+			codeHash, matched := matchTOTPRecoveryCode(rec.TOTPRecoverySalt, rec.TOTPRecoveryHashes, req.RecoveryCode)
+			if !matched {
+				a.failOperatorLogin(w, throttleKey, attemptName, "invalid recovery code", authErrorCodeInvalidRecovery)
+				return
 			}
-			return
+			if err := a.store.consumeOperatorRecoveryCode(rec.ID, codeHash); err != nil {
+				switch {
+				case errors.Is(err, errTOTPRecoveryReused):
+					a.failOperatorLogin(w, throttleKey, attemptName, "invalid recovery code", authErrorCodeInvalidRecovery)
+				case errors.Is(err, errNotFound), errors.Is(err, errTOTPNotEnabled):
+					a.failOperatorLogin(w, throttleKey, attemptName, "invalid credentials", "")
+				default:
+					_ = a.recordAuthAudit(AuthAuditEvent{
+						Outcome: authAuditOutcomeFailure,
+						Name:    rec.Name,
+						Method:  http.MethodPost,
+						Path:    authAuditLoginPath,
+						Status:  http.StatusInternalServerError,
+					})
+					writeError(w, http.StatusInternalServerError, "could not save two-factor state")
+				}
+				return
+			}
+		} else {
+			if normalizeTOTPCode(req.TOTP) == "" {
+				a.failOperatorLogin(w, throttleKey, attemptName, "verification code required", authErrorCodeTOTPRequired)
+				return
+			}
+			step, validCode := verifyTOTP(rec.TOTPSecret, req.TOTP, a.totpNow())
+			if !validCode {
+				a.failOperatorLogin(w, throttleKey, attemptName, "invalid verification code", authErrorCodeInvalidTOTP)
+				return
+			}
+			if err := a.store.consumeOperatorTOTPStep(rec.ID, step); err != nil {
+				switch {
+				case errors.Is(err, errTOTPStepReused):
+					a.failOperatorLogin(w, throttleKey, attemptName, "invalid verification code", authErrorCodeInvalidTOTP)
+				case errors.Is(err, errNotFound), errors.Is(err, errTOTPNotEnabled):
+					a.failOperatorLogin(w, throttleKey, attemptName, "invalid credentials", "")
+				default:
+					_ = a.recordAuthAudit(AuthAuditEvent{
+						Outcome: authAuditOutcomeFailure,
+						Name:    rec.Name,
+						Method:  http.MethodPost,
+						Path:    authAuditLoginPath,
+						Status:  http.StatusInternalServerError,
+					})
+					writeError(w, http.StatusInternalServerError, "could not save two-factor state")
+				}
+				return
+			}
 		}
 	}
 	token, err := a.sessions.createOperator(rec)
