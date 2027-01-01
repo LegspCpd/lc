@@ -1,22 +1,27 @@
-import type { AuditHistory, AuthAuditHistory, AuthStatus, Operator, OperatorCreate, OperatorUpdate } from "./types";
+import type { AuditHistory, AuthAuditHistory, AuthStatus, Operator, OperatorCreate, OperatorTOTPBegin, OperatorUpdate } from "./types";
 
 const MARKER = "dashboard";
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
     this.name = "ApiError";
   }
 }
 
-async function parseError(response: Response): Promise<string> {
+async function parseError(response: Response): Promise<{ message: string; code?: string }> {
   try {
     const data = await response.json();
-    return typeof data.error === "string" ? data.error : response.statusText;
+    return {
+      message: typeof data.error === "string" ? data.error : response.statusText,
+      code: typeof data.code === "string" ? data.code : undefined
+    };
   } catch {
-    return response.statusText || "Request failed";
+    return { message: response.statusText || "Request failed" };
   }
 }
 
@@ -30,7 +35,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: "same-origin",
     cache: "no-store"
   });
-  if (!response.ok) throw new ApiError(response.status, await parseError(response));
+  if (!response.ok) {
+    const parsed = await parseError(response);
+    throw new ApiError(response.status, parsed.message, parsed.code);
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -40,9 +48,11 @@ export const api = {
   setup: (password: string) => request<AuthStatus>("/api/setup", {
     method: "POST", body: JSON.stringify({ password })
   }),
-  // An empty username selects the built-in primary administrator login.
-  login: (username: string, password: string) => request<AuthStatus>("/api/auth/login", {
-    method: "POST", body: JSON.stringify(username ? { username, password } : { password })
+  // An empty username selects the built-in primary administrator login, which
+  // never uses TOTP. Named accounts may supply an optional 6-digit code.
+  login: (username: string, password: string, totp = "") => request<AuthStatus>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(username ? (totp ? { username, password, totp } : { username, password }) : { password })
   }),
   logout: () => request<void>("/api/auth/logout", { method: "POST", body: "{}" }),
   overview: () => request<import("./types").Overview>("/api/overview"),
@@ -86,11 +96,22 @@ export const api = {
       method: "PATCH", body: JSON.stringify(patch)
     })).operator,
   deleteOperator: (id: string) => request<void>(`/api/operators/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  beginOperatorTOTP: (id: string) => request<OperatorTOTPBegin>(`/api/operators/${encodeURIComponent(id)}/totp`, {
+    method: "POST", body: "{}"
+  }),
+  confirmOperatorTOTP: async (id: string, code: string) =>
+    (await request<{ operator: Operator }>(`/api/operators/${encodeURIComponent(id)}/totp/confirm`, {
+      method: "POST", body: JSON.stringify({ code })
+    })).operator,
+  disableOperatorTOTP: (id: string) => request<void>(`/api/operators/${encodeURIComponent(id)}/totp`, { method: "DELETE" }),
   bundle: async (id: string): Promise<Blob> => {
     const response = await fetch(`/api/clients/${encodeURIComponent(id)}/bundle`, {
       headers: { "X-LC-Request": MARKER }, credentials: "same-origin", cache: "no-store"
     });
-    if (!response.ok) throw new ApiError(response.status, await parseError(response));
+    if (!response.ok) {
+      const parsed = await parseError(response);
+      throw new ApiError(response.status, parsed.message, parsed.code);
+    }
     return response.blob();
   }
 };

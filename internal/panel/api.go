@@ -111,6 +111,15 @@ func (a *App) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 type passwordRequest struct {
 	Username string `json:"username,omitempty"`
 	Password string `json:"password"`
+	TOTP     string `json:"totp,omitempty"`
+}
+
+func writeAuthError(w http.ResponseWriter, status int, message, code string) {
+	payload := map[string]string{"error": message}
+	if code != "" {
+		payload["code"] = code
+	}
+	writeJSON(w, status, payload)
 }
 
 type loginResponse struct {
@@ -331,6 +340,35 @@ func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req pa
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	if rec.TOTPEnabled {
+		if normalizeTOTPCode(req.TOTP) == "" {
+			a.failOperatorLogin(w, throttleKey, attemptName, "verification code required", authErrorCodeTOTPRequired)
+			return
+		}
+		step, validCode := verifyTOTP(rec.TOTPSecret, req.TOTP, a.totpNow())
+		if !validCode {
+			a.failOperatorLogin(w, throttleKey, attemptName, "invalid verification code", authErrorCodeInvalidTOTP)
+			return
+		}
+		if err := a.store.consumeOperatorTOTPStep(rec.ID, step); err != nil {
+			switch {
+			case errors.Is(err, errTOTPStepReused):
+				a.failOperatorLogin(w, throttleKey, attemptName, "invalid verification code", authErrorCodeInvalidTOTP)
+			case errors.Is(err, errNotFound), errors.Is(err, errTOTPNotEnabled):
+				a.failOperatorLogin(w, throttleKey, attemptName, "invalid credentials", "")
+			default:
+				_ = a.recordAuthAudit(AuthAuditEvent{
+					Outcome: authAuditOutcomeFailure,
+					Name:    rec.Name,
+					Method:  http.MethodPost,
+					Path:    authAuditLoginPath,
+					Status:  http.StatusInternalServerError,
+				})
+				writeError(w, http.StatusInternalServerError, "could not save two-factor state")
+			}
+			return
+		}
+	}
 	token, err := a.sessions.createOperator(rec)
 	if err != nil {
 		_ = a.recordAuthAudit(AuthAuditEvent{
@@ -359,6 +397,33 @@ func (a *App) handleOperatorLogin(w http.ResponseWriter, r *http.Request, req pa
 	a.loginThrottle.reset(throttleKey)
 	a.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, loginResponse{Authenticated: true, Role: rec.Role, Name: rec.Name})
+}
+
+// failOperatorLogin records a rejected named-account credential or second
+// factor. It shares the fixed failure delay, per-account throttle, generic
+// audit shape and 401 status of the password path; only the verified-password
+// TOTP branch adds a machine-readable code for the login form.
+func (a *App) failOperatorLogin(w http.ResponseWriter, throttleKey, attemptName, message, code string) {
+	time.Sleep(180 * time.Millisecond)
+	if retryAfter, locked := a.loginThrottle.recordFailure(throttleKey); locked {
+		_ = a.recordAuthAudit(AuthAuditEvent{
+			Outcome: authAuditOutcomeFailure,
+			Name:    attemptName,
+			Method:  http.MethodPost,
+			Path:    authAuditLoginPath,
+			Status:  http.StatusTooManyRequests,
+		})
+		writeLoginThrottleError(w, retryAfter)
+		return
+	}
+	_ = a.recordAuthAudit(AuthAuditEvent{
+		Outcome: authAuditOutcomeFailure,
+		Name:    attemptName,
+		Method:  http.MethodPost,
+		Path:    authAuditLoginPath,
+		Status:  http.StatusUnauthorized,
+	})
+	writeAuthError(w, http.StatusUnauthorized, message, code)
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { Locale, Operator, OperatorCreate, OperatorRole, OperatorUpdate } from "./types";
+import type { Locale, Operator, OperatorCreate, OperatorRole, OperatorTOTPSetup, OperatorUpdate } from "./types";
 import type { T } from "./Dashboard";
 import { ApiError, api } from "./api";
 import { formatDate, shortId } from "./format";
-import { IconCheck, IconEye, IconKey, IconPlus, IconRefresh, IconShield, IconTrash, IconTune, IconUsers, IconX } from "./icons";
+import { IconCheck, IconCopy, IconEye, IconKey, IconLock, IconPlus, IconRefresh, IconShield, IconTrash, IconTune, IconUsers, IconX } from "./icons";
 
 interface Props {
   locale: Locale;
@@ -16,6 +16,7 @@ type DialogState =
   | { kind: "create" }
   | { kind: "edit"; operator: Operator }
   | { kind: "delete"; operator: Operator }
+  | { kind: "totp"; operator: Operator }
   | null;
 
 function sameName(a: string, b: string): boolean {
@@ -34,6 +35,18 @@ function savedOperatorError(err: unknown, t: T, creation: boolean, onUnauthorize
     }
   }
   return t(creation ? "operatorsCreateFailed" : "operatorsUpdateFailed");
+}
+
+async function copyText(text: string) {
+  if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return; }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  document.execCommand("copy");
+  area.remove();
 }
 
 export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Props) {
@@ -137,13 +150,14 @@ export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Prop
                       <span className={`operator-role ${op.role}`}>{op.role === "admin" ? <IconShield size={13} /> : <IconEye size={13} />}{t(op.role === "admin" ? "operatorsRoleAdmin" : "operatorsRoleViewer")}</span>
                     </td>
                     <td data-label={t("operatorsColStatus")}>
-                      <div className="status-cell"><span className={`status-dot ${op.enabled ? "online" : "paused"}`} /><span>{t(op.enabled ? "operatorsEnabled" : "operatorsDisabled")}</span>{self && <span className="limit-badge unlimited">{t("operatorsYou")}</span>}</div>
+                      <div className="status-cell"><span className={`status-dot ${op.enabled ? "online" : "paused"}`} /><span>{t(op.enabled ? "operatorsEnabled" : "operatorsDisabled")}</span>{self && <span className="limit-badge unlimited">{t("operatorsYou")}</span>}{op.totp_enabled && <span className="limit-badge totp-badge">{t("operatorsTOTPBadge")}</span>}</div>
                     </td>
                     <td data-label={t("operatorsColCreated")}><span className="date-cell">{formatDate(op.created_at, locale)}</span></td>
                     <td data-label={t("colActions")}>
                       <div className="row-actions">
                         <button type="button" role="switch" aria-checked={op.enabled} aria-label={t(op.enabled ? "operatorsDisableAria" : "operatorsEnableAria", { name: op.name })} title={self ? t("operatorsSelfToggle") : t(op.enabled ? "operatorsDisableAria" : "operatorsEnableAria", { name: op.name })} className={op.enabled ? "switch on" : "switch"} onClick={() => void toggle(op)} disabled={busyId !== null || self}><span /></button>
                         <button type="button" className="icon-btn" title={t("operatorsEdit")} aria-label={`${t("operatorsEdit")} — ${op.name}`} onClick={() => { setActionError(""); setDialog({ kind: "edit", operator: op }); }} disabled={busyId !== null}><IconTune size={17} /></button>
+                        <button type="button" className="icon-btn" title={t("operatorsTOTP")} aria-label={`${t("operatorsTOTP")} — ${op.name}`} onClick={() => { setActionError(""); setDialog({ kind: "totp", operator: op }); }} disabled={busyId !== null}><IconLock size={17} /></button>
                         <button type="button" className="icon-btn danger" title={self ? t("operatorsSelfDelete") : t("operatorsDelete")} aria-label={`${t("operatorsDelete")} — ${op.name}`} onClick={() => { setActionError(""); setDialog({ kind: "delete", operator: op }); }} disabled={busyId !== null || self}><IconTrash size={17} /></button>
                       </div>
                     </td>
@@ -157,6 +171,7 @@ export function OperatorsPage({ locale, t, principalName, onUnauthorized }: Prop
       {dialog?.kind === "create" && <OperatorEditor t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, false)} />}
       {dialog?.kind === "edit" && <OperatorEditor operator={dialog.operator} self={sameName(dialog.operator.name, principalName)} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, sameName(dialog.operator.name, principalName))} />}
       {dialog?.kind === "delete" && <OperatorDeleteDialog operator={dialog.operator} busy={busyId === dialog.operator.id} t={t} onClose={() => { if (busyId === null) setDialog(null); }} onConfirm={() => void confirmDelete(dialog.operator)} />}
+      {dialog?.kind === "totp" && <OperatorTOTPDialog operator={dialog.operator} self={sameName(dialog.operator.name, principalName)} t={t} onUnauthorized={onUnauthorized} onClose={() => setDialog(null)} onSaved={updated => onSaved(updated, sameName(dialog.operator.name, principalName))} />}
     </div>
   );
 }
@@ -268,6 +283,131 @@ function OperatorDeleteDialog({ operator, busy, t, onClose, onConfirm }: { opera
         <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>{t("cancel")}</button>
         <button type="button" className="btn danger-btn" onClick={onConfirm} disabled={busy}>{busy ? <span className="spinner small dark" /> : <IconTrash size={16} />}{t(busy ? "operatorsDeleting" : "operatorsDeleteSubmit")}</button>
       </div>
+    </OperatorModal>
+  );
+}
+
+function OperatorTOTPDialog({ operator, self, t, onClose, onSaved, onUnauthorized }: {
+  operator: Operator; self: boolean; t: T; onClose: () => void; onSaved: (updated: Operator) => void; onUnauthorized: () => void;
+}) {
+  const [setup, setSetup] = useState<OperatorTOTPSetup | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState<"begin" | "confirm" | "disable" | null>(null);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState<"" | "secret" | "uri">("");
+  const titleId = "operator-totp-title";
+  const enabled = operator.totp_enabled;
+
+  function fail(err: unknown, fallback: string) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) { onUnauthorized(); return; }
+    if (err instanceof ApiError && err.status === 409) { setError(t("operatorsTOTPConflict")); return; }
+    setError(fallback);
+  }
+
+  async function copy(field: "secret" | "uri", value: string) {
+    try {
+      await copyText(value);
+      setCopied(field);
+      window.setTimeout(() => setCopied(current => current === field ? "" : current), 1500);
+    } catch { /* ignore */ }
+  }
+
+  async function begin() {
+    if (busy !== null) return;
+    setBusy("begin"); setError("");
+    try {
+      const started = await api.beginOperatorTOTP(operator.id);
+      setSetup(started.totp);
+      setCode("");
+    } catch (err) {
+      fail(err, t("operatorsTOTPBeginFailed"));
+    } finally { setBusy(null); }
+  }
+
+  async function confirm(e: FormEvent) {
+    e.preventDefault();
+    if (busy !== null || setup === null) return;
+    setBusy("confirm"); setError("");
+    try {
+      const updated = await api.confirmOperatorTOTP(operator.id, code.trim());
+      onSaved(updated);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 400 && err.message.toLowerCase().includes("verification code")) {
+        setError(t("operatorsTOTPInvalidCode"));
+      } else {
+        fail(err, t("operatorsTOTPConfirmFailed"));
+      }
+    } finally { setBusy(null); }
+  }
+
+  async function disable() {
+    if (busy !== null) return;
+    setBusy("disable"); setError("");
+    try {
+      await api.disableOperatorTOTP(operator.id);
+      onSaved({ ...operator, totp_enabled: false });
+    } catch (err) {
+      fail(err, t("operatorsTOTPDisableFailed"));
+    } finally { setBusy(null); }
+  }
+
+  if (enabled) {
+    return (
+      <OperatorModal onClose={onClose} labelledBy={titleId} locked={busy !== null}>
+        <div className="modal-head"><div className="modal-icon"><IconLock size={21} /></div><div><h2 id={titleId}>{t("operatorsTOTPEnabledTitle")}</h2><p>{t("operatorsTOTPEnabledDesc", { name: operator.name })}</p></div></div>
+        <div className="access-note">{t("operatorsTOTPDisableNote")}</div>
+        {self && <div className="access-note operator-self-note">{t("operatorsTOTPSelfNote")}</div>}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy !== null}>{t("cancel")}</button>
+          <button type="button" className="btn danger-btn" onClick={() => void disable()} disabled={busy !== null}>{busy === "disable" ? <span className="spinner small dark" /> : <IconLock size={16} />}{t(busy === "disable" ? "operatorsTOTPDisabling" : "operatorsTOTPDisable")}</button>
+        </div>
+      </OperatorModal>
+    );
+  }
+
+  if (setup === null) {
+    return (
+      <OperatorModal onClose={onClose} labelledBy={titleId} locked={busy !== null}>
+        <div className="modal-head"><div className="modal-icon"><IconLock size={21} /></div><div><h2 id={titleId}>{t("operatorsTOTPBeginTitle")}</h2><p>{t("operatorsTOTPBeginDesc", { name: operator.name })}</p></div></div>
+        <div className="access-note">{t("operatorsTOTPBeginNote")}</div>
+        {self && <div className="access-note operator-self-note">{t("operatorsTOTPSelfNote")}</div>}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy !== null}>{t("cancel")}</button>
+          <button type="button" className="btn primary" onClick={() => void begin()} disabled={busy !== null}>{busy === "begin" ? <span className="spinner small dark" /> : <IconKey size={16} />}{t(busy === "begin" ? "operatorsTOTPGenerating" : "operatorsTOTPBegin")}</button>
+        </div>
+      </OperatorModal>
+    );
+  }
+
+  return (
+    <OperatorModal onClose={onClose} labelledBy={titleId} locked={busy !== null}>
+      <form onSubmit={confirm} noValidate>
+        <div className="modal-head"><div className="modal-icon"><IconShield size={21} /></div><div><h2 id={titleId}>{t("operatorsTOTPSetupTitle")}</h2><p>{t("operatorsTOTPSetupDesc")}</p></div></div>
+        <div className="secret-card totp-setup-card">
+          <div className="secret-head"><div><strong>{setup.issuer} · {setup.account}</strong><span className="status-inline">{setup.algorithm} · {setup.digits} digits · {setup.period_seconds}s</span></div></div>
+          <div className="secret-field">
+            <label>{t("operatorsTOTPSecretLabel")}</label>
+            <div className="seed-row"><code>{setup.secret}</code><button type="button" onClick={() => void copy("secret", setup.secret)} aria-label={t("copy")} title={t("copy")}>{copied === "secret" ? <IconCheck size={16} /> : <IconCopy size={16} />}</button></div>
+          </div>
+          <div className="secret-field">
+            <label>{t("operatorsTOTPURILabel")}</label>
+            <div className="seed-row"><code>{setup.uri}</code><button type="button" onClick={() => void copy("uri", setup.uri)} aria-label={t("copy")} title={t("copy")}>{copied === "uri" ? <IconCheck size={16} /> : <IconCopy size={16} />}</button></div>
+          </div>
+        </div>
+        <div className="access-field totp-code-field">
+          <label htmlFor="operator-totp-code" className="field-label">{t("operatorsTOTPCodeLabel")}</label>
+          <input id="operator-totp-code" className="text-input totp-code-input" autoFocus autoComplete="one-time-code" inputMode="numeric" type="text" value={code} onChange={e => { setCode(e.target.value); if (error) setError(""); }} placeholder={t("operatorsTOTPCodePlaceholder")} maxLength={7} spellCheck={false} disabled={busy !== null} />
+        </div>
+        <div className="access-note">{t("operatorsTOTPSecretOnce")}</div>
+        {self && <div className="access-note operator-self-note">{t("operatorsTOTPSelfNote")}</div>}
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy !== null}>{t("cancel")}</button>
+          <button type="submit" className="btn primary" disabled={busy !== null || code.trim() === ""}>{busy === "confirm" ? <span className="spinner small dark" /> : <IconCheck size={16} />}{t(busy === "confirm" ? "operatorsTOTPConfirming" : "operatorsTOTPConfirm")}</button>
+        </div>
+      </form>
     </OperatorModal>
   );
 }

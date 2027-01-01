@@ -23,7 +23,10 @@ const ACTION_LABELS: Record<string, MessageKey> = {
   "notifications.test": "auditActionNotificationsTest",
   "operator.create": "auditActionOperatorCreate",
   "operator.update": "auditActionOperatorUpdate",
-  "operator.delete": "auditActionOperatorDelete"
+  "operator.delete": "auditActionOperatorDelete",
+  "operator.totp_begin": "auditActionOperatorTOTPBegin",
+  "operator.totp_confirm": "auditActionOperatorTOTPConfirm",
+  "operator.totp_disable": "auditActionOperatorTOTPDisable"
 };
 
 function formatAuditTime(value: string, locale: Locale): string {

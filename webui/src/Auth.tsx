@@ -12,7 +12,7 @@ interface Props {
   t: T;
   onToggleLocale: () => void;
   onSetup: (password: string) => Promise<void>;
-  onLogin: (username: string, password: string) => Promise<void>;
+  onLogin: (username: string, password: string, totp: string) => Promise<void>;
 }
 
 export function LanguageButton({ locale, onClick }: { locale: Locale; onClick: () => void }) {
@@ -27,6 +27,7 @@ export function LanguageButton({ locale, onClick }: { locale: Locale; onClick: (
 export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [totp, setTotp] = useState("");
   const [confirm, setConfirm] = useState("");
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,10 +43,14 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
     }
     setBusy(true);
     try {
-      if (isSetup) await onSetup(password); else await onLogin(username.trim(), password);
+      if (isSetup) await onSetup(password); else await onLogin(username.trim(), password, totp.trim());
     } catch (err) {
       if (!isSetup && err instanceof ApiError && err.status === 429) {
         setError(t("loginThrottled"));
+      } else if (!isSetup && err instanceof ApiError && err.code === "totp_required") {
+        setError(t("totpRequired"));
+      } else if (!isSetup && err instanceof ApiError && err.code === "invalid_totp") {
+        setError(t("totpInvalid"));
       } else {
         setError(t(isSetup ? "setupFailed" : "loginFailed"));
       }
@@ -95,6 +100,16 @@ export function AuthScreen({ mode, locale, t, onToggleLocale, onSetup, onLogin }
                     placeholder={t("usernamePlaceholder")} maxLength={64} spellCheck={false} disabled={busy} />
                 </div>
                 <p className="input-hint">{t("usernameHint")}</p>
+                {username.trim() !== "" && <>
+                  <label htmlFor="operator-totp">{t("totpCode")}</label>
+                  <div className="input-wrap">
+                    <IconShield size={18} />
+                    <input id="operator-totp" name="totp" autoComplete="one-time-code" inputMode="numeric"
+                      type="text" value={totp} onChange={(e) => { setTotp(e.target.value); if (error) setError(""); }}
+                      placeholder={t("totpPlaceholder")} maxLength={7} spellCheck={false} disabled={busy} />
+                  </div>
+                  <p className="input-hint">{t("totpHint")}</p>
+                </>}
               </>}
               <label htmlFor="admin-password">{t("password")}</label>
               <div className="input-wrap">

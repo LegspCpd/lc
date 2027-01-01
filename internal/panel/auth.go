@@ -91,14 +91,18 @@ func (m *sessionManager) create() (string, error) {
 }
 
 func (m *sessionManager) createOperator(rec OperatorRecord) (string, error) {
-	if rec.ID == "" || !rec.Enabled || !validOperatorRole(rec.Role) || rec.PasswordHash == "" || rec.PasswordSalt == "" {
+	if rec.ID == "" || !rec.Enabled || !validOperatorRole(rec.Role) || rec.PasswordHash == "" || rec.PasswordSalt == "" || (rec.TOTPEnabled && rec.TOTPSecret == "") {
 		return "", errors.New("panel: operator cannot receive a session")
 	}
 	return m.createPrincipal(rec.Role, rec.ID, rec.Name, verifierVersion(rec))
 }
 
 func verifierVersion(rec OperatorRecord) string {
-	return rec.PasswordHash + "\x00" + rec.PasswordSalt
+	version := rec.PasswordHash + "\x00" + rec.PasswordSalt
+	if rec.TOTPEnabled {
+		version += "\x00totp\x00" + rec.TOTPSecret
+	}
+	return version
 }
 
 func (m *sessionManager) createPrincipal(role, operator, name, credential string) (string, error) {

@@ -158,7 +158,23 @@ export interface Operator {
   name: string;
   role: OperatorRole;
   enabled: boolean;
+  totp_enabled: boolean;
   created_at: string;
+}
+
+export interface OperatorTOTPSetup {
+  secret: string;
+  uri: string;
+  issuer: string;
+  account: string;
+  algorithm: string;
+  digits: number;
+  period_seconds: number;
+}
+
+export interface OperatorTOTPBegin {
+  operator: Operator;
+  totp: OperatorTOTPSetup;
 }
 
 export interface OperatorCreate {

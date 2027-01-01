@@ -533,7 +533,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .operator-role.admin { color: #96ebd2; background: rgba(114, 239, 194, .075); border-color: rgba(114, 239, 194, .2); }
 .operator-role.viewer { color: #9bcfe9; background: rgba(119, 201, 255, .07); border-color: rgba(119, 201, 255, .19); }
 .operator-table .identity-text strong { max-width: 280px; }
-.operator-table td:last-child { width: 148px; white-space: nowrap; }
+.operator-table td:last-child { width: 184px; white-space: nowrap; }
+.totp-badge { color: #d9b982; border-color: rgba(255, 196, 107, .22); background: rgba(255, 196, 107, .07); }
+.totp-setup-card { margin-bottom: 17px; }
+.totp-code-field { margin-bottom: 15px; }
+.totp-code-input { font-family: var(--mono); letter-spacing: .18em; }
 .operator-select { appearance: auto; cursor: pointer; }
 .operator-select option { color: #edf5f1; background: #101b28; }
 .operator-self-note { margin-top: 10px; border-color: rgba(255, 196, 107, .18); background: rgba(255, 196, 107, .055); color: #d9c293; }

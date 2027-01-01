@@ -10,15 +10,130 @@ import (
 // operatorDTO deliberately has no password hash, salt, verifier or session
 // token field. Credentials enter only through the create/update requests.
 type operatorDTO struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Role      string    `json:"role"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Role        string    `json:"role"`
+	Enabled     bool      `json:"enabled"`
+	TOTPEnabled bool      `json:"totp_enabled"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 func operatorView(rec OperatorRecord) operatorDTO {
-	return operatorDTO{ID: rec.ID, Name: rec.Name, Role: rec.Role, Enabled: rec.Enabled, CreatedAt: rec.CreatedAt.UTC()}
+	return operatorDTO{ID: rec.ID, Name: rec.Name, Role: rec.Role, Enabled: rec.Enabled, TOTPEnabled: rec.TOTPEnabled, CreatedAt: rec.CreatedAt.UTC()}
+}
+
+type operatorTOTPSetup struct {
+	Secret        string `json:"secret"`
+	URI           string `json:"uri"`
+	Issuer        string `json:"issuer"`
+	Account       string `json:"account"`
+	Algorithm     string `json:"algorithm"`
+	Digits        int    `json:"digits"`
+	PeriodSeconds int    `json:"period_seconds"`
+}
+
+type operatorTOTPCodeRequest struct {
+	Code string `json:"code"`
+}
+
+func writeOperatorTOTPStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "operator not found")
+	case errors.Is(err, errConflict):
+		writeError(w, http.StatusConflict, "operator name already exists")
+	case errors.Is(err, errTOTPAlreadyEnabled):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, errTOTPNotPending):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errTOTPNotEnabled):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "could not save operator")
+	}
+}
+
+// handleBeginOperatorTOTP starts enrolment for a named operator. The secret is
+// returned exactly once in this response and is stored only in panel.json; it
+// is never included in operator lists, the audit trail or sign-in responses.
+// Until confirmation the factor is not enforced and existing sessions remain.
+func (a *App) handleBeginOperatorTOTP(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rec, ok := a.store.operatorByID(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "operator not found")
+		return
+	}
+	if rec.TOTPEnabled {
+		writeError(w, http.StatusConflict, errTOTPAlreadyEnabled.Error())
+		return
+	}
+	secret, err := newTOTPSecret()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not begin two-factor enrolment")
+		return
+	}
+	updated, err := a.store.setPendingOperatorTOTP(id, secret)
+	if err != nil {
+		writeOperatorTOTPStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"operator": operatorView(updated),
+		"totp": operatorTOTPSetup{
+			Secret: secret, URI: totpProvisioningURI(totpIssuer, updated.Name, secret),
+			Issuer: totpIssuer, Account: updated.Name, Algorithm: "SHA1",
+			Digits: totpDigits, PeriodSeconds: int(totpPeriod / time.Second),
+		},
+	})
+}
+
+// handleConfirmOperatorTOTP verifies a code against the pending secret before
+// enabling the factor. Any existing session for the account is revoked so the
+// newly protected account must sign in with the second factor.
+func (a *App) handleConfirmOperatorTOTP(w http.ResponseWriter, r *http.Request) {
+	var req operatorTOTPCodeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	id := r.PathValue("id")
+	rec, ok := a.store.operatorByID(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "operator not found")
+		return
+	}
+	if rec.TOTPEnabled {
+		writeError(w, http.StatusConflict, errTOTPAlreadyEnabled.Error())
+		return
+	}
+	if rec.TOTPSecret == "" {
+		writeError(w, http.StatusBadRequest, errTOTPNotPending.Error())
+		return
+	}
+	if _, valid := verifyTOTP(rec.TOTPSecret, req.Code, a.totpNow()); !valid {
+		writeError(w, http.StatusBadRequest, errTOTPInvalidCode.Error())
+		return
+	}
+	updated, err := a.store.enableOperatorTOTP(id, rec.TOTPSecret)
+	if err != nil {
+		writeOperatorTOTPStoreError(w, err)
+		return
+	}
+	a.sessions.revokeOperator(updated.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"operator": operatorView(updated)})
+}
+
+// handleDisableOperatorTOTP removes an active factor. The account's sessions
+// are revoked, and the next sign-in returns to password-only authentication.
+func (a *App) handleDisableOperatorTOTP(w http.ResponseWriter, r *http.Request) {
+	updated, err := a.store.disableOperatorTOTP(r.PathValue("id"))
+	if err != nil {
+		writeOperatorTOTPStoreError(w, err)
+		return
+	}
+	a.sessions.revokeOperator(updated.ID)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *App) handleListOperators(w http.ResponseWriter, r *http.Request) {

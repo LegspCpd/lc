@@ -30,6 +30,7 @@ type App struct {
 	transportMu    sync.Mutex
 	notifyMu       sync.Mutex
 	notify         eventNotifier
+	now            func() time.Time
 }
 
 // eventNotifier is the small boundary between the dashboard lifecycle and
@@ -165,6 +166,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/operators", a.audited("operator.create", a.handleCreateOperator))
 	mux.HandleFunc("PATCH /api/operators/{id}", a.audited("operator.update", a.handleUpdateOperator))
 	mux.HandleFunc("DELETE /api/operators/{id}", a.audited("operator.delete", a.handleDeleteOperator))
+	mux.HandleFunc("POST /api/operators/{id}/totp", a.audited("operator.totp_begin", a.handleBeginOperatorTOTP))
+	mux.HandleFunc("POST /api/operators/{id}/totp/confirm", a.audited("operator.totp_confirm", a.handleConfirmOperatorTOTP))
+	mux.HandleFunc("DELETE /api/operators/{id}/totp", a.audited("operator.totp_disable", a.handleDisableOperatorTOTP))
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "endpoint not found")
 	}))

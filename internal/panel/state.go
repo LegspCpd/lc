@@ -88,7 +88,9 @@ type NotificationSettings struct {
 // OperatorRecord is an optional, named management account. The primary
 // administrator stays in the legacy AdminPassword* fields; these records do
 // not replace it, inherit its password, or grant relay identities any new
-// capability. Credentials never appear in API responses.
+// capability. Passwords are stored as salted hashes. The optional TOTP secret
+// is stored separately for named accounts and is never returned by read APIs;
+// it is disclosed once by the enrolment endpoint.
 type OperatorRecord struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
@@ -96,6 +98,9 @@ type OperatorRecord struct {
 	Enabled      bool      `json:"enabled"`
 	PasswordHash string    `json:"password_hash"`
 	PasswordSalt string    `json:"password_salt"`
+	TOTPSecret   string    `json:"totp_secret,omitempty"`
+	TOTPEnabled  bool      `json:"totp_enabled,omitempty"`
+	TOTPLastStep int64     `json:"totp_last_step,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 

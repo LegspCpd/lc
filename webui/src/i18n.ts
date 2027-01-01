@@ -25,6 +25,11 @@ const en = {
   setupFailed: "The control plane could not be initialized.",
   loginFailed: "Unable to sign in right now.",
   loginThrottled: "Too many failed attempts. Try again shortly.",
+  totpCode: "Verification code",
+  totpPlaceholder: "6-digit code (if enabled)",
+  totpHint: "Only needed when two-factor authentication is enabled for this named account.",
+  totpRequired: "Enter the current verification code for this account.",
+  totpInvalid: "That verification code was not accepted.",
   setupNoteTitle: "A quiet place to manage private access.",
   setupNote1: "Ed25519 identities are generated locally on your relay.",
   setupNote2: "Traffic is carried inside a single TLS 1.3 stream.",
@@ -419,6 +424,33 @@ const en = {
   ,operatorsDeleteNote: "The account is removed immediately and all of its active sessions are revoked. Client keys and relay configuration are not affected."
   ,operatorsDeleting: "Deleting…"
   ,operatorsDeleteSubmit: "Delete operator"
+  ,operatorsTOTP: "Two-factor authentication"
+  ,operatorsTOTPBadge: "2FA"
+  ,operatorsTOTPBeginTitle: "Add two-factor authentication"
+  ,operatorsTOTPBeginDesc: "Require {name} to present a time-based code from an authenticator app in addition to the password."
+  ,operatorsTOTPBeginNote: "The password stays required. The built-in primary administrator never uses this factor."
+  ,operatorsTOTPBegin: "Generate setup key"
+  ,operatorsTOTPGenerating: "Generating…"
+  ,operatorsTOTPSetupTitle: "Enter this setup key in your authenticator"
+  ,operatorsTOTPSetupDesc: "Add the account to an authenticator app, then confirm with the current 6-digit code."
+  ,operatorsTOTPSecretLabel: "Setup key"
+  ,operatorsTOTPURILabel: "Provisioning URI"
+  ,operatorsTOTPCodeLabel: "Verification code"
+  ,operatorsTOTPCodePlaceholder: "6-digit code"
+  ,operatorsTOTPConfirm: "Confirm and enable"
+  ,operatorsTOTPConfirming: "Confirming…"
+  ,operatorsTOTPSecretOnce: "Shown once. Store it in your authenticator before confirming."
+  ,operatorsTOTPEnabledTitle: "Two-factor authentication is on"
+  ,operatorsTOTPEnabledDesc: "{name} must supply a time-based code at every sign-in."
+  ,operatorsTOTPDisableNote: "Turning this off revokes all of this account's sessions and returns it to password-only sign-in."
+  ,operatorsTOTPDisable: "Turn off two-factor"
+  ,operatorsTOTPDisabling: "Turning off…"
+  ,operatorsTOTPInvalidCode: "That code was not accepted. Check your authenticator's clock and try again."
+  ,operatorsTOTPConflict: "The two-factor state changed. Close this dialog and try again."
+  ,operatorsTOTPBeginFailed: "Could not start two-factor enrolment. Please try again."
+  ,operatorsTOTPConfirmFailed: "Could not confirm two-factor authentication. Please try again."
+  ,operatorsTOTPDisableFailed: "Could not turn off two-factor authentication. Please try again."
+  ,operatorsTOTPSelfNote: "You are changing your own two-factor state. Confirming or turning it off revokes your sessions and returns you to sign-in."
   ,navAudit: "Audit trail"
   ,auditEyebrow: "GOVERNANCE & ACCOUNTABILITY"
   ,auditTitle: "Audit trail"
@@ -455,6 +487,9 @@ const en = {
   ,auditActionOperatorCreate: "Create operator"
   ,auditActionOperatorUpdate: "Update operator"
   ,auditActionOperatorDelete: "Delete operator"
+  ,auditActionOperatorTOTPBegin: "Start two-factor enrolment"
+  ,auditActionOperatorTOTPConfirm: "Enable two-factor authentication"
+  ,auditActionOperatorTOTPDisable: "Disable two-factor authentication"
   ,authAuditTitle: "Administrator sign-in outcomes"
   ,authAuditDesc: "Successful and failed administrator sign-ins are recorded in a separate bounded window. Passwords, cookies, request bodies and network addresses are never stored."
   ,authAuditOverviewLabel: "Sign-in outcomes at a glance"
@@ -506,6 +541,11 @@ const zh: Record<MessageKey, string> = {
   setupFailed: "无法初始化控制平面。",
   loginFailed: "暂时无法登录。",
   loginThrottled: "失败次数过多，请稍后再试。",
+  totpCode: "动态验证码",
+  totpPlaceholder: "6 位动态码（如已启用）",
+  totpHint: "仅当该命名账户启用两步验证时才需要填写。",
+  totpRequired: "请输入该账户当前的动态验证码。",
+  totpInvalid: "动态验证码未通过。",
   setupNoteTitle: "安静地管理私有接入。",
   setupNote1: "Ed25519 身份密钥在你的节点本地生成。",
   setupNote2: "流量封装在单条 TLS 1.3 流中传输。",
@@ -900,6 +940,33 @@ const zh: Record<MessageKey, string> = {
   ,operatorsDeleteNote: "账户会立即移除，全部活动会话随之失效。客户端密钥和中继配置不会被修改。"
   ,operatorsDeleting: "删除中…"
   ,operatorsDeleteSubmit: "删除运维账户"
+  ,operatorsTOTP: "两步验证"
+  ,operatorsTOTPBadge: "两步验证"
+  ,operatorsTOTPBeginTitle: "添加两步验证"
+  ,operatorsTOTPBeginDesc: "要求 {name} 在密码之外，再提供验证器应用生成的一次性动态码。"
+  ,operatorsTOTPBeginNote: "密码仍然必需；内置主管理员不使用此因子。"
+  ,operatorsTOTPBegin: "生成设置密钥"
+  ,operatorsTOTPGenerating: "正在生成…"
+  ,operatorsTOTPSetupTitle: "把此设置密钥录入验证器"
+  ,operatorsTOTPSetupDesc: "在验证器应用中添加该账户，然后输入当前的 6 位动态码确认。"
+  ,operatorsTOTPSecretLabel: "设置密钥"
+  ,operatorsTOTPURILabel: "配置链接"
+  ,operatorsTOTPCodeLabel: "动态验证码"
+  ,operatorsTOTPCodePlaceholder: "6 位动态码"
+  ,operatorsTOTPConfirm: "确认并启用"
+  ,operatorsTOTPConfirming: "正在确认…"
+  ,operatorsTOTPSecretOnce: "只显示一次；请在确认前先录入验证器。"
+  ,operatorsTOTPEnabledTitle: "两步验证已启用"
+  ,operatorsTOTPEnabledDesc: "{name} 每次登录都需要提供一次性动态码。"
+  ,operatorsTOTPDisableNote: "关闭后会撤销该账户的全部会话，并恢复为仅密码登录。"
+  ,operatorsTOTPDisable: "关闭两步验证"
+  ,operatorsTOTPDisabling: "正在关闭…"
+  ,operatorsTOTPInvalidCode: "动态码未通过。请检查验证器时间后重试。"
+  ,operatorsTOTPConflict: "两步验证状态已变化。请关闭此对话框后重试。"
+  ,operatorsTOTPBeginFailed: "无法开始两步验证登记，请重试。"
+  ,operatorsTOTPConfirmFailed: "无法确认两步验证，请重试。"
+  ,operatorsTOTPDisableFailed: "无法关闭两步验证，请重试。"
+  ,operatorsTOTPSelfNote: "你正在修改自己的两步验证。确认或关闭都会撤销你的会话并回到登录页。"
   ,navAudit: "操作审计"
   ,auditEyebrow: "治理与问责"
   ,auditTitle: "操作审计"
@@ -936,6 +1003,9 @@ const zh: Record<MessageKey, string> = {
   ,auditActionOperatorCreate: "创建运维账户"
   ,auditActionOperatorUpdate: "修改运维账户"
   ,auditActionOperatorDelete: "删除运维账户"
+  ,auditActionOperatorTOTPBegin: "开始两步验证登记"
+  ,auditActionOperatorTOTPConfirm: "启用两步验证"
+  ,auditActionOperatorTOTPDisable: "关闭两步验证"
   ,authAuditTitle: "管理员登录结果"
   ,authAuditDesc: "管理员登录的成功与失败记录保存在独立的有界窗口中。系统不会保存密码、Cookie、请求体或网络地址。"
   ,authAuditOverviewLabel: "登录结果概览"
