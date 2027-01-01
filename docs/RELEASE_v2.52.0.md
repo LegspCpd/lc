@@ -116,4 +116,100 @@ RFC 6238 TOTP 第二登录因子，并在“运维账户”页提供登记、确
 
 ## 候选与正式证据
 
-（候选与正式运行完成后回填。）
+功能提交 `1ad571be8bc3b5dd35e80661010d985ec2ec175b`
+（`feat(panel): add opt-in TOTP for named operators`）在 `main`
+上的候选运行全部成功（以下时间为北京时间）：
+
+- [Test 53068204516](https://github.com/LegspCpd/lc/actions/runs/53068204516)
+  于 09:19:11–09:21:01 完成，三个作业成功：Dashboard（typecheck + Vite，
+  09:19:11–09:19:23）、Test（Linux amd64，09:19:25–09:20:19）与
+  Race/格式化/shell/浏览器测试语法（09:19:25–09:21:01）；常规测试与竞态
+  作业编译并运行全部既有 Go 测试及新增 `internal/panel/totp_test.go`。
+- [Build 53068204530](https://github.com/LegspCpd/lc/actions/runs/53068204530)
+  于 09:19:11–09:20:15 完成，18 个作业全部成功（Dashboard 09:19:11–09:19:23，
+  Linux amd64 09:19:25–09:19:54）。
+- [Acceptance and Release 53068337183](https://github.com/LegspCpd/lc/actions/runs/53068337183)
+  于 09:20:18–09:24:07 完成暂存产物核验与默认/rootless 两档真实 Chromium
+  验收，三个适用作业成功；发布与两档公开下载冒烟共三个作业因 `main`
+  非标签运行按设计跳过。打包阶段记录 `Packaged v0.0.0-edge.258: 36`，
+  amd64 归档摘要校验 `OK`。两档真实 Chromium 均通过 6 个场景（默认
+  `6 passed (1.0m)`、rootless `6 passed (1.4m)`），包含新增
+  `e2e/tests/totp-panel.spec.js` 的命名账户 TOTP 全流程与既有登录节流等场景。
+
+本地只执行 `gofmt`、`git diff --check`、`sh -n` 与 `node --check` 等静态
+检查；编译、测试、竞态检测、构建、安装、真实 Chromium 与公开下载证据均
+来自 GitHub Actions。
+
+### 正式标签与公开产物
+
+附注标签 `v2.52.0`（标签对象
+`19599e66a35c5f9cb2e3628b18fccc6cc21c1906`）指向上述提交
+`1ad571be8bc3b5dd35e80661010d985ec2ec175b`。
+
+- [Test 53068925603](https://github.com/LegspCpd/lc/actions/runs/53068925603)
+  三个作业全部成功：Dashboard（09:25:22–09:25:34）、Linux amd64 测试
+  （09:25:36–09:26:36）与 Race/格式化/shell/浏览器测试语法
+  （09:25:36–09:27:16）。
+- [Build 53068925624](https://github.com/LegspCpd/lc/actions/runs/53068925624)
+  于 09:25:22–09:26:32 完成，18 个作业全部成功（Dashboard
+  09:25:22–09:25:33，Linux amd64 09:25:39–09:26:13）。
+- [Acceptance and Release 53069065267](https://github.com/LegspCpd/lc/actions/runs/53069065267)
+  的标签运行共尝试 3 次。attempt 1 的暂存核验（09:26:37–09:28:01）与
+  rootless 验收（09:28:03–09:29:36）成功，但 `Default install + real Chromium
+  acceptance` 在 09:28:04–09:29:22 失败：`lc deploy: service did not become
+  healthy at http://127.0.0.1:2095/api/health`，日志显示
+  `lcd: server stopped: listen tcp :443: bind: address already in use`，
+  `ss` 显示 `LISTEN 127.0.0.2:443 users:(("outbound-proxy",pid=1775,fd=4))`，
+  即 GitHub runner 环境自带的 outbound-proxy 占用 443，并非本版代码缺陷；
+  发布与公开下载作业随之跳过。attempt 2 重跑后暂存核验
+  （09:35:29–09:36:14）与 rootless 验收（09:36:17–09:39:08）成功，默认
+  安装在 09:36:17–09:37:56 因同一 `bind: address already in use`
+  （outbound-proxy pid=1809）再次失败，发布与公开下载仍跳过。
+  attempt 3 重跑后六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 09:41:27–09:42:01 | 核对测试、打包并校验暂存产物，`Packaged v2.52.0: 36`，`lc-linux-amd64.tar.gz: OK` |
+| Rootless user install + real Chromium acceptance | 09:42:03–09:44:07 | rootless 安装与真实 Chromium，`6 passed (1.4m)` |
+| Default install + real Chromium acceptance | 09:42:03–09:44:07 | 默认安装与真实 Chromium，`6 passed (1.2m)` |
+| Publish tagged release assets | 09:44:13–09:44:58 | 创建公开 Release 并上传正式资产 |
+| Download published Linux release and smoke-test install | 09:45:00–09:45:22 | 从公开 Release 安装、systemd 健康、自更新并清理 |
+| Download published Linux release and smoke-test rootless install | 09:45:00–09:45:12 | 无 sudo 公开下载、校验、启动并卸载 |
+
+两档安装验收日志中的暂存 `lc-linux-amd64.tar.gz` 摘要均为
+`b0aeacb67de6bd5edae0df21a644007d30d26e33336d1372907cf09969713673`，与
+公开归档一致。公开下载默认安装作业先由安装器装入 `v2.52.0`，日志确认
+`lc is up to date (v2.52.0; checked v2.52.0)`，随后对以 `v2.6.0` 初始化的
+隔离目录执行公开 Release 自更新，报告
+`updated lc and lcd to v2.52.0; restart any running lcd service to use the new binaries`，
+最终输出 `Verified published v2.52.0: pinned binaries, first install, systemd
+startup, loopback auth boundary, health, idempotent redeploy and public-release
+self-update.`；rootless 作业输出 `Verified published v2.52.0 without root:
+public download, checksum, rootless startup, profile/version health, auth
+boundary and cleanup.`。
+
+公开 Release [lc v2.52.0](https://github.com/LegspCpd/lc/releases/tag/v2.52.0)
+（ID `506022620`，node `RE_kwDOWlC9dM4eKUrc`）于北京时间 09:44:55 发布
+（`published_at` `2027-01-01T01:44:55Z`），非草稿、非预发布；GitHub
+`releases/latest` 此时返回 `v2.52.0`。API 报告 **36 个资产、272168265 字节**，
+全部带 `sha256:` 摘要。已从公开 Release 下载全部 36 个文件到隔离目录独立
+复算：本地 SHA-256 与 API `digest` 及大小逐项一致，36/36 无缺失、零不匹配；
+`SHA256SUMS` 的 17 条归档记录和 17 个独立 `.sha256` 均与 API 摘要一致；
+17 个归档均可读取，根目录与归档名匹配，每个都含 `lc`、`lcd`、Linux 的
+`lc-user`、`LICENSE`、`README.md` 与 `docs/RELEASE_v2.52.0.md`，不含历史
+`RELEASE_*.md`。各归档成员数为 **23–24 项**（`lc-linux-amd64.tar.gz` 为
+24 项），全部不高于旧读取端的 64 项上限。作为定位值，公开
+`lc-linux-amd64.tar.gz`（16723166 字节）SHA-256 是
+`b0aeacb67de6bd5edae0df21a644007d30d26e33336d1372907cf09969713673`，
+`install.sh`（7862 字节）是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS`（1506 字节）是
+`34605f717eb0963ed9162709fb8608303170a6eb18d47c0191e524a98cfa5e26`。
+
+这些证据确认本版命名账户可选 TOTP 的后端状态机与防重放、前端登录与
+账户管理、操作审计与登录结果脱敏、回归、构建、两档安装与真实 Chromium、
+公开下载与自更新以及独立资产校验通过。归档内 `docs/RELEASE_v2.52.0.md`
+是发布时的版本，本节证据在发布后回填；回填提交只改文档，不改变已发布的
+二进制或资产。TOTP 默认关闭，内置主管理员保持纯口令，密钥以明文保存在
+权限 `0600` 的 `panel.json` 中且没有独立加密；这是命名运维账户的可选
+第二因子，不是强制 MFA 策略，也不把面板变成可安全暴露到公网的服务。
