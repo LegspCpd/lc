@@ -128,4 +128,103 @@
 
 ## 候选与正式证据
 
-（候选与正式运行完成后回填。）
+功能提交 `712483319cb98aac3532fdf8dc9a9bda56227612`
+（`feat(panel): add one-time TOTP recovery codes`）的首轮候选运行中，
+[Acceptance and Release 53108285561](https://github.com/LegspCpd/lc/actions/runs/53108285561)
+的暂存核验成功，但默认与 rootless 两档真实 Chromium 均在新增
+`e2e/tests/totp-panel.spec.js:421` 失败：审计页面断言命名账户已有 6 条成功
+登录，而断言时点实际为 5 条（`Expected length: 6`、`Received length: 5`），
+第 6 次是脚本后段停用 TOTP 后的纯口令登录。修复提交
+`eb6850bdab1c38eb00bdb81315cac95f7d5c3c51`
+（`test(e2e): correct recovery sign-in audit count`）把该断言改为 5 条并
+补充注释，未改动产品代码。
+
+修复后的候选运行全部成功（以下时间为北京时间）：
+
+- [Test 53109017916](https://github.com/LegspCpd/lc/actions/runs/53109017916)
+  于 15:48:26–15:50:26 完成，三个作业成功：Dashboard（typecheck + Vite，
+  15:48:28–15:48:40）、Test（Linux amd64，15:48:42–15:49:42）与
+  Race/格式化/shell/浏览器测试语法（15:48:42–15:50:25）；常规测试与竞态
+  作业编译并运行全部既有 Go 测试及 `internal/panel/totp_test.go`（含新增
+  `TestTOTPRecoveryCodeLifecycle`）。
+- [Build 53109017937](https://github.com/LegspCpd/lc/actions/runs/53109017937)
+  于 15:48:26–15:49:27 完成，18 个作业全部成功（Dashboard
+  15:48:28–15:48:38，Linux amd64 15:48:52–15:49:22）。
+- [Acceptance and Release 53109123026](https://github.com/LegspCpd/lc/actions/runs/53109123026)
+  于 15:49:29–15:53:44 完成暂存产物核验与默认/rootless 两档真实 Chromium
+  验收，三个适用作业成功；发布与两档公开下载冒烟共三个作业因 `main`
+  非标签运行按设计跳过。打包阶段记录 `Packaged v0.0.0-edge.262: 36`，
+  amd64 归档摘要校验 `OK`。两档真实 Chromium 均通过 6 个场景（默认
+  `6 passed (58.9s)`、rootless `6 passed (1.5m)`），包含修复后的
+  `e2e/tests/totp-panel.spec.js` 与既有登录节流等场景。
+
+本地只执行 `gofmt`、`git diff --check`、`sh -n` 与 `node --check` 等静态
+检查；编译、测试、竞态检测、构建、安装、真实 Chromium 与公开下载证据均
+来自 GitHub Actions。
+
+### 正式标签与公开产物
+
+附注标签 `v2.53.0`（标签对象
+`dac6d72c22a986c88c463d3a8b26f59258d667fa`）指向上述修复提交
+`eb6850bdab1c38eb00bdb81315cac95f7d5c3c51`（其父提交为功能提交
+`712483319cb98aac3532fdf8dc9a9bda56227612`）。
+
+- [Test 53110491918](https://github.com/LegspCpd/lc/actions/runs/53110491918)
+  三个作业全部成功：Dashboard（16:03:04–16:03:18）、Test（Linux amd64，
+  16:03:20–16:04:13）与 Race/格式化/shell/浏览器测试语法
+  （16:03:20–16:04:58）。
+- [Build 53110491884](https://github.com/LegspCpd/lc/actions/runs/53110491884)
+  于 16:03:01–16:04:07 完成，18 个作业全部成功（Dashboard
+  16:03:03–16:03:17，Linux amd64 16:03:18–16:03:48）。
+- [Acceptance and Release 53110605392](https://github.com/LegspCpd/lc/actions/runs/53110605392)
+  一次运行即六个作业全部成功：
+
+| 作业 | 北京时间 | 验证内容 |
+| --- | --- | --- |
+| Verify tests and stage artifacts | 16:04:15–16:05:37 | 核对测试、打包并校验暂存产物，`Packaged v2.53.0: 36`，`lc-linux-amd64.tar.gz: OK` |
+| Default install + real Chromium acceptance | 16:05:39–16:07:41 | 默认安装与真实 Chromium，`6 passed (1.4m)` |
+| Rootless user install + real Chromium acceptance | 16:05:39–16:08:13 | rootless 安装与真实 Chromium，`6 passed (1.3m)` |
+| Publish tagged release assets | 16:08:20–16:09:08 | 创建公开 Release 并上传正式资产 |
+| Download published Linux release and smoke-test install | 16:09:11–16:09:35 | 从公开 Release 安装、systemd 健康、自更新并清理 |
+| Download published Linux release and smoke-test rootless install | 16:09:11–16:09:20 | 无 sudo 公开下载、校验、启动并卸载 |
+
+两档安装验收日志中的暂存 `lc-linux-amd64.tar.gz` 摘要均为
+`6acc960dcecb4e13b6de717b611c1d8cdc0043d8f89ccede66d58e916479ff53`，与
+公开归档一致；默认安装作业日志记录
+`lcd v2.53.0 (commit eb6850bdab1c38eb00bdb81315cac95f7d5c3c51, built 2027-01-01T08:03:28Z)`。
+公开下载默认安装作业先由安装器装入 `v2.53.0`，日志确认
+`lc is up to date (v2.53.0; checked v2.53.0)`，随后对以 `v2.6.0` 初始化的
+隔离目录执行公开 Release 自更新，报告
+`updated lc and lcd to v2.53.0; restart any running lcd service to use the new binaries`，
+最终输出 `Verified published v2.53.0: pinned binaries, first install, systemd
+startup, loopback auth boundary, health, idempotent redeploy and public-release
+self-update.`；rootless 作业输出 `Verified published v2.53.0 without root:
+public download, checksum, rootless startup, profile/version health, auth
+boundary and cleanup.`。
+
+公开 Release [lc v2.53.0](https://github.com/LegspCpd/lc/releases/tag/v2.53.0)
+（ID `506260143`，node `RE_kwDOWlC9dM4eLOqv`）于北京时间 16:09:06 发布
+（`published_at` `2027-01-01T08:09:06Z`），非草稿、非预发布；GitHub
+`releases/latest` 此时返回 `v2.53.0`。API 报告 **36 个资产、272433061 字节**，
+全部带 `sha256:` 摘要。已从公开 Release 下载全部 36 个文件到隔离目录独立
+复算：本地 SHA-256 与 API `digest` 及大小逐项一致，36/36 无缺失、零不匹配；
+`SHA256SUMS` 的 17 条归档记录和 17 个独立 `.sha256` 均与 API 摘要一致；
+17 个归档均可读取，根目录与归档名匹配，每个都含 `lc`、`lcd`、Linux 的
+`lc-user`、`LICENSE`、`README.md` 与 `docs/RELEASE_v2.53.0.md`，不含历史
+`RELEASE_*.md`。各归档成员数为 **23–24 项**（`lc-linux-amd64.tar.gz` 为
+24 项），全部不高于旧读取端的 64 项上限。作为定位值，公开
+`lc-linux-amd64.tar.gz`（16738619 字节）SHA-256 是
+`6acc960dcecb4e13b6de717b611c1d8cdc0043d8f89ccede66d58e916479ff53`，
+`install.sh`（7862 字节）是
+`55710246dd2ce5002f4ea817853529866b2d0c2b54584af08ba059def0c6e332`，
+`SHA256SUMS`（1506 字节）是
+`c51a73e2c86efca9fc2e184619001eb208db45528fd5ec179a1d5c944e2e0b88`。
+
+这些证据确认本版一次性恢复码的生成、加盐键控摘要存储、原子消费、重新
+生成与停用清理，前端恢复码登录与锁定保存视图，操作审计与登录结果脱敏，
+回归、构建、两档安装与真实 Chromium、公开下载与自更新以及独立资产校验
+通过。归档内 `docs/RELEASE_v2.53.0.md` 是发布时的版本，本节证据在发布后
+回填；回填提交只改文档，不改变已发布的二进制或资产。恢复码与 TOTP 共享
+同一套可选第二因子机制，默认关闭，内置主管理员保持纯口令，密钥与恢复码
+摘要保存在权限 `0600` 的 `panel.json` 中且没有独立加密；这不是强制 MFA
+策略，也不把面板变成可安全暴露到公网的服务。
